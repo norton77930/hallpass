@@ -507,10 +507,6 @@ export const messages = {
     "Side-panel conversations are available on Windows only for now. Your coding agents can still use this browser through Hallpass.",
   "conversation.unavailable.broker-unavailable":
     "Conversations are not available right now: Hallpass cannot reach its helper on this computer. Check the connection in the settings page, under Connection & diagnostics.",
-  "conversation.agent.claude-code": "Claude Code",
-  "conversation.agent.codex": "Codex",
-  "conversation.agent.hermes": "Hermes",
-  "conversation.agent.deepseek": "DeepSeek",
   "conversation.availability.ready": "Ready",
   "conversation.back": "Back",
   // 021 FR-345, FR-350: the worker's notes beside an agent's state.
@@ -519,10 +515,6 @@ export const messages = {
   "conversation.version.unreadable": "{agent} was found, but it did not report a version number.",
   "conversation.firstUse.title": "Set up {agent} for the side panel",
   // 021 FR-350, FR-355: DeepSeek is fetched by Hallpass itself; Hermes is the owner's own install.
-  "conversation.firstUse.settings.hermes":
-    "Hermes runs with its own settings and model (its settings folder is %LOCALAPPDATA%\\hermes, or HERMES_HOME if set). Hallpass never asks for or stores a key.",
-  "conversation.firstUse.settings.deepseek":
-    "DeepSeek runs with its own settings and the key variable its provider names in your environment. Hallpass never asks for or stores a key.",
   "conversation.firstUse.settings":
     "The agent runs with your own {agent} sign-in and settings, including your MCP servers, hooks and instruction files.",
   "conversation.firstUse.browser":
@@ -533,16 +525,8 @@ export const messages = {
   "conversation.header.agent": "Agent",
   "conversation.header.folder": "Folder",
   "conversation.folder.scratch": "Scratch folder",
-  "conversation.mode.label": "How the agent asks",
-  "conversation.mode.strict": "Ask first",
-  "conversation.mode.agent-review": "Agent review",
   // 021 D-021-5, D-021-8: Hermes has no folder boundary for commands; both new agents restart on a mode change.
-  "conversation.mode.hermesAutomaticNote":
-    "In automatic mode Hermes runs commands without a folder boundary. Only Hermes' own check for dangerous commands stands in the way.",
-  "conversation.mode.restartNote": "Changing the mode restarts {agent}; the conversation continues where it was.",
   // 021 D-021-16: the agent keeps the mode its conversation started with.
-  "conversation.mode.fixedNote": "{agent} keeps the mode it started with. To use another mode, start a new conversation.",
-  "conversation.mode.codexStrictNote": "Codex works read-only here and asks before changing files. Commands your own Codex rules allow still run without asking.",
   "conversation.messages.label": "Messages",
   "conversation.role.owner": "You",
   "conversation.reply.copy": "Copy",
@@ -554,17 +538,9 @@ export const messages = {
   "conversation.action.status.done": "Done",
   "conversation.action.status.failed": "Failed",
   "conversation.action.status.refused": "Refused",
-  "conversation.permission.title": "{agent} asks to: {title}",
-  "conversation.permission.waiting": "The agent waits until you answer.",
-  "conversation.permission.allow-once": "Allow once",
-  "conversation.permission.reject": "Reject",
-  // 021 FR-353, D-021-10: nobody described the action, so it can only be rejected.
-  "conversation.permission.rejectOnly": "Hallpass cannot tell what this action is, so you can only reject it.",
   // T668: an `other` action with no title - no rule can name it, so each one asks.
   // A permission with no title and no detail line to name it by: "{agent} asks to: an action it did not describe".
   "conversation.permission.unnamed": "an action it did not describe",
-  "conversation.permission.onceOnly": "Hallpass cannot tell which tool this is, so you allow one action at a time.",
-  "conversation.permission.allow-conversation": "Allow for this conversation",
   // 029: an agent's form question as a card (FR-440 - FR-449).
   "conversation.question.title": "{agent} asks",
   "conversation.question.during": "During: {tool}",
@@ -589,9 +565,7 @@ export const messages = {
   "conversation.questionEnded.withdrawn": "The agent stopped waiting for an answer: {message}",
   "conversation.questionEnded.agent-exited": "The agent ended before an answer: {message}",
   "conversation.error.question-invalid": "That answer does not fit the question; check the fields and send it again.",
-  "conversation.state.starting": "Starting {agent}…",
   // 021 FR-354, R-354: a cold start can take minutes; Cancel ends it and nothing is left running.
-  "conversation.state.startingSlow": "The first start can take a few minutes.",
   // 023 D-023-5, R-370: every agent's start says how long the first one can take; DeepSeek keeps its own sentence.
   "conversation.state.startingTimed": "Starting {agent}… (first start can take 30–60 s)",
   "conversation.state.cancelStart": "Cancel",
@@ -624,10 +598,6 @@ export const messages = {
     "Codex asked for wider permissions for the rest of its turn. Strict mode declined, so Codex asks before each change instead.",
   // 023 D-023-2, D-023-6, R-365, R-369 (FR-364, FR-369, FR-370): notices that carry the agent, or a variable's name.
   "conversation.notice.browser-tools-missing": "{agent} could not take Hallpass's browser tools.",
-  "conversation.notice.browser-tools-missing.hermes":
-    "Hermes could not take Hallpass's browser tools: its optional MCP component is missing. Add it to Hermes (the `mcp` extra), then start a new conversation.",
-  "conversation.notice.browser-tools-missing.deepseek":
-    "DeepSeek cannot use the browser by itself. Attach a screenshot or the current tab instead.",
   "conversation.notice.key-env-not-in-browser":
     "Hermes' key variable {variable} is set in your Windows user settings, but this browser started before it was set, so Hermes cannot see it. Quit the browser completely (including any copy still running in the background) and open it again.",
   // 019 US5, US6, FR-303, FR-304, T563: the list of conversations and the folder chooser.
@@ -651,7 +621,6 @@ export const messages = {
   "conversation.chips.label": "Conversation settings",
   "conversation.chip.agent": "Agent: {agent}",
   "conversation.chip.folder": "Folder: {folder}",
-  "conversation.chip.mode": "Mode: {mode}",
   "conversation.chip.fixed": "Fixed for this conversation. For another agent or folder, start a new conversation.",
   // 025 FR-398 - FR-405, R-407: the model chip, its popup, the change line and the two notices.
   "conversation.chip.model": "Model: {model}",
@@ -695,24 +664,18 @@ export const messages = {
   "conversation.answered.cancelled": "Cancelled before an answer: {title}",
   "conversation.answered.agent-exited": "The agent ended before an answer: {title}",
   // 020 US4, FR-320, T597: what each mode means, in the mode chip's menu.
-  "conversation.mode.explain.strict": "The agent asks you before it changes a file or runs a command.",
-  "conversation.mode.explain.agent-review":
-    "The agent's own review decides which actions need your answer, so some changes run without asking.",
   // T605: the empty conversation's welcome; a suggestion only fills the message box.
   "conversation.welcome.title": "What shall we do today?",
-  "conversation.welcome.lead": "Use the coding agent on your own computer to work in this browser, on the sites you allow.",
+  "conversation.welcome.lead": "Ask an agent to work in this browser, on the sites you allow.",
   "conversation.suggest.label": "Suggestions",
   "conversation.suggest.summarise": "Summarise the current tab",
-  "conversation.suggest.csv": "Put this page's table into a CSV in the folder",
+  "conversation.suggest.table": "Turn this page's table into a list",
   // T605: the mode chip's short visible label; its accessible name keeps the full mode name.
-  "conversation.mode.short.strict": "Ask first",
-  "conversation.mode.short.agent-review": "Agent review",
   // T605: the section heading over the session cards on the side panel's Sessions tab.
   "agent.sessionsTitle": "Agent sessions",
   // 020 T606: the owner's review of the T605 shots.
   "conversation.held.hint": "Sends after you agree",
   "conversation.composer.waiting": "Answer the request above…",
-  "conversation.turn.waiting": "Waiting for you: {title}",
   // 023 D-023-5, R-370: from send to the turn's first update; the hint comes at 30 s.
   "conversation.turn.waitingModel": "Waiting for the model… {seconds} s",
   "conversation.turn.waitingModelHint": "No reply yet. Check that the model server is reachable (network or VPN).",
@@ -766,24 +729,27 @@ export const messages = {
   "conversation.attach.files": "Add images or files…",
   "conversation.attach.screenshot": "Screenshot of this tab",
   "conversation.attach.tab": "Attach this tab",
-  "conversation.attach.hint": "Up to 5 images, 5 files (25 MB in all) and 1 tab per message.",
+  "conversation.attach.hint": "Up to 5 images, 5 text files (50,000 characters each) and 1 tab per message.",
   "conversation.attach.noTab": "No tab to use in this window.",
-  "conversation.attach.noImages": "{agent} does not take images. Files still work.",
+  "conversation.attach.noImages": "{agent} does not take images. Text files and tabs still work.",
   "conversation.attach.refused.tooManyImages": "At most 5 images per message. Remove one to add another.",
   "conversation.attach.refused.tooManyFiles": "At most 5 files per message. Remove one to add another.",
-  "conversation.attach.refused.fileTooLarge": "{name} is larger than 25 MB, so it was not added. Attach a smaller file.",
-  "conversation.attach.refused.filesTooLarge":
-    "The files of one message can be 25 MB in all. Remove a file, or send this one in its own message.",
+  "conversation.attach.refused.fileTooLarge": "{name} is too large to attach, so it was not added: Hallpass attaches text files of up to 50,000 characters.",
   "conversation.attach.refused.oneTab": "One tab per message. Remove the attached tab to add another.",
   "conversation.attach.refused.notImage": "{name} is not an image the panel can read. Remove it, or attach another file.",
   "conversation.attach.refused.imageTooLarge": "{name} could not be made small enough to send. Remove it, or attach a smaller image.",
   "conversation.attach.refused.transfer":
     "The attachments could not be handed to the agent, so nothing was sent. Your message and attachments are still here: send again.",
   "conversation.attach.refused.notSent": "Nothing was sent. Your message and attachments are still here.",
+  // 042 R-568: a file reaches the agent as text; the broker names the file it refused.
+  "conversation.attach.refused.notText": "{name} is not a text file. Only text files can be attached as files.",
+  "conversation.attach.refused.textTooLong": "{name} has more than 50,000 characters of text, so it cannot be attached. Attach a shorter file.",
   "conversation.attach.capture.restricted":
     "This page cannot be captured or attached: browser pages, the Web Store and other extensions are off limits. Open an ordinary page and try again.",
   "conversation.attach.capture.not-active": "That tab is no longer the one in front. Show it and try again.",
-  "conversation.attach.capture.too-large": "This PDF is larger than 25 MB, so it cannot be attached.",
+  "conversation.attach.capture.too-large": "The picture of this tab is too large to send, so it was not added.",
+  "conversation.attach.capture.pdf":
+    "This tab is a PDF. Only a page's text or a text file can be attached, so nothing was added. Save its text as a text file and attach that, or use \"Screenshot of this tab\".",
   "conversation.attach.capture.failed": "The tab could not be captured. Try again.",
   "conversation.attachments.label": "Attachments",
   "conversation.attachment.remove": "Remove {name}",
@@ -802,17 +768,21 @@ export const messages = {
   "conversation.error.attachment-unknown": "An attachment was no longer waiting to be sent.",
   "conversation.error.attachment-incomplete": "An attachment did not arrive whole.",
   "conversation.error.attachment-not-accepted": "The agent does not take this kind of attachment.",
+  "conversation.error.attachment-not-text": "A file in this message is not a text file. Only text files can be attached as files.",
+  "conversation.error.attachment-text-too-large": "A text file in this message has more than 50,000 characters.",
   "conversation.error.attachment-folder-gone": "The conversation's folder no longer exists, so the file could not be copied into it.",
   "conversation.error.attachment-write-failed": "The file could not be copied into the conversation's folder.",
   "conversation.error.invalid-command": "This request was not understood. Reload the side panel and try again.",
   "conversation.error.start-cancelled": "You stopped the agent before it finished starting.",
   "conversation.error.agent-model-unreachable": "The agent could not reach its model. Check the agent's own settings.",
   "conversation.error.mode-fixed": "This agent keeps the mode it started with. To use another mode, start a new conversation.",
+  // 042 R-554, R-559 (FR-593), 026 R-415, 027 R-418: codes the contracts list that had no words of their own.
+  "conversation.error.agent-retired": "This agent no longer runs in the side panel, so this conversation cannot be continued here.",
+  "conversation.error.sign-in-needed": "The agent is not signed in yet. Follow the step shown to sign in, then try again.",
+  "conversation.error.skill-changed": "The Hallpass skill there was changed. Confirm to replace it.",
+  "conversation.error.skill-write-failed": "The Hallpass skill could not be written.",
+  "conversation.error.mcp-server-refused": "The side panel no longer starts extra MCP servers.",
   // 021 FR-355: where the agent's own setting lives. Hallpass has no key field and never reads a key.
-  "conversation.hint.agent-model-unreachable.hermes":
-    "Hermes reads its model settings from its own settings folder (%LOCALAPPDATA%\\hermes, or HERMES_HOME if set). Set it up in a terminal with `hermes model`; Hallpass never asks for a key.",
-  "conversation.hint.agent-model-unreachable.deepseek":
-    "DeepSeek reads its model settings from its own settings and from the environment variable its provider names. Set them up there; Hallpass never asks for a key.",
   // 024 D-024-11, D-024-12, D-024-18, FR-384, FR-392 - FR-394, T752 (see agent-panel-keys.ts).
   "agent.tabs.sessions": "Sessions",
   "agent.sessions.empty": "No agent is acting on this browser.",
@@ -858,44 +828,6 @@ export const messages = {
   "settings.helper.missingBody":
     "Agent checks, downloads, tests and upload folders need the helper, so they cannot be shown here yet. Reopen the browser; if this stays, run the Hallpass installer again, then press Retry.",
   "settings.helper.retry": "Retry",
-  "settings.mcp.title": "Extra MCP servers for side-panel conversations",
-  "settings.mcp.intro":
-    "Handed to side-panel conversations only, besides Hallpass's browser tools. The agents' own settings are not changed, so using them in a terminal is not affected. A change reaches conversations started or continued afterwards.",
-  "settings.mcp.warning": "A program you add runs on this computer with your rights each time a side-panel conversation starts. Add only programs you trust.",
-  "settings.mcp.empty": "No extra servers yet.",
-  "settings.mcp.unreadable":
-    "The list of extra servers could not be read (panel-mcp-servers.json in Hallpass's data folder). Conversations start without extra servers until it is fixed or removed.",
-  "settings.mcp.deepseek": "DeepSeek takes no MCP servers, so it gets none.",
-  "settings.mcp.add": "Add server",
-  "settings.mcp.full": "At most {max} servers.",
-  "settings.mcp.formTitle": "Server",
-  "settings.mcp.field.name": "Name",
-  "settings.mcp.field.command": "Command",
-  "settings.mcp.field.args": "Arguments",
-  "settings.mcp.field.variables": "Environment variables",
-  "settings.mcp.field.agents": "For",
-  "settings.mcp.argsHint": "One argument per line.",
-  "settings.mcp.variablesHint": "Names only, separated by commas. Values are read from your Windows environment variables; Hallpass never stores or shows them.",
-  "settings.mcp.save": "Save",
-  "settings.mcp.cancel": "Cancel",
-  "settings.mcp.error.name": "Use 1-40 letters, digits, - or _ in the name.",
-  "settings.mcp.error.reserved": "Names starting with hallpass are Hallpass's own.",
-  "settings.mcp.error.duplicate": "There is already a server with this name.",
-  "settings.mcp.error.command": "Enter the command that starts the server.",
-  "settings.mcp.error.args": "At most 30 arguments.",
-  "settings.mcp.error.variables": "Variable names use letters, digits and _, and do not start with a digit (at most 10).",
-  "settings.mcp.error.agents": "Tick at least one agent.",
-  "settings.mcp.check": "Check",
-  "settings.mcp.checking": "Checking…",
-  "settings.mcp.works": "Works: {tools} ({count} tools)",
-  "settings.mcp.failed": "Did not start: {reason}",
-  "settings.mcp.variableSet": "{name} set",
-  "settings.mcp.variableUnset": "{name} not set",
-  "settings.mcp.codexSkipped": "Not handed to Codex: your Codex settings already have a server of this name that it cannot replace.",
-  "settings.mcp.edit": "Edit",
-  "settings.mcp.remove": "Remove",
-  "settings.mcp.keep": "Keep",
-  "settings.mcp.removeConfirm": "Remove {name}? Conversations started or continued afterwards will not get it.",
   "settings.skill.title": "Skill for your coding agents",
   "settings.skill.intro":
     "A short guide for Claude Code, Codex and other agents you connect: how the browser tools fit together and that a declined or unanswered card is your answer, so they wait for you instead of retrying. Installed only when you press Install; nothing is written to any project.",
@@ -932,8 +864,10 @@ export const messages = {
   "settings.state.ready": "Ready",
   "settings.state.readyWarnings": "Ready, with warnings",
   "settings.state.needsDownload": "Needs a download",
+  "settings.state.needsSignIn": "Needs sign-in",
   "settings.state.downloading": "Downloading",
   "settings.state.notInstalled": "Not installed",
+  "settings.state.checking": "Checking…",
   // The agent card (FR-377, FR-378, FR-382, FR-383).
   "settings.card.details": "details",
   "settings.card.installedByYou": "installed by you",
@@ -965,7 +899,7 @@ export const messages = {
   "settings.check.modelFailed": "Did not answer the last test",
   "settings.attach.images": "Images",
   "settings.attach.tab": "Tab",
-  "settings.attach.files": "Files",
+  "settings.attach.files": "Text files",
   "settings.attach.accepted": "accepted",
   "settings.attach.refused": "not accepted",
   "settings.attach.unknown": "Not known yet",
@@ -1126,11 +1060,6 @@ export const messages = {
   "settings.tools.col.agent": "Agent",
   "settings.tools.col.tools": "Browser tools",
   "settings.tools.col.notes": "Notes",
-  "settings.tools.note.claude": "Attached through Hallpass's tool server.",
-  "settings.tools.note.codex": "Attached through Hallpass's tool server.",
-  "settings.tools.note.codexPending": "Can attach once the helper is downloaded.",
-  "settings.tools.note.hermes": "Hermes needs its own MCP component installed first.",
-  "settings.tools.note.deepseek": "This agent has no tool interface; chat only.",
   "settings.tools.readOnly": "Read-only: cannot be changed here in this version.",
   // Connection & diagnostics (FR-395, FR-387, D-024-17).
   "settings.connection.title": "Connection",
@@ -1175,6 +1104,28 @@ export const messages = {
   "settings.transitions.lastUsed": "Last used {time}",
   "settings.transitions.neverUsed": "Not used since it was allowed",
   "settings.transitions.forget": "Forget {from} → {to}",
+  // 042: neutral, per-entry words (the agent's own name and notes come from its entry).
+  "conversation.agentMenu.notReady.signIn": "{agent} is installed but not signed in yet.",
+  "conversation.setup.title": "Get an agent ready",
+  "conversation.setup.panel.title": "Use an agent in this panel",
+  "conversation.setup.panel.lead": "None of these is ready yet:",
+  "conversation.setup.mcp.title": "Or use an agent from a terminal",
+  "conversation.setup.mcp.body": "Agents such as Codex or DeepSeek can use this browser from a terminal through Hallpass, under the same site rules. Pair one in the settings page, under Sites & permissions.",
+  "conversation.mcpRoute.link": "Open outside agents",
+  "conversation.retired.body": "{agent} keeps its own record of this conversation, so Hallpass cannot show the messages here. It no longer runs in this panel, so the conversation cannot be continued. {agent} can still use this browser from a terminal through Hallpass.",
+  "conversation.action.reason.tab-busy": "The tab was busy with another step.",
+  "conversation.action.reason.queue-timeout": "Waited too long for the tab to be free.",
+  "conversation.action.reason.refused-by-site": "Your site rules did not allow it.",
+  "conversation.action.reason.not-a-browser-tool": "Only Hallpass's browser tools can be used here.",
+  "conversation.action.reason.other": "It did not go through.",
+  "settings.agents.retiredNote": "{agents} no longer run in the side panel. They can still use this browser from a terminal through Hallpass.",
+  "settings.agents.nameSeparator": ", ",
+  "settings.agents.mcpLink": "Open outside agents",
+  "settings.tools.mcpRoute": "Side-panel agents take no extra tool servers. Agents in a terminal bring their own and reach Hallpass over MCP.",
+  "settings.tools.note.attached": "Attached through Hallpass's tool server.",
+  "settings.tools.note.afterHelper": "Can attach once the helper is downloaded.",
+  "settings.tools.note.needsComponent": "{agent} needs its own MCP component installed first.",
+  "settings.tools.note.notSupported": "This agent has no tool interface; chat only.",
 } as const;
 
 export type MessageKey = keyof typeof messages;

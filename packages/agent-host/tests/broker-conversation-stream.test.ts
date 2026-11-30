@@ -64,44 +64,14 @@ describe("T537 tool events", () => {
     h = await poolHarness();
     const id = await h.start();
     const from = h.rec.of(id).length;
-    expect((await h.pool.send(id, "tool:edit")).ok).toBe(true);
-    let requestId = "";
-    await waitFor(() => {
-      const card = h!.rec.of(id).slice(from).find((entry) => entry.event.type === "permission");
-      if (card?.event.type === "permission") requestId = card.event.requestId;
-      return requestId !== "";
-    }, "the card");
-    await h.pool.answer(id, requestId, "allow-once");
-    await waitFor(() => turnEnded(h!.rec.of(id).slice(from), id), "the end of the turn");
+    // 042 R-555: a browser step needs no card; the fake's row runs through the three states.
+    await h.turn(id, `mcp-result:get_page_text:completed:${encodeURIComponent("page text")}`);
 
     const tools = h.rec.of(id).slice(from).flatMap((entry) => (entry.event.type === "tool" ? [entry.event] : []));
     const statuses = tools.map((tool) => tool.status).filter((status, index, all) => status !== all[index - 1]);
     expect(statuses).toEqual(["pending", "running", "done"]);
-    expect(tools[0]).toMatchObject({ kind: "edit", title: "Edit src/app.ts", inputSummary: expect.stringMatching(/src\/app\.ts/u) });
+    expect(tools[0]).toMatchObject({ kind: "other", title: "hallpass - get_page_text (MCP)" });
     expect(new Set(tools.map((tool) => tool.toolCallId)).size).toBe(1);
-  });
-
-  it("stop sends session/cancel, closes the card as cancelled and shows no further tool event of that turn", async () => {
-    h = await poolHarness();
-    const id = await h.start();
-    const from = h.rec.of(id).length;
-    expect((await h.pool.send(id, "tool:edit")).ok).toBe(true);
-    let requestId = "";
-    await waitFor(() => {
-      const card = h!.rec.of(id).slice(from).find((entry) => entry.event.type === "permission");
-      if (card?.event.type === "permission") requestId = card.event.requestId;
-      return requestId !== "";
-    }, "the card");
-
-    const stoppedAt = h.rec.of(id).length;
-    expect((await h.pool.stop(id)).ok).toBe(true);
-    await waitFor(() => turnEnded(h!.rec.of(id).slice(stoppedAt), id), "the end of the stopped turn");
-
-    expect((await h.log()).some((line) => line.method === "session/cancel")).toBe(true);
-    const after = h.rec.of(id).slice(stoppedAt).map((entry) => entry.event);
-    expect(after).toContainEqual({ type: "permission-closed", requestId, answer: "cancelled" });
-    expect(after.some((event) => event.type === "tool")).toBe(false);
-    expect(h.pool.state(id)).toBe("idle");
   });
 
   it("stop ends a turn that would never end on its own", async () => {

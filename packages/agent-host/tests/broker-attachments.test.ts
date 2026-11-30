@@ -135,7 +135,8 @@ describe("022 T614 staging and the final name", () => {
   });
 
   it("stages a file as a hidden part, never under its final name, then moves it byte for byte at send", async () => {
-    const content = Buffer.from(Array.from({ length: 5000 }, (_, index) => index % 256));
+    // 042 R-568: a file's bytes must be text now (strict UTF-8, no NUL); multi-byte characters cross the 512 KiB halves.
+    const content = Buffer.from("héllo, 世界\n".repeat(400), "utf8");
     await stageFile("f1", "data.csv", content);
     expect(await listSub()).toEqual([".f1.part"]);
 
@@ -143,9 +144,52 @@ describe("022 T614 staging and the final name", () => {
     expect(taken.ok).toBe(true);
     if (!taken.ok) return;
     const placed = taken.value[0]!;
-    expect(placed).toMatchObject({ kind: "file", name: "data.csv", size: 5000, path: join(await sub(), "data.csv") });
+    expect(placed).toMatchObject({ kind: "file", name: "data.csv", size: content.length, path: join(await sub(), "data.csv") });
+    expect(placed.kind === "file" && placed.text).toBe(content.toString("utf8"));
     expect(await readFile(join(await sub(), "data.csv"))).toEqual(content);
     expect(await listSub()).toEqual(["data.csv"]);
+  });
+
+  it("refuses a file that is not text before placing it, and leaves nothing staged or placed (T1177 F7)", async () => {
+    await stageFile("f1", "report.zip", Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x14]));
+    await stageFile("f2", "latin.txt", Buffer.from([0x63, 0x61, 0x66, 0xe9]));
+    await stageFile("f3", "big.log", Buffer.alloc(150_001, "a"));
+    await stageFile("f4", "wide.log", Buffer.from("世".repeat(50_001), "utf8"));
+
+    const zip = await store.take(["f1"]);
+    expect(zip.ok ? "ok" : zip.error).toEqual({ code: "attachment-not-text", detail: "report.zip" });
+    const latin = await store.take(["f2"]);
+    expect(latin.ok ? "ok" : latin.error).toEqual({ code: "attachment-not-text", detail: "latin.txt" });
+    const big = await store.take(["f3"]);
+    expect(big.ok ? "ok" : big.error).toEqual({ code: "attachment-text-too-large", detail: "big.log" });
+    const wide = await store.take(["f4"]);
+    expect(wide.ok ? "ok" : wide.error).toEqual({ code: "attachment-text-too-large", detail: "wide.log" });
+    expect(await listSub()).toEqual([]);
+    expect(store.count).toBe(0);
+  });
+
+  it("names the cause by the content, not the size: a big binary is not text, a big text file is too large (T1177 G2)", async () => {
+    await stageFile("f5", "big.zip", Buffer.alloc(200_000));
+    await stageFile("f6", "big.log", Buffer.alloc(200_000, "a"));
+    await stageFile("f7", "big.bin", Buffer.concat([Buffer.alloc(100_000, "a"), Buffer.from([0xff, 0xfe]), Buffer.alloc(100_000, "a")]));
+
+    const zip = await store.take(["f5"]);
+    expect(zip.ok ? "ok" : zip.error).toEqual({ code: "attachment-not-text", detail: "big.zip" });
+    const log = await store.take(["f6"]);
+    expect(log.ok ? "ok" : log.error).toEqual({ code: "attachment-text-too-large", detail: "big.log" });
+    const bin = await store.take(["f7"]);
+    expect(bin.ok ? "ok" : bin.error).toEqual({ code: "attachment-not-text", detail: "big.bin" });
+    expect(await listSub()).toEqual([]);
+  });
+
+  it("does not count a multi-byte character cut by the end of what is read as invalid UTF-8 (T1177 G2)", async () => {
+    // Wherever the read ends inside a three-byte character, the file is valid text that is too long.
+    for (let pad = 149_990; pad <= 150_010; pad++) {
+      const id = `m${pad}`;
+      await stageFile(id, `cut-${pad}.txt`, Buffer.from("a".repeat(pad) + "世世世", "utf8"));
+      const taken = await store.take([id]);
+      expect(taken.ok ? "ok" : taken.error, String(pad)).toEqual({ code: "attachment-text-too-large", detail: `cut-${pad}.txt` });
+    }
   });
 
   it.runIf(process.platform === "win32")("never replaces an existing file: the next copy is ' (2)', then ' (3)', and the old one is unchanged", async () => {

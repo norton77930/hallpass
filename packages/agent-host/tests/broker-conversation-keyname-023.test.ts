@@ -123,7 +123,7 @@ describe("023 T722 a first message that fails, the key only in the user's settin
     expect([...queries, ...second.queries]).toEqual([]);
   });
 
-  it.each<ConversationAgent>(["claude-code", "codex", "deepseek"])("%s: never, and the user settings are not asked", async (agent) => {
+  it.each<ConversationAgent>(["claude-code"])("%s: never, and the user settings are not asked", async (agent) => {
     const { ports, queries } = machine();
     const { h } = await setup({}, ports);
     const id = await failFirstTurn(h, agent);

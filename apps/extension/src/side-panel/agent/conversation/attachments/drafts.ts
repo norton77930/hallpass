@@ -166,8 +166,8 @@ function fitsAsIs(
 
 /**
  * FR-329, FR-330: "Screenshot of this tab" / "Attach this tab". A chip waits as "preparing" while
- * the worker captures; what comes back takes its place - a picture, the page as a tab chip, or a PDF
- * tab as a file - or the refusal is said and the chip goes.
+ * the worker captures; what comes back takes its place - a picture or the page as a tab chip - or the
+ * refusal is said (a PDF tab's too, 042 R-568) and the chip goes.
  */
 export async function addCapture(
   store: DraftStore,
@@ -183,7 +183,7 @@ export async function addCapture(
     state: "preparing",
   };
   if (!tryAdd(store, key, placeholder)) return;
-  // The wait is bounded by the shell's `captureTab` (30 s for a picture, 90 s for a page or a PDF).
+  // The wait is bounded by the shell's `captureTab` (30 s for a picture, 90 s for a page).
   const result = await context.captureTab(context.tabId, what);
   if (!store.get(key).attachments.some((attachment) => attachment.localId === placeholder.localId)) return;
   if (!result.ok) {
@@ -226,15 +226,6 @@ export async function addCapture(
     });
     return;
   }
-  tryAdd(store, key, {
-    localId: placeholder.localId,
-    kind: "file",
-    name: result.name,
-    size: result.size,
-    state: "ready",
-    mimeType: result.mimeType,
-    bytes: base64ToBytes(result.data),
-  });
 }
 
 /** FR-335: a chip removed - nothing of it is anywhere else yet (R-338). */

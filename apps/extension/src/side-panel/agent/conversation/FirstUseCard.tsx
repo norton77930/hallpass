@@ -1,5 +1,5 @@
 import { useId, type ReactElement } from "react";
-import type { ConversationAgent, ConversationAgentAvailability } from "@hallpass/contracts";
+import type { ConversationAgentAvailability } from "@hallpass/contracts";
 import { notReadyReason } from "./not-ready.js";
 
 /**
@@ -19,10 +19,10 @@ type T = (key: string) => string;
 export function FirstUseCard(props: {
   agentName: string;
   /**
-   * 021: the agent, for the two whose words differ - Hermes and DeepSeek read their own settings
-   * (never a key from Hallpass, FR-355).
+   * 042 R-553: the entry's own notes in the locale - an agent that reads its own settings says where
+   * they live and that Hallpass never asks for a key (FR-355). With none, the general sentence.
    */
-  agent?: ConversationAgent;
+  entryNotes?: readonly string[];
   /** 021 FR-350: the worker's notes on the agent (`pre-release`). */
   notes?: ConversationAgentAvailability["notes"];
   t: T;
@@ -32,12 +32,12 @@ export function FirstUseCard(props: {
   const { t } = props;
   const titleId = useId();
   const fill = (key: string): string => t(key).replace("{agent}", () => props.agentName);
-  const own = props.agent === "hermes" || props.agent === "deepseek" ? props.agent : undefined;
+  const own = props.entryNotes ?? [];
   return (
     <section aria-labelledby={titleId} className="agent-page agent-conversation-setup" data-setup="first-use">
       <h2 id={titleId}>{fill("conversation.firstUse.title")}</h2>
       {props.notes?.includes("pre-release") === true ? <p>{t("conversation.note.pre-release")}</p> : null}
-      <p>{fill(own === undefined ? "conversation.firstUse.settings" : `conversation.firstUse.settings.${own}`)}</p>
+      {own.length === 0 ? <p>{fill("conversation.firstUse.settings")}</p> : own.map((note) => <p key={note}>{note}</p>)}
       <p>{t("conversation.firstUse.browser")}</p>
       <div className="agent-prompt-actions">
         <button type="button" className="agent-primary" onClick={props.onAccept}>
@@ -61,6 +61,11 @@ export function NotReadyCard(props: {
   /** The worker's entry for the agent on the chip; absent until the worker has reported it. */
   entry: ConversationAgentAvailability | undefined;
   agentName: string;
+  /**
+   * 042 FR-593, R-559: what the owner does to sign in, from the agent's entry, when the agent is
+   * installed and not signed in; said under the reason, before the first message.
+   */
+  signInStep?: string | undefined;
   t: T;
   onOpenSettings: () => void;
 }): ReactElement {
@@ -71,6 +76,7 @@ export function NotReadyCard(props: {
   return (
     <section className="agent-page agent-conversation-setup" data-setup="not-ready" aria-labelledby={reasonId}>
       <p id={reasonId}>{reason}</p>
+      {props.entry?.availability === "needs-sign-in" && props.signInStep !== undefined ? <p>{props.signInStep}</p> : null}
       <div className="agent-prompt-actions">
         <button type="button" onClick={props.onOpenSettings}>
           {t("conversation.agentMenu.openSettings")}

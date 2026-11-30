@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { ConversationAgent } from "@hallpass/contracts";
-import { AGENT_ORDER, agentState, needsAttention } from "../agent-model.js";
+import { agentOrder, agentState, needsAttention } from "../agent-model.js";
 import { useSettings } from "../context.js";
 import type { SettingsRoute } from "../routes.js";
+import { retiredAgentNames } from "../../agent-entries.js";
 import { AgentCard } from "./AgentCard.js";
 import { SkillSection } from "./SkillSection.js";
 
@@ -13,18 +14,19 @@ import { SkillSection } from "./SkillSection.js";
  * `#agents/<agent>` route) opens or closes it, so a projection never moves a card under their hands.
  */
 export function AgentsSection(props: { route: SettingsRoute }): ReactElement {
-  const { state, t, run, nameOf } = useSettings();
+  const { state, t, run, nameOf, navigate, locale } = useSettings();
   const initial = useRef<Partial<Record<ConversationAgent, boolean>>>({});
   const [chosen, setChosen] = useState<Partial<Record<ConversationAgent, boolean>>>({});
   const discs = useRef<Partial<Record<ConversationAgent, HTMLButtonElement | null>>>({});
   const focusAfterDefault = useRef<ConversationAgent | undefined>(undefined);
 
-  const entries = AGENT_ORDER.flatMap((agent) => {
+  const entries = agentOrder().flatMap((agent) => {
     const entry = state.agents.find((item) => item.agent === agent);
     return entry === undefined ? [] : [entry];
   });
   for (const entry of entries) {
-    if (initial.current[entry.agent] === undefined) {
+    // 042 `checking` is no state yet: the card's open state is taken from its first answer.
+    if (initial.current[entry.agent] === undefined && entry.availability !== "checking") {
       initial.current[entry.agent] = needsAttention(agentState(entry, nameOf(entry.agent)), state.choices.enabled[entry.agent] !== false);
     }
   }
@@ -54,6 +56,17 @@ export function AgentsSection(props: { route: SettingsRoute }): ReactElement {
       <p className="def-hint" id="def-hint">
         {t("settings.agents.defaultHint")}
       </p>
+      {/* 042 US4, FR-589, R-554: the agents that left the panel, named from their entries, and where they went. */}
+      <div className="note info" data-note="retired-agents">
+        <div className="notes">
+          <p>{t("settings.agents.retiredNote", { agents: retiredAgentNames(locale).join(t("settings.agents.nameSeparator")) })}</p>
+          <div>
+            <button type="button" className="btn" onClick={() => navigate({ section: "sites" })}>
+              {t("settings.agents.mcpLink")}
+            </button>
+          </div>
+        </div>
+      </div>
       {state.agentsUnavailable === "platform-unsupported" ? (
         // 028 FR-437: not a fault to retry - side-panel agents are Windows-only for now.
         <div className="note info" role="status">

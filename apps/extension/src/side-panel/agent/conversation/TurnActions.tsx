@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import type { ConversationEvent } from "@hallpass/contracts";
-import { actionWords } from "./action-words.js";
 import { ActionList, inputBeside } from "./ActionList.js";
 import type { TurnActionGroup } from "./conversation-log.js";
 import { ChevronIcon, WaitIcon } from "./icons.js";
@@ -61,27 +60,16 @@ export function TurnActions(props: { group: TurnActionGroup; t: (key: string) =>
 }
 
 /**
- * The live line: the action under way, or (T606 C3) what waits for the owner's answer, with a
- * warning mark instead of the spinner. A polite live region whose words change only when another
+ * The live line: the action under way. A polite live region whose words change only when another
  * action becomes the live one: a new status or a reworded title for the same action is not
  * announced again.
  */
-export function LiveLine(props: { live?: ToolEvent | undefined; waitingFor?: string | undefined; t: (key: string) => string }): ReactElement {
+export function LiveLine(props: { live?: ToolEvent | undefined; t: (key: string) => string }): ReactElement {
   const { t } = props;
   const announced = useRef<{ id: string; title: string; input: string } | undefined>(undefined);
   if (props.live === undefined) announced.current = undefined;
   else if (announced.current?.id !== props.live.toolCallId) announced.current = liveWords(props.live);
   const live = announced.current;
-  if (props.waitingFor !== undefined) {
-    return (
-      <p className="agent-conversation-live" data-waiting="" aria-live="polite" aria-atomic="true">
-        <WaitIcon />
-        <span className="agent-conversation-action-title">
-          <InlineCode text={t("conversation.turn.waiting").replace("{title}", () => actionWords(props.waitingFor, t))} />
-        </span>
-      </p>
-    );
-  }
   return (
     <p className="agent-conversation-live" aria-live="polite" aria-atomic="true">
       {live === undefined ? null : (

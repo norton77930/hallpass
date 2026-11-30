@@ -426,21 +426,22 @@ describe("T012 agent MCP server", () => {
   });
 
   /**
-   * FR-043 - of two calls on one tab, the one the agent sent second is the one told `busy`.
+   * FR-043, 042 R-561 (FR-606) - of two calls on one tab, the one the agent sent second waits for
+   * the first and is sent after it.
    *
    * 018 put a directory read in front of every call (R-278 (3)); read per call and concurrently,
-   * the reads could finish out of order and let the second call reach the router first - so the
-   * first was refused and the second ran (T513, agent-actions). Several pairs at once, so an
-   * ordering that only holds by luck does not pass.
+   * the reads could finish out of order and let the second call reach the router first (T513,
+   * agent-actions) - then the first was refused; under 042's queue the second would run first.
+   * Several pairs at once, so an ordering that only holds by luck does not pass.
    */
-  it("refuses the later of two calls on one tab as busy, in the order the agent sent them (FR-043)", async () => {
+  it("sends the later of two calls on one tab after the first, in the order the agent sent them (FR-043, FR-606)", async () => {
     client = await startMcpClient({ env: { LOCALAPPDATA: dataDir } });
     worker = await startFakeAgentWorker({
       env: { LOCALAPPDATA: dataDir },
       pairing: "accept",
       answers: {
         tabs_context: { callId: "", outcome: "ok", result: [] },
-        // The first call on each tab stays in flight, so the second finds the tab busy.
+        // The first call on each tab stays in flight until the test answers it, so the second waits.
         click: "hang",
         hover: { callId: "", outcome: "ok", result: { observed: { effect: "hovered", verified: true } } },
       },
@@ -448,14 +449,33 @@ describe("T012 agent MCP server", () => {
     await expect(client.callTool("tabs_context")).resolves.toMatchObject({ isError: false });
 
     const tabs = [1, 2, 3, 4, 5, 6, 7, 8];
+    const firsts: Array<Promise<{ json: unknown }>> = [];
     const seconds = tabs.map((tabId) => {
-      void client!.callTool("click", { tabId, target: { x: 1, y: 1 } });
+      firsts.push(client!.callTool("click", { tabId, target: { x: 1, y: 1 } }));
       return client!.callTool("hover", { tabId, target: { x: 1, y: 1 } });
     });
+    await waitForCondition(
+      () => worker!.requests.filter((request) => request.tool === "click").length === tabs.length,
+      "every tab's first call to reach the worker",
+    );
+    // Each tab's second call is waiting in the host, not at the worker.
+    expect(worker.requests.filter((request) => request.tool === "hover")).toEqual([]);
+
+    const clicked = { observed: { effect: "clicked", verified: true } };
+    for (const request of worker.requests.filter((candidate) => candidate.tool === "click")) {
+      worker.send({ callId: request.callId, outcome: "ok", result: clicked });
+    }
     const answers = await Promise.all(seconds);
 
-    expect(answers.map((answer) => answer.json)).toEqual(tabs.map(() => ({ outcome: "busy", reason: "tab-in-flight" })));
-    expect(worker.requests.filter((request) => request.tool === "hover")).toEqual([]);
+    expect((await Promise.all(firsts)).map((answer) => answer.json)).toEqual(tabs.map(() => clicked));
+    expect(answers.map((answer) => answer.json)).toEqual(
+      tabs.map(() => ({ observed: { effect: "hovered", verified: true } })),
+    );
+    // Per tab, the call the agent sent first reached the worker first.
+    for (const tabId of tabs) {
+      const onTab = worker.requests.filter((request) => request.tabId === tabId).map((request) => request.tool);
+      expect(onTab, `tab ${tabId}`).toEqual(["click", "hover"]);
+    }
   });
 
   /**

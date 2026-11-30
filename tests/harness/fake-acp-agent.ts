@@ -183,6 +183,24 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
  *                     that tab. The server is started once per session (again after a
  *                     `session/load`, which carries a new token). Every call to the server, these
  *                     included, is in the log as `{ event: "mcp-call", tool, args, isError, text }`.
+ * - ask:mcp:<tool>[:<json>]       (042) a permission request titled "hallpass - <tool> (MCP)" (the
+ *                     form Usher and the title-only adapters use), then - when allowed - the same call
+ *                     as `mcp:` under that tool call's id; refused: a failed row and `refused:<id>`.
+ * - ask:mcp-meta:<tool>[:<json>]  (042) the same, the request titled "<tool>" and naming the tool in
+ *                     `_meta.claudeCode.toolName` as `mcp__hallpass__<tool>` (the Claude adapter's form).
+ * - ask:title:<title> (042) a permission request titled exactly <title> (URI-encoded) for an action
+ *                     that is never run: `done:<id>` when allowed, `refused:<id>` when not.
+ * - ask:meta:<name>   (042) the same, titled "Tool", with `_meta.claudeCode.toolName` <name> (URI-encoded).
+ *                     Every `ask:` answer is in the log as `permission-answer` with its `title` and `toolName`.
+ * - ask:always:<title> (042) as `ask:title:`, offering only allow_once, allow_always and reject_always
+ *                     (no reject_once), option ids `allow-once`, `allow-always`, `reject-always`.
+ * - mcp-pair:<tool>[:<json>]  (042) two `mcp:<tool>` calls sent at once (two parallel calls on one tab).
+ * - mcp-par:<tool>[:<json>];<tool>[:<json>]  (042 T1176) two different `hallpass` calls sent at once, the first
+ *                     one first (say a read and a find on one tab: the order they complete in is then what the
+ *                     log shows). The JSON has no `;`, and the tab id is written out: `$this` would make each
+ *                     call list the tabs first and race the other.
+ * - mcp-result:<tool>:<completed|failed>:<text>  (042) a `hallpass - <tool> (MCP)` row that ends with that
+ *                     status and that text (URI-encoded) without calling the server; chunk `<status>:<id>`.
  */
 
 export const FAKE_ACP_EXIT_CRASH = 3;
@@ -869,6 +887,94 @@ export function serveFakeAcpAgent(stream: acp.Stream, options: FakeAcpAgentOptio
     await chunk(sessionId, `mcp:${tool}:${outcome.isError ? "error" : "ok"}:${outcome.text.slice(0, 1000)}`);
   };
 
+  /**
+   * 042 (T1153): a permission request for an action named `title` (and, when `meta` is given, carrying
+   * `_meta.claudeCode.toolName` = `meta`, the way the Claude adapter names an MCP tool), announced first
+   * as a `tool_call` of kind other. Says whether the client allowed it; a cancelled answer ends the turn.
+   */
+  const askAs = async (sessionId: string, shape: { title: string; meta?: string; noRejectOnce?: boolean }, signal: AbortSignal) => {
+    const toolCallId = `call-${++toolCounter}`;
+    const meta = shape.meta === undefined ? {} : { _meta: { claudeCode: { toolName: shape.meta } } };
+    await update(sessionId, { sessionUpdate: "tool_call", toolCallId, title: shape.title, kind: "other", status: "pending", ...meta });
+    const options = permissionOptions().filter((option) => !(shape.noRejectOnce === true && option.kind === "reject_once"));
+    const toolCall: acp.ToolCallUpdate = { toolCallId, title: shape.title, kind: "other", status: "pending", ...meta };
+    const answer = await unlessCancelled(signal, connection.requestPermission({ sessionId, toolCall, options }));
+    const outcome = answer.outcome;
+    const chosen =
+      outcome.outcome === "selected" ? options.find((option) => option.optionId === outcome.optionId) : undefined;
+    log({
+      event: "permission-answer",
+      sessionId,
+      toolCallId,
+      kind: "other",
+      title: shape.title,
+      toolName: shape.meta ?? null,
+      outcome: outcome.outcome,
+      optionId: chosen?.optionId ?? null,
+      optionKind: chosen?.kind ?? null,
+    });
+    if (outcome.outcome === "cancelled") throw new Cancelled();
+    return { toolCallId, allowed: chosen?.kind === "allow_once" || chosen?.kind === "allow_always" };
+  };
+
+  /** 042: what a refused `askAs` action leaves - a failed row and one chunk `refused:<id>`. */
+  const refusedAction = async (sessionId: string, toolCallId: string) => {
+    await update(sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "failed",
+      content: [{ type: "content", content: { type: "text", text: "refused by the client" } }],
+    });
+    await chunk(sessionId, `refused:${toolCallId}`);
+  };
+
+  /**
+   * 042 `ask:mcp:` / `ask:mcp-meta:`: the agent asks before a `hallpass` tool (Usher asks for every
+   * tool, Claude Code for MCP tools), then runs it on the session's server under the same id.
+   */
+  const askThenRunBrowserTool = async (sessionId: string, form: "title" | "meta", tool: string, rawArgs: string | undefined, signal: AbortSignal) => {
+    const asked = await askAs(
+      sessionId,
+      form === "title" ? { title: `hallpass - ${tool} (MCP)` } : { title: tool, meta: `mcp__hallpass__${tool}` },
+      signal,
+    );
+    if (!asked.allowed) return refusedAction(sessionId, asked.toolCallId);
+    await update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: asked.toolCallId, status: "in_progress" });
+    let outcome: { isError: boolean; text: string };
+    try {
+      outcome = await callBrowser(sessionId, tool, await resolveBrowserArgs(sessionId, rawArgs, signal), signal);
+    } catch (error) {
+      if (error instanceof Cancelled) throw error;
+      outcome = { isError: true, text: error instanceof Error ? error.message : String(error) };
+      log({ event: "mcp-call", sessionId, tool, isError: true, thrown: true, text: outcome.text.slice(0, 2000) });
+    }
+    await update(sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: asked.toolCallId,
+      status: outcome.isError ? "failed" : "completed",
+      content: [{ type: "content", content: { type: "text", text: outcome.text.slice(0, 300) } }],
+    });
+    await chunk(sessionId, `mcp:${tool}:${outcome.isError ? "error" : "ok"}:${outcome.text.slice(0, 1000)}`);
+  };
+
+  /** 042 `ask:title:` / `ask:meta:`: a request named exactly so, and nothing run; `done:<id>` or `refused:<id>`. */
+  const askNamed = async (sessionId: string, shape: { title: string; meta?: string; noRejectOnce?: boolean }, signal: AbortSignal) => {
+    const asked = await askAs(sessionId, shape, signal);
+    if (!asked.allowed) return refusedAction(sessionId, asked.toolCallId);
+    await update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: asked.toolCallId, status: "completed" });
+    await chunk(sessionId, `done:${asked.toolCallId}`);
+  };
+
+  /** 042 `mcp-result:`: a `hallpass` tool row that ends `status` with `text`, without the server. */
+  const fakeBrowserResult = async (sessionId: string, tool: string, status: "completed" | "failed", text: string) => {
+    const toolCallId = `call-${++toolCounter}`;
+    const title = `hallpass - ${tool} (MCP)`;
+    await update(sessionId, { sessionUpdate: "tool_call", toolCallId, title, kind: "other", status: "pending", rawInput: { server: "hallpass", tool } });
+    await update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "in_progress" });
+    await update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status, content: [{ type: "content", content: { type: "text", text } }] });
+    await chunk(sessionId, `${status}:${toolCallId}`);
+  };
+
   /** A new or reloaded session's `hallpass` entry; a reload (new token) drops the old client. */
   const rememberBrowserServer = (sessionId: string, servers: acp.McpServer[]) => {
     const previous = browserClients.get(sessionId);
@@ -896,6 +1002,11 @@ export function serveFakeAcpAgent(stream: acp.Stream, options: FakeAcpAgentOptio
       const mcp = /^mcp:([a-z_]+)(?::(.+))?$/.exec(token);
       const selfModel = /^self-model:(.+)$/.exec(token);
       const form = /^ask:form:(kinds|secret|tool|withdraw|big|empty|outside|claude|codex)$/.exec(token);
+      const askMcp = /^ask:(mcp|mcp-meta):([a-z_]+)(?::(.+))?$/.exec(token);
+      const askNamedAs = /^ask:(title|meta|always):(.+)$/.exec(token);
+      const pair = /^mcp-pair:([a-z_]+)(?::(.+))?$/.exec(token);
+      const par = /^mcp-par:([a-z_]+)(?::([^;]+))?;([a-z_]+)(?::(.+))?$/.exec(token);
+      const result = /^mcp-result:([a-z_]+):(completed|failed):(.+)$/.exec(token);
       if (chunks) {
         matched = true;
         for (let index = 1; index <= Number(chunks[1]); index++) {
@@ -924,6 +1035,28 @@ export function serveFakeAcpAgent(stream: acp.Stream, options: FakeAcpAgentOptio
       } else if (mcp) {
         matched = true;
         await runBrowserTool(sessionId, mcp[1]!, mcp[2], signal);
+      } else if (askMcp) {
+        matched = true;
+        await askThenRunBrowserTool(sessionId, askMcp[1] === "mcp" ? "title" : "meta", askMcp[2]!, askMcp[3], signal);
+      } else if (askNamedAs) {
+        matched = true;
+        const named = decodeURIComponent(askNamedAs[2]!);
+        await askNamed(
+          sessionId,
+          askNamedAs[1] === "meta" ? { title: "Tool", meta: named } : { title: named, ...(askNamedAs[1] === "always" ? { noRejectOnce: true } : {}) },
+          signal,
+        );
+      } else if (pair) {
+        matched = true;
+        // Both calls go out before either is answered: the same tab, at once (042 R-561).
+        await Promise.all([runBrowserTool(sessionId, pair[1]!, pair[2], signal), runBrowserTool(sessionId, pair[1]!, pair[2], signal)]);
+      } else if (par) {
+        matched = true;
+        // The same tab, at once, two different tools; the first goes out first (042 T1176).
+        await Promise.all([runBrowserTool(sessionId, par[1]!, par[2], signal), runBrowserTool(sessionId, par[3]!, par[4], signal)]);
+      } else if (result) {
+        matched = true;
+        await fakeBrowserResult(sessionId, result[1]!, result[2] as "completed" | "failed", decodeURIComponent(result[3]!));
       } else if (drift) {
         matched = true;
         session.modeId = drift[1]!;
@@ -1080,7 +1213,10 @@ export function serveFakeAcpAgent(stream: acp.Stream, options: FakeAcpAgentOptio
     /** 021: DeepSeek continues a session without replaying it; the other scenarios do not offer it. */
     async resumeSession(params) {
       logRequest("session/resume", { sessionId: params.sessionId });
-      log({ method: "session/resume", params: { sessionId: params.sessionId, cwd: params.cwd, servers: params.mcpServers ?? [] } });
+      log({
+        method: "session/resume",
+        params: { sessionId: params.sessionId, cwd: params.cwd, servers: params.mcpServers ?? [], meta: params._meta ?? null },
+      });
       if (scenario !== "deepseek") throw acp.RequestError.methodNotFound("session/resume");
       const session = findSession(params.sessionId);
       rememberBrowserServer(params.sessionId, params.mcpServers ?? []);

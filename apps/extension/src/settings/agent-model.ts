@@ -1,10 +1,5 @@
-import {
-  CONVERSATION_AGENTS,
-  type AgentTestResult,
-  type ConversationAgent,
-  type ConversationAgentAvailability,
-  type SettingsState,
-} from "@hallpass/contracts";
+import type { AgentTestResult, ConversationAgent, ConversationAgentAvailability, SettingsState } from "@hallpass/contracts";
+import { agentEntryOf, offeredAgents } from "../agent-entries.js";
 import type { TextVars } from "./settings-text.js";
 
 /**
@@ -12,30 +7,31 @@ import type { TextVars } from "./settings-text.js";
  * projects and nothing else. The state says how ready the agent is; whether it is on is the Enabled
  * switch alone, so a switched-off agent keeps its state.
  */
-export type AgentState = "ready" | "readyWarnings" | "needsDownload" | "downloading" | "notInstalled";
-
-export const AGENT_ORDER: readonly ConversationAgent[] = CONVERSATION_AGENTS;
+export type AgentState = "ready" | "readyWarnings" | "needsDownload" | "downloading" | "notInstalled" | "needsSignIn" | "checking";
 
 /**
- * What the owner is told about the size and time of a download; today's figures, shown as estimates (spec "Assumptions").
- * Sizes are per agent, rounded from what was measured on the owner's machine: install folders (T794: Claude Code 60 MB,
- * Codex 17 MB) and the DeepSeek `npm ci` tree (T737: 726 MB). Hermes is installed by the owner; Hallpass downloads nothing for it.
+ * 042 R-553: the agents the page shows, in entry order - the offered entries (a retired one has no card).
+ * Read when called, so an entry added in `packages/contracts/src/panel-agents.ts` appears with no edit here.
  */
-export const DOWNLOAD_SIZE: Partial<Record<ConversationAgent, string>> = {
-  "claude-code": "60 MB",
-  codex: "20 MB",
-  deepseek: "730 MB",
-};
+export const agentOrder = (): readonly ConversationAgent[] => offeredAgents();
+
+/** What the owner is told about the time of a download; today's figure, shown as an estimate (spec "Assumptions"). */
 export const AGENT_DOWNLOAD_MINUTES = "5–6";
 
-/** DeepSeek is fetched whole; Claude Code and Codex need a small helper next to the program the owner has. */
+/**
+ * The size the owner is told ("60 MB") is the entry's own (`obtain.downloadSize`), an empty text for an
+ * agent Hallpass downloads nothing for.
+ */
+export { downloadSizeOf } from "../agent-entries.js";
+
+/** A fetched agent is downloaded whole; an adapter is a small helper next to the program the owner has. */
 export function downloadKind(agent: ConversationAgent): "helper" | "agent" {
-  return agent === "deepseek" ? "agent" : "helper";
+  return agentEntryOf(agent)?.obtain.kind === "fetched" ? "agent" : "helper";
 }
 
 /** The agents the owner installs themselves; Hallpass never downloads or updates them (D-021-3). */
 export function installedByOwner(agent: ConversationAgent): boolean {
-  return agent === "hermes";
+  return agentEntryOf(agent)?.obtain.kind === "installed";
 }
 
 const RUNNING_PHASES = ["preparing", "downloading", "finishing"] as const;
@@ -54,7 +50,8 @@ export function agentWarnings(entry: ConversationAgentAvailability, name: string
   for (const note of entry.notes ?? []) {
     warnings.push({ key: note === "git-missing" ? "settings.note.gitMissing" : "settings.note.preRelease", vars: { agent: name } });
   }
-  if (entry.agent === "hermes" && entry.setupSteps !== undefined) {
+  // An agent the owner sets up themselves (the entry says so) reports its steps; the warnings come from them.
+  if (installedByOwner(entry.agent) && entry.setupSteps !== undefined) {
     const found = (step: string): boolean | undefined => entry.setupSteps?.find((item) => item.step === step)?.found;
     if (found("mcp-component") === false) warnings.push({ key: "settings.warning.mcpMissing", vars: { agent: name } });
     // The variable is set in Windows (found) but this browser started before it was (restart not done).
@@ -73,8 +70,13 @@ export function agentWarnings(entry: ConversationAgentAvailability, name: string
 
 export function agentState(entry: ConversationAgentAvailability, name: string): AgentState {
   if (isDownloading(entry)) return "downloading";
+  // 042: the broker's check ran out of time and asks again in the background - not known yet, so no
+  // negative state (Not installed, Needs sign-in) until its answer comes in the next overview.
+  if (entry.availability === "checking") return "checking";
   if (entry.availability === "needs-install") return "needsDownload";
   if (entry.availability === "missing" || entry.availability === "version-problem") return "notInstalled";
+  // 042 R-559: installed and not signed in - not a ready state (no default, no Test) until the entry's sign-in step is done.
+  if (entry.availability === "needs-sign-in") return "needsSignIn";
   return agentWarnings(entry, name).length > 0 ? "readyWarnings" : "ready";
 }
 
@@ -87,22 +89,27 @@ export function canBeDefault(state: AgentState, enabled: boolean): boolean {
 
 /** FR-377: cards needing a download (or a reinstall) or carrying warnings start open. */
 export function needsAttention(state: AgentState, enabled: boolean): boolean {
-  return enabled && (state === "needsDownload" || state === "notInstalled" || state === "readyWarnings");
+  return enabled && (state === "needsDownload" || state === "notInstalled" || state === "needsSignIn" || state === "readyWarnings");
 }
 
 export type AgentSummary = { ready: number; total: number; downloading: number; attention: number; warnings: number };
 
-/** FR-376: the counts in the navigation; an agent that is switched off counts in the total and nowhere else. */
+/**
+ * FR-376: the counts in the navigation; an agent that is switched off counts in the total and nowhere else.
+ * 042: only the offered agents count - a retired agent has no card to attend to.
+ */
 export function summarize(state: SettingsState, nameOf: (agent: ConversationAgent) => string): AgentSummary {
-  const summary: AgentSummary = { ready: 0, total: state.agents.length, downloading: 0, attention: 0, warnings: 0 };
-  for (const entry of state.agents) {
+  const offered = agentOrder();
+  const shown = state.agents.filter((entry) => offered.includes(entry.agent));
+  const summary: AgentSummary = { ready: 0, total: shown.length, downloading: 0, attention: 0, warnings: 0 };
+  for (const entry of shown) {
     if (!state.choices.enabled[entry.agent]) continue;
     const kind = agentState(entry, nameOf(entry.agent));
     // "1 of 4 ready" with Hermes ready-with-warnings counted under warnings (spec US1 scenario 2).
     if (kind === "ready") summary.ready += 1;
     if (kind === "readyWarnings") summary.warnings += 1;
     if (kind === "downloading") summary.downloading += 1;
-    if (kind === "needsDownload" || kind === "notInstalled") summary.attention += 1;
+    if (kind === "needsDownload" || kind === "notInstalled" || kind === "needsSignIn") summary.attention += 1;
   }
   return summary;
 }
@@ -123,8 +130,9 @@ export function toolsStatus(entry: ConversationAgentAvailability): ToolsStatus {
     default:
       break;
   }
-  if (entry.agent === "deepseek") return "notSupported";
-  if (entry.agent === "hermes") return "needsComponent";
+  // Before the helper has said: what the entry says - an agent without the tools, or one the owner sets up first.
+  if (agentEntryOf(entry.agent)?.takesBrowserTools === false) return "notSupported";
+  if (installedByOwner(entry.agent)) return "needsComponent";
   return entry.availability === "ready" ? "available" : "afterHelper";
 }
 

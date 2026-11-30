@@ -169,8 +169,6 @@ type Overview = Pick<ConversationPanelState, "conversations" | "agents" | "folde
   notice?: ConversationPanelState["notice"];
   /** 026: the Hallpass skill's folders, for the settings page. */
   skills?: ConversationPanelState["skills"];
-  /** 027: the extra MCP servers, for the settings page. */
-  mcpServers?: ConversationPanelState["mcpServers"];
 };
 
 export function createConversationRelay(options: {
@@ -390,7 +388,10 @@ export function createConversationRelay(options: {
     if (command.type === "ui.conversation.open") {
       // T610: the panel switched when the open left; an answer only ends its `starting` - or, refused,
       // shows the chosen conversation's end (cannot-resume) or goes back to the one open before.
-      if (!frame.ok && frame.error.code === "cannot-resume") refusedResume.add(command.conversationId!);
+      // 042 R-554: `agent-retired` stays too - the panel shows that conversation's retired view.
+      if (!frame.ok && (frame.error.code === "cannot-resume" || frame.error.code === "agent-retired")) {
+        refusedResume.add(command.conversationId!);
+      }
       else if (!frame.ok) switchBack(command);
       changed();
     } else if (!frame.ok && command.type === "ui.conversation.start") {
@@ -489,7 +490,7 @@ export function createConversationRelay(options: {
       if (frame.type !== "conversation-browser-token" && frame.type !== "conversation-diagnostics") options.deliver?.(frame);
       switch (frame.type) {
         case "conversation-overview": {
-          const { conversations, agents, folders, consent, notice, skills, mcpServers } = frame;
+          const { conversations, agents, folders, consent, notice, skills } = frame;
           // T610: a refusal the broker now shows itself (or an entry no longer listed) needs no stand-in.
           for (const conversationId of refusedResume) {
             const listed = conversations.find((entry) => entry.conversationId === conversationId);
@@ -502,7 +503,6 @@ export function createConversationRelay(options: {
             ...(consent === undefined ? {} : { consent }),
             ...(notice === undefined ? {} : { notice }),
             ...(skills === undefined ? {} : { skills }),
-            ...(mcpServers === undefined ? {} : { mcpServers }),
           };
           claimStarts(conversations);
           changed();
@@ -655,8 +655,6 @@ export function createConversationRelay(options: {
         ...(overview?.notice === undefined ? {} : { notice: overview.notice }),
         // 026: for the settings page's skill section.
         ...(overview?.skills === undefined ? {} : { skills: overview.skills }),
-        // 027: for the settings page's extra MCP servers.
-        ...(overview?.mcpServers === undefined ? {} : { mcpServers: overview.mcpServers }),
       };
     },
   };

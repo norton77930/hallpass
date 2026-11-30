@@ -5,6 +5,7 @@ import { ConversationTab } from "../src/side-panel/agent/conversation/Conversati
 import { installAgentPort, project, renderShell, uninstallAgentPort, type FakeAgentPort } from "./helpers/agent-shell-harness.js";
 import { CONVERSATION_ID, CONVERSATION_READY, VIEW, emitEvent, installTabStorage, withConversation } from "./helpers/conversation-fixtures.js";
 
+
 /**
  * 023/T718, T719, T724 (US3 + US4, D-023-2, D-023-6, R-365, R-369, FR-364, FR-369, FR-370, FR-373) -
  * the two notices the broker raises with an agent (and a variable name) attached, said in the panel's
@@ -57,39 +58,22 @@ describe("023 notices with an agent attached", () => {
   }
 
   describe("browser-tools-missing (T718, T719)", () => {
-    it("Hermes: says its optional MCP component is missing and what to do", async () => {
+    // 042 R-553: the per-agent sentences (Hermes' missing MCP component, DeepSeek's no-browser line) left with the
+    // per-agent key tables; one neutral sentence names the agent.
+    it("says one sentence naming the agent, whichever agent it is", async () => {
       await open("hermes");
       emitEvent(port, 1, notice("browser-tools-missing", "hermes"));
 
       const box = noticeBox("browser-tools-missing")!;
-      expect(box.textContent).toBe(
-        "Hermes could not take Hallpass's browser tools: its optional MCP component is missing. Add it to Hermes (the mcp extra), then start a new conversation.",
-      );
-      expect(box.querySelector("code")?.textContent).toBe("mcp");
-      expect(box.textContent).not.toContain("broker's English");
-    });
-
-    it("DeepSeek: says it cannot use the browser and what to attach instead", async () => {
-      await open("deepseek");
-      emitEvent(port, 1, notice("browser-tools-missing", "deepseek"));
-
-      expect(noticeBox("browser-tools-missing")!.textContent).toBe(
-        "DeepSeek cannot use the browser by itself. Attach a screenshot or the current tab instead.",
-      );
+      expect(box.textContent).toBe("Hermes could not take Hallpass's browser tools.");
+      expect(box.querySelector("code")).toBeNull();
     });
 
     it("says it in zh-TW", async () => {
       await open("hermes", "zh-TW");
       emitEvent(port, 1, notice("browser-tools-missing", "hermes"));
-      expect(noticeBox("browser-tools-missing")!.textContent).toContain("Hermes 沒有取得 Hallpass 的瀏覽器工具");
+      expect(noticeBox("browser-tools-missing")!.textContent).toBe("Hermes 沒有取得 Hallpass 的瀏覽器工具。");
       expect(document.body.textContent).not.toContain("could not take");
-      cleanup();
-
-      renderShell("zh-TW");
-      project(port, withConversation(withView({ agent: "deepseek" })));
-      await settle();
-      emitEvent(port, 1, notice("browser-tools-missing", "deepseek"));
-      expect(noticeBox("browser-tools-missing")!.textContent).toContain("DeepSeek 無法自行使用瀏覽器");
     });
 
     it("an agent with no words of its own still gets a sentence naming it", async () => {

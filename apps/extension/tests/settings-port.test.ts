@@ -7,6 +7,7 @@ import { decideGate } from "../src/service-worker/agent-tools/gate.js";
 import { AGENT_APPEARANCE_STORAGE_KEY } from "../src/service-worker/agent-appearance.js";
 import { createSettingsPort, isTrustedSettingsSender } from "../src/service-worker/settings-port.js";
 
+
 /**
  * 024 T746, T748, T778 (R-373, contracts/frames.md, data-model "Settings projection") - the settings
  * page's own port.
@@ -273,7 +274,7 @@ describe("024 T748 settings projection and commands", () => {
       versions: { extension: "0.16.0", match: true },
       paired: [expect.objectContaining({ agentId: "agent-1" })],
       consent: "unknown",
-      choices: { enabled: { "claude-code": true, codex: true, hermes: true, deepseek: true }, default: "claude-code" },
+      choices: { enabled: { "claude-code": true, usher: true, codex: false, hermes: true, deepseek: false }, default: "claude-code" },
     });
     const text = JSON.stringify(page.sent);
     for (const absent of ["promptId", "click Save", "session-h1", "sessions", "\"tabs\"", "pending", "conversations"]) {
@@ -410,7 +411,7 @@ describe("024 T748 settings projection and commands", () => {
       { type: "ui.agent.site-plan-withdraw", payload: { sessionId: "session-h1" } },
       { type: "ui.agent.effect-decide", payload: { promptId: "p-1", allow: true } },
       { type: "ui.agent.pair-decide", payload: { agentId: "agent-1", accepted: true } },
-      { type: "ui.conversation.start", payload: { agent: "codex", folder: { kind: "scratch" } } },
+      { type: "ui.conversation.start", payload: { agent: "hermes", folder: { kind: "scratch" } } },
       { type: "ui.conversation.send", payload: { conversationId: "conv-aaaaaaaaaaaaaaaa1", text: "hi" } },
       { type: "ui.conversation.answer", payload: { conversationId: "conv-aaaaaaaaaaaaaaaa1", requestId: "r", answer: "allow-once" } },
       { type: "ui.conversation.diagnostics", payload: { conversationId: "conv-aaaaaaaaaaaaaaaa1" } },
@@ -443,10 +444,10 @@ describe("024 T748 settings projection and commands", () => {
 
     const commands = [
       { type: "ui.conversation.check-agents", payload: {} },
-      { type: "ui.conversation.install", payload: { agent: "codex" } },
-      { type: "ui.conversation.install-cancel", payload: { agent: "codex" } },
-      { type: "ui.conversation.test", payload: { agent: "codex" } },
-      { type: "ui.conversation.diagnostics", payload: { agent: "codex" } },
+      { type: "ui.conversation.install", payload: { agent: "claude-code" } },
+      { type: "ui.conversation.install-cancel", payload: { agent: "claude-code" } },
+      { type: "ui.conversation.test", payload: { agent: "hermes" } },
+      { type: "ui.conversation.diagnostics", payload: { agent: "hermes" } },
     ];
     for (const [index, command] of commands.entries()) asking.emit({ ...command, commandId: `s-${index}` });
     for (const [index, command] of commands.entries()) {
@@ -455,12 +456,12 @@ describe("024 T748 settings projection and commands", () => {
       );
       built.nativePort.emit({ type: "conversation-result", sessionId: BROKER, commandId: `s-${index}`, ok: true });
     }
-    built.nativePort.emit({ type: "conversation-diagnostics", sessionId: BROKER, agent: "codex", readAt: READ_AT, lines: ["INFO up"] });
+    built.nativePort.emit({ type: "conversation-diagnostics", sessionId: BROKER, agent: "hermes", readAt: READ_AT, lines: ["INFO up"] });
 
     await vi.waitFor(() => expect(ofType(asking, "worker.settings.result")).toHaveLength(commands.length));
     await vi.waitFor(() =>
       expect(ofType(asking, "worker.settings.diagnostics")).toEqual([
-        { type: "worker.settings.diagnostics", payload: { agent: "codex", readAt: READ_AT, lines: ["INFO up"] } },
+        { type: "worker.settings.diagnostics", payload: { agent: "hermes", readAt: READ_AT, lines: ["INFO up"] } },
       ]),
     );
     for (const message of asking.sent) expect(settingsMessageSchema.safeParse(message).success).toBe(true);
@@ -491,30 +492,6 @@ describe("024 T748 settings projection and commands", () => {
     await vi.waitFor(() =>
       expect(ofType(page, "worker.settings.result")).toContainEqual({ type: "worker.settings.result", payload: { commandId: "k-1", ok: false, error: { code: "skill-write-failed", detail: "EACCES" } } }),
     );
-  });
-
-  it("027: the overview's extra MCP servers reach the page, and its three commands are forwarded to the broker", async () => {
-    const built = setup();
-    await linkReady(built.nativePort);
-    built.nativePort.emit({ type: "hello", sessionId: BROKER, agentId: "hallpass-broker", displayName: "Hallpass conversations", role: "broker" });
-    const mcpServers = {
-      servers: [{ name: "github", command: "npx", args: [], variables: [{ name: "GITHUB_TOKEN", set: true }], agents: ["claude-code"] }],
-    };
-    built.nativePort.emit({ type: "conversation-overview", sessionId: BROKER, conversations: [], agents: [], folders: [], mcpServers });
-    const page = fakePort();
-    built.settings.accept(page);
-    await vi.waitFor(() => expect(lastState(page)?.mcpServers).toEqual(mcpServers));
-    expect(settingsMessageSchema.safeParse({ type: "worker.settings.state", payload: lastState(page) }).success).toBe(true);
-
-    const commands = [
-      { type: "ui.conversation.mcp-server-save", payload: { server: { name: "db", command: "node", args: ["db.js"], variables: [], agents: ["hermes"] } } },
-      { type: "ui.conversation.mcp-server-remove", payload: { name: "db" } },
-      { type: "ui.conversation.mcp-server-check", payload: { name: "github" } },
-    ];
-    for (const [index, command] of commands.entries()) page.emit({ ...command, commandId: `x-${index}` });
-    for (const [index, command] of commands.entries()) {
-      await vi.waitFor(() => expect(built.nativePort.sent).toContainEqual({ type: "conversation-command", sessionId: BROKER, commandId: `x-${index}`, command }));
-    }
   });
 
   it("the side-panel-agent switch from the page records the owner's answer the way the panel's does", async () => {
@@ -578,9 +555,7 @@ describe("024 T771 / T787 the page's own records", () => {
     const built = setup();
     await brokerUp(built.nativePort, [
       { agent: "claude-code", availability: "ready" },
-      { agent: "codex", availability: "ready" },
-      { agent: "hermes", availability: "missing" },
-      { agent: "deepseek", availability: "ready" },
+      { agent: "hermes", availability: "ready" },
     ]);
     const first = fakePort();
     const second = fakePort({ sender: { ...SETTINGS_SENDER, tab: { id: 32, windowId: 900 } } });
@@ -594,24 +569,24 @@ describe("024 T771 / T787 the page's own records", () => {
 
     await vi.waitFor(() =>
       expect(ofType(first, "worker.settings.result")).toEqual([
-        { type: "worker.settings.result", payload: { commandId: "s-1", ok: true, defaultMovedTo: "codex" } },
+        { type: "worker.settings.result", payload: { commandId: "s-1", ok: true, defaultMovedTo: "hermes" } },
       ]),
     );
     for (const page of [first, second]) {
-      expect(ofType(page, "worker.settings.toast")).toEqual([{ type: "worker.settings.toast", payload: { kind: "default-moved", agent: "codex" } }]);
-      await vi.waitFor(() => expect(lastState(page)).toMatchObject({ choices: { default: "codex", enabled: { "claude-code": false } } }));
+      expect(ofType(page, "worker.settings.toast")).toEqual([{ type: "worker.settings.toast", payload: { kind: "default-moved", agent: "hermes" } }]);
+      await vi.waitFor(() => expect(lastState(page)).toMatchObject({ choices: { default: "hermes", enabled: { "claude-code": false } } }));
     }
     await vi.waitFor(() =>
       expect(
         (ofType(panel, "worker.agent.state").at(-1) as { payload: { conversation: { choices?: unknown } } }).payload.conversation.choices,
-      ).toEqual({ enabled: { "claude-code": false, codex: true, hermes: true, deepseek: true }, default: "codex" }),
+      ).toEqual({ enabled: { "claude-code": false, usher: true, codex: false, hermes: true, deepseek: false }, default: "hermes" }),
     );
 
-    first.emit({ type: "ui.settings.choices-set", payload: { default: "hermes" }, commandId: "s-2" });
+    first.emit({ type: "ui.settings.choices-set", payload: { default: "claude-code" }, commandId: "s-2" });
     await vi.waitFor(() =>
       expect(ofType(first, "worker.settings.result").at(-1)).toEqual({
         type: "worker.settings.result",
-        payload: { commandId: "s-2", ok: false, error: { code: "agent-not-ready" } },
+        payload: { commandId: "s-2", ok: false, error: { code: "agent-disabled" } },
       }),
     );
     expect(ofType(first, "worker.settings.toast")).toHaveLength(1);
@@ -644,13 +619,13 @@ describe("024 T765 (worker) toasts", () => {
     browserId: "b-12345678",
     ...(phase === "failed" ? { error: "npm could not reach the registry." } : {}),
   });
-  const overview = (codex: Record<string, unknown>, deepseek: Record<string, unknown> = {}) => ({
+  const overview = (claude: Record<string, unknown>, hermes: Record<string, unknown> = {}) => ({
     type: "conversation-overview",
     sessionId: BROKER,
     conversations: [],
     agents: [
-      { agent: "codex", availability: "needs-install", ...codex },
-      { agent: "deepseek", availability: "needs-install", ...deepseek },
+      { agent: "claude-code", availability: "needs-install", ...claude },
+      { agent: "hermes", availability: "needs-install", ...hermes },
     ],
     folders: [],
   });
@@ -664,14 +639,14 @@ describe("024 T765 (worker) toasts", () => {
     const second = fakePort({ sender: { ...SETTINGS_SENDER, tab: { id: 32, windowId: 900 } } });
     built.settings.accept(first);
     built.settings.accept(second);
-    await vi.waitFor(() => expect(lastState(second)).toMatchObject({ agents: [expect.objectContaining({ agent: "codex" }), expect.anything()] }));
+    await vi.waitFor(() => expect(lastState(second)).toMatchObject({ agents: [expect.objectContaining({ agent: "claude-code" }), expect.anything()] }));
 
     built.nativePort.emit(overview({ availability: "ready", install: install("done") }, { install: install("failed") }));
     for (const page of [first, second]) {
       await vi.waitFor(() =>
         expect(ofType(page, "worker.settings.toast").map((message) => (message as { payload: unknown }).payload)).toEqual([
-          { kind: "install-done", agent: "codex" },
-          { kind: "install-failed", agent: "deepseek" },
+          { kind: "install-done", agent: "claude-code" },
+          { kind: "install-failed", agent: "hermes" },
         ]),
       );
     }
@@ -682,7 +657,7 @@ describe("024 T765 (worker) toasts", () => {
     built.nativePort.emit(overview({ availability: "ready", install: install("done"), lastTest }, { install: install("failed") }));
     for (const page of [first, second]) {
       await vi.waitFor(() => expect(ofType(page, "worker.settings.toast")).toHaveLength(3));
-      expect((ofType(page, "worker.settings.toast").at(-1) as { payload: unknown }).payload).toEqual({ kind: "test-done", agent: "codex" });
+      expect((ofType(page, "worker.settings.toast").at(-1) as { payload: unknown }).payload).toEqual({ kind: "test-done", agent: "claude-code" });
     }
     built.nativePort.emit(overview({ availability: "ready", install: install("done"), lastTest }, { install: install("failed") }));
     await new Promise((resolve) => setTimeout(resolve, 20));

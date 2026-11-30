@@ -115,6 +115,12 @@ export type CroppedImage = { data: string; width: number; height: number };
 export type CaptureDeps = {
   captureVisibleTab?: (windowId: number) => Promise<string>;
   activateTab?: (tabId: number) => Promise<void>;
+  /**
+   * Whether the window is showing the tab right now (042 review round 1, CR-I1): asked on both sides
+   * of every `captureVisibleTab`, which photographs the window rather than the tab. A tab Chrome no
+   * longer has is not showing.
+   */
+  isShowing?: (tabId: number, windowId: number) => Promise<boolean>;
   crop?: (dataUrl: string, request: CropRequest) => Promise<CroppedImage | undefined>;
   /** The picture's own pixel size when nothing had to be cropped, for the answer's `width`/`height`. */
   measure?: (dataUrl: string) => Promise<CaptureFrame | undefined>;
@@ -198,6 +204,79 @@ async function captureWithChrome(windowId: number): Promise<string> {
 
 async function activateWithChrome(tabId: number): Promise<void> {
   await chrome.tabs.update(tabId, { active: true });
+}
+
+async function isShowingWithChrome(tabId: number, windowId: number): Promise<boolean> {
+  const tab = await chrome.tabs.get(tabId);
+  return tab.active === true && tab.windowId === windowId;
+}
+
+/**
+ * A visible-tab picture taken while its window was not showing the tab it was asked for (042 review
+ * round 1, CR-I1). Thrown, so every caller answers it the way it answers a capture Chrome refused.
+ */
+export class CaptureNotOfTab extends Error {
+  constructor() {
+    super("the window was not showing the tab at the picture");
+    this.name = "CaptureNotOfTab";
+  }
+}
+
+/**
+ * A visible-tab or protocol shot that did not answer within `SURFACE_CAPTURE_TIMEOUT_MS` (042 review
+ * round 2). Thrown, so every caller answers it the way it answers a capture Chrome refused.
+ */
+export class CaptureTimeout extends Error {
+  constructor() {
+    super("capture-timed-out");
+    this.name = "CaptureTimeout";
+  }
+}
+
+/**
+ * The shot, bounded like the surface one (042 review round 2). It is taken inside its window's turn,
+ * so a shot that never settled would hold every later picture in that window until the worker
+ * restarted; on the bound the call fails, the owner's tab is put back, and the turn moves on. The
+ * late answer settles a promise nobody reads, and a picture the window took meanwhile is still
+ * checked against the tab the next call named.
+ */
+async function boundedShot<T>(shot: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      shot,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new CaptureTimeout()), SURFACE_CAPTURE_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * One capture at a time per window (042 review round 1, CR-I1).
+ *
+ * A window shows one tab, and bringing a tab forward to photograph it changes which. Two pictures
+ * in one window that overlap - two sessions, or one session's two tabs, which the host's per-tab
+ * queue lets run together - would each activate its own tab and shoot whichever the other left in
+ * front. So activate, shoot and restore are one turn per window; other windows are not held up.
+ */
+const windowTurns = new Map<number, Promise<unknown>>();
+
+async function inWindowTurn<T>(windowId: number, run: () => Promise<T>): Promise<T> {
+  const previous = windowTurns.get(windowId) ?? Promise.resolve();
+  const mine = previous.then(run, run);
+  const settled = mine.then(
+    () => undefined,
+    () => undefined,
+  );
+  windowTurns.set(windowId, settled);
+  try {
+    return await mine;
+  } finally {
+    if (windowTurns.get(windowId) === settled) windowTurns.delete(windowId);
+  }
 }
 
 /**
@@ -513,17 +592,19 @@ export async function captureThroughProtocol(input: {
   // shows 100 px of blank above it). At zoom 1 the two are the same.
   const factor = input.pageScale ?? 1;
   const offset = { x: Math.round(measured.x * factor), y: Math.round(measured.y * factor) };
-  const shot = await input.send(input.tabId, "Page.captureScreenshot", {
-    format: "png",
-    fromSurface: true,
-    clip: {
-      x: input.clip.x + offset.x,
-      y: input.clip.y + offset.y,
-      width: input.clip.width,
-      height: input.clip.height,
-      scale: input.scale,
-    },
-  });
+  const shot = await boundedShot(
+    input.send(input.tabId, "Page.captureScreenshot", {
+      format: "png",
+      fromSurface: true,
+      clip: {
+        x: input.clip.x + offset.x,
+        y: input.clip.y + offset.y,
+        width: input.clip.width,
+        height: input.clip.height,
+        scale: input.scale,
+      },
+    }),
+  );
   const data = shot["data"];
   if (typeof data !== "string" || data.length === 0) {
     throw new Error("the protocol capture answered no image");
@@ -602,18 +683,45 @@ export type CaptureInput = {
 
 /** The lossless picture, at the size the answer will have; every branch here is a PNG. */
 async function capturePicture(input: CaptureInput, deps: CaptureDeps): Promise<CapturedImage> {
-  const mimeType = "image/png" as const;
   const capture = deps.captureVisibleTab ?? captureWithChrome;
-  const activate = deps.activateTab ?? activateWithChrome;
-  const crop = deps.crop ?? cropWithCanvas;
-  const measure = deps.measure ?? measureWithCanvas;
-  const scale = input.scale ?? 1;
   // Without a `send` there is nothing to take a protocol picture over, so the tab is photographed
   // the way every other tab is: honest about the path, rather than failing the call.
   const path: CapturePath =
     (input.path?.kind === "protocol" || input.path?.kind === "surface") && deps.send
       ? input.path
       : { kind: "visible-tab" };
+  /**
+   * 042 review round 1, CR-I1: the visible-tab picture is of whatever the window shows, so it is only
+   * kept when the window showed the named tab on both sides of it. Everything else - a tab another
+   * capture brought forward, a tab Chrome closed under the call and replaced with its neighbour - is
+   * a picture of a tab nobody asked for, and is thrown away as a capture that failed.
+   */
+  const isShowing = deps.isShowing ?? isShowingWithChrome;
+  const showing = () => isShowing(input.tabId, input.windowId).catch(() => false);
+  const captureShowing = async (): Promise<string> => {
+    if (!(await showing())) throw new CaptureNotOfTab();
+    const dataUrl = await boundedShot(capture(input.windowId));
+    if (!(await showing())) throw new CaptureNotOfTab();
+    return dataUrl;
+  };
+  // A picture that changes or reads which tab the window shows takes the window's turn; one taken
+  // off the tab's own surface, of a tab already in front, changes nothing and waits for nothing.
+  const takesWindowTurn = !input.isActive || path.kind === "visible-tab";
+  const take = () => capturePictureInWindow(input, deps, path, captureShowing);
+  return takesWindowTurn ? inWindowTurn(input.windowId, take) : take();
+}
+
+async function capturePictureInWindow(
+  input: CaptureInput,
+  deps: CaptureDeps,
+  path: CapturePath,
+  captureShowing: () => Promise<string>,
+): Promise<CapturedImage> {
+  const mimeType = "image/png" as const;
+  const activate = deps.activateTab ?? activateWithChrome;
+  const crop = deps.crop ?? cropWithCanvas;
+  const measure = deps.measure ?? measureWithCanvas;
+  const scale = input.scale ?? 1;
 
   if (!input.isActive) {
     await activate(input.tabId);
@@ -667,7 +775,7 @@ async function capturePicture(input: CaptureInput, deps: CaptureDeps): Promise<C
     }
     // 031: the surface is the same viewport picture, so from here on the two paths are one.
     const dataUrl =
-      path.kind === "surface" && deps.send ? await captureSurface(deps.send, input.tabId) : await capture(input.windowId);
+      path.kind === "surface" && deps.send ? await captureSurface(deps.send, input.tabId) : await captureShowing();
     let measured: CaptureFrame | undefined;
     if (!input.region) {
       // The whole viewport, in the frame's CSS pixels and under the size budget (2026-10-17). A

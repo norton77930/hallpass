@@ -4,6 +4,7 @@ import { settingsStateSchema } from "@hallpass/contracts";
 import { prototypeAState } from "./fixtures/settings-prototype-a.js";
 import { NOW, agentEntry, okSend, renderSettings, ui, withAgent } from "./fixtures/settings-harness.js";
 
+
 /**
  * 024 T756 / T772 - the Agents section from the projection alone: each agent's state (R-374), the
  * collapsed row, which cards start open, and the navigation's counts. The data is prototype A's.
@@ -22,6 +23,16 @@ const card = (container: HTMLElement, agent: string): HTMLElement => {
   return found;
 };
 
+const needsDownload = (state = prototypeAState(NOW)) =>
+  withAgent(state, "claude-code", () => ({ agent: "claude-code", availability: "needs-install", accepts: { image: true, context: true } }));
+const downloading = (state = prototypeAState(NOW)) =>
+  withAgent(state, "claude-code", () => ({
+    agent: "claude-code",
+    availability: "needs-install",
+    installing: "downloading",
+    install: { phase: "downloading", percent: 42, etaSeconds: 191, startedAt: new Date(NOW).toISOString(), browserId: "browser-work" },
+  }));
+
 describe("T756 the fixture is a settings projection", () => {
   it("parses with the contract's own schema", () => {
     expect(() => settingsStateSchema.parse(prototypeAState(NOW))).not.toThrow();
@@ -33,12 +44,18 @@ describe("T756 state mapping (R-374, D-024-14)", () => {
     const { container } = renderSettings();
     expect(card(container, "claude-code").getAttribute("data-state")).toBe("ready");
     expect(within(card(container, "claude-code")).getByText(ui("settings.state.ready"))).toBeTruthy();
-    expect(card(container, "codex").getAttribute("data-state")).toBe("needsDownload");
-    expect(within(card(container, "codex")).getByText(ui("settings.state.needsDownload"))).toBeTruthy();
     expect(card(container, "hermes").getAttribute("data-state")).toBe("readyWarnings");
     expect(within(card(container, "hermes")).getByText(ui("settings.state.readyWarnings"))).toBeTruthy();
-    expect(card(container, "deepseek").getAttribute("data-state")).toBe("downloading");
-    expect(within(card(container, "deepseek")).getByText(ui("settings.state.downloading"))).toBeTruthy();
+    // 042: only the two offered agents have a card, so the other two states are read off Claude Code's entry.
+    expect(container.querySelector('[data-agent="codex"]')).toBeNull();
+    expect(container.querySelector('[data-agent="deepseek"]')).toBeNull();
+    const needs = renderSettings({ state: needsDownload() });
+    expect(card(needs.container, "claude-code").getAttribute("data-state")).toBe("needsDownload");
+    expect(within(card(needs.container, "claude-code")).getByText(ui("settings.state.needsDownload"))).toBeTruthy();
+    needs.unmount();
+    const busy = renderSettings({ state: downloading() });
+    expect(card(busy.container, "claude-code").getAttribute("data-state")).toBe("downloading");
+    expect(within(card(busy.container, "claude-code")).getByText(ui("settings.state.downloading"))).toBeTruthy();
   });
 
   it("maps a program that is not there, or whose version cannot be read, to Not installed", () => {
@@ -100,7 +117,9 @@ describe("T756 state mapping (R-374, D-024-14)", () => {
     const claude = within(card(container, "claude-code"));
     expect(claude.queryByText(ui("settings.check.helperMissing"))).toBeNull();
     expect(claude.getByText(ui("settings.check.afterDownload"))).toBeTruthy();
-    expect(within(card(container, "codex")).getByText(ui("settings.check.helperMissing"))).toBeTruthy();
+
+    const needs = renderSettings({ state: needsDownload() });
+    expect(within(card(needs.container, "claude-code")).getByText(ui("settings.check.helperMissing"))).toBeTruthy();
   });
 
   it("maps a ready agent with a note to Ready with warnings, and one without to Ready", () => {
@@ -125,12 +144,12 @@ describe("T756 state mapping (R-374, D-024-14)", () => {
 describe("T756 the collapsed row and which cards start open (FR-377)", () => {
   it("starts the cards that need a download or carry warnings open, and the others closed", () => {
     const { container } = renderSettings();
-    const open = (agent: string): string | null =>
-      disclosure(card(container, agent)).getAttribute("aria-expanded");
-    expect(open("codex")).toBe("true");
+    const open = (agent: string, from = container): string | null =>
+      disclosure(card(from, agent)).getAttribute("aria-expanded");
     expect(open("hermes")).toBe("true");
     expect(open("claude-code")).toBe("false");
-    expect(open("deepseek")).toBe("false");
+    const needs = renderSettings({ state: needsDownload() });
+    expect(open("claude-code", needs.container)).toBe("true");
   });
 
   it("shows on a collapsed row the name, state, default mark, Enabled switch and the download's bar", () => {
@@ -141,10 +160,11 @@ describe("T756 the collapsed row and which cards start open (FR-377)", () => {
     // Closed: the checks and the actions are not in the page.
     expect(within(claude).queryByText(ui("settings.check.version"))).toBeNull();
 
-    const deepseek = card(container, "deepseek");
-    const bar = within(deepseek).getByRole("progressbar");
+    const busy = renderSettings({ state: downloading() });
+    const downloadingCard = card(busy.container, "claude-code");
+    const bar = within(downloadingCard).getByRole("progressbar");
     expect(bar.getAttribute("aria-valuenow")).toBe("42");
-    expect(within(deepseek).getByText("42 %")).toBeTruthy();
+    expect(within(downloadingCard).getByText("42 %")).toBeTruthy();
   });
 
   it("shows the warning count on a collapsed row that has warnings, in the singular for one", () => {
@@ -182,8 +202,8 @@ describe("T756 the collapsed row and which cards start open (FR-377)", () => {
   });
 
   it("opens the card a route names (#agents/<agent>)", () => {
-    const { container } = renderSettings({ route: { section: "agents", agent: "deepseek" } });
-    expect(disclosure(card(container, "deepseek")).getAttribute("aria-expanded")).toBe("true");
+    const { container } = renderSettings({ route: { section: "agents", agent: "claude-code" } });
+    expect(disclosure(card(container, "claude-code")).getAttribute("aria-expanded")).toBe("true");
   });
 });
 
@@ -192,7 +212,7 @@ describe("T756 the navigation and the summary (FR-376)", () => {
     renderSettings();
     const nav = screen.getByRole("navigation", { name: ui("settings.nav.label") });
     const agents = within(nav).getByRole("button", { name: new RegExp(ui("settings.nav.agents")) });
-    expect(agents.textContent).toContain("1/4");
+    expect(agents.textContent).toContain("2/3");
     expect(within(agents).getByText(ui("settings.nav.warningMark"))).toBeTruthy();
     expect(within(nav).getByRole("button", { name: new RegExp(ui("settings.nav.sites")) }).textContent).toContain("3");
     expect(within(nav).getByRole("button", { name: new RegExp(ui("settings.nav.tools")) })).toBeTruthy();
@@ -201,11 +221,17 @@ describe("T756 the navigation and the summary (FR-376)", () => {
   });
 
   it("summarises ready, downloading, needing attention and warned agents", () => {
-    renderSettings();
-    expect(screen.getByText(ui("settings.summary.ready", { ready: 1, total: 4 }))).toBeTruthy();
-    expect(screen.getByText(ui("settings.summary.downloading", { count: 1 }))).toBeTruthy();
-    expect(screen.getByText(ui("settings.summary.attention", { count: 1 }))).toBeTruthy();
+    const base = renderSettings();
+    expect(screen.getByText(ui("settings.summary.ready", { ready: 2, total: 3 }))).toBeTruthy();
     expect(screen.getByText(ui("settings.summary.warnings", { count: 1 }))).toBeTruthy();
+    expect(screen.queryByText(ui("settings.summary.downloading", { count: 1 }))).toBeNull();
+    base.unmount();
+
+    const busy = renderSettings({ state: downloading() });
+    expect(screen.getByText(ui("settings.summary.downloading", { count: 1 }))).toBeTruthy();
+    busy.unmount();
+    renderSettings({ state: needsDownload() });
+    expect(screen.getByText(ui("settings.summary.attention", { count: 1 }))).toBeTruthy();
   });
 
   it("shows no warning mark when no enabled agent has a warning", () => {
@@ -247,8 +273,8 @@ describe("T772 the Enabled switch, Make default and the default mark (FR-382, FR
     const send = okSend();
     const { container } = renderSettings({ send });
     send.mockClear();
-    fireEvent.click(within(card(container, "deepseek")).getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "DeepSeek" }) }));
-    expect(send.mock.calls[0]?.[0]).toEqual({ type: "ui.settings.choices-set", payload: { enabled: { deepseek: false } } });
+    fireEvent.click(within(card(container, "hermes")).getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Hermes" }) }));
+    expect(send.mock.calls[0]?.[0]).toEqual({ type: "ui.settings.choices-set", payload: { enabled: { hermes: false } } });
   });
 
   it("marks the default and offers Make default on a ready, enabled agent that is not it", () => {
@@ -268,11 +294,14 @@ describe("T772 the Enabled switch, Make default and the default mark (FR-382, FR
   it("shows Make default greyed with its reason for an agent that is not ready or not enabled", () => {
     const state = prototypeAState(NOW);
     const off = { ...state, choices: { enabled: { ...state.choices.enabled, hermes: false }, default: state.choices.default } };
+    const notReady = needsDownload({ ...state, choices: { ...state.choices, default: "hermes" } });
+    const first = renderSettings({ state: notReady });
+    const claudeButton = within(card(first.container, "claude-code")).getByRole("button", { name: ui("settings.card.makeDefaultLabel", { agent: "Claude Code" }) });
+    expect((claudeButton as HTMLButtonElement).disabled).toBe(true);
+    expect(claudeButton.getAttribute("title")).toBe(ui("settings.card.defaultReason.notReady"));
+    expect(document.getElementById(claudeButton.getAttribute("aria-describedby") ?? "")?.textContent).toBe(ui("settings.card.defaultReason.notReady"));
+    first.unmount();
     const { container } = renderSettings({ state: off });
-    const codex = within(card(container, "codex")).getByRole("button", { name: ui("settings.card.makeDefaultLabel", { agent: "Codex" }) });
-    expect((codex as HTMLButtonElement).disabled).toBe(true);
-    expect(codex.getAttribute("title")).toBe(ui("settings.card.defaultReason.notReady"));
-    expect(document.getElementById(codex.getAttribute("aria-describedby") ?? "")?.textContent).toBe(ui("settings.card.defaultReason.notReady"));
     const hermes = within(card(container, "hermes")).getByRole("button", { name: ui("settings.card.makeDefaultLabel", { agent: "Hermes" }) });
     expect((hermes as HTMLButtonElement).disabled).toBe(true);
     expect(hermes.getAttribute("title")).toBe(ui("settings.card.defaultReason.off"));
@@ -296,7 +325,7 @@ describe("T772 the Enabled switch, Make default and the default mark (FR-382, FR
     send.mockImplementation(async () => ({ commandId: "t", ok: false, error: { code: "invalid-command" } }));
     const { container } = renderSettings({ send });
     send.mockClear();
-    fireEvent.click(within(card(container, "deepseek")).getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "DeepSeek" }) }));
+    fireEvent.click(within(card(container, "hermes")).getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Hermes" }) }));
     expect(await screen.findByText(ui("settings.error.generic"))).toBeTruthy();
   });
 

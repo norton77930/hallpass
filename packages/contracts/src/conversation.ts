@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PANEL_AGENT_ENTRIES, PANEL_AGENT_IDS } from "./panel-agents.js";
 
 /**
  * 019 - a conversation in the side panel: the shapes shared by the broker (the host process that
@@ -15,30 +16,23 @@ import { z } from "zod";
  */
 
 /**
- * The agents the panel can run (019 D-019-1; 021 contracts/agents.md adds Hermes and DeepSeek). The
- * order is the panel's list order and the default-agent fallback order (first ready). Another agent
- * is a spec amendment, not a payload.
+ * The agents the panel has ever run (019 D-019-1; 021 contracts/agents.md adds Hermes and DeepSeek).
+ * 042 R-553: derived from the shipped entries (`panel-agents.ts`), so the list and the data cannot
+ * drift; retired ids stay so stored conversations parse (R-554). The order is the panel's list order
+ * and the default-agent fallback order (first ready). Another agent is an entry, not a payload.
  */
-export const CONVERSATION_AGENTS = ["claude-code", "codex", "hermes", "deepseek"] as const;
+export const CONVERSATION_AGENTS = PANEL_AGENT_IDS;
 export const conversationAgentSchema = z.enum(CONVERSATION_AGENTS);
 export type ConversationAgent = z.infer<typeof conversationAgentSchema>;
 
 /**
  * The only two modes a panel conversation can be in (FR-289, FR-292). A first start is in the mode
- * chosen before its first message (FR-361); every resume starts `strict` again, except for an agent in
- * `CONVERSATION_MODE_FIXED_AGENTS`, which keeps its first mode (FR-360). `agent-review` lets the
- * agent's own review decide inside the allow-list.
+ * chosen before its first message (FR-361); every resume starts `strict` again. `agent-review` lets the
+ * agent's own review decide inside the allow-list. 042 R-556: parse-only now - one mode is launched.
  */
 export const CONVERSATION_MODES = ["strict", "agent-review"] as const;
 export const conversationModeSchema = z.enum(CONVERSATION_MODES);
 export type ConversationMode = z.infer<typeof conversationModeSchema>;
-
-/**
- * 021 D-021-16 (R-359, FR-360): the agents whose mode is fixed once a conversation has started -
- * DeepSeek keeps the permission mode its session was created with. Their mode is chosen with the
- * start (`ui.conversation.start`'s `mode`), a resume keeps it, and a change is refused `mode-fixed`.
- */
-export const CONVERSATION_MODE_FIXED_AGENTS = ["deepseek"] as const satisfies readonly ConversationAgent[];
 
 /**
  * Where a conversation lives, fixed for its life (FR-303). The scratch path is derived from the
@@ -233,8 +227,17 @@ export const conversationViewSchema = z.strictObject({
 });
 export type ConversationView = z.infer<typeof conversationViewSchema>;
 
-/** What the broker can say about an agent on this machine (T530: discovery and install state). */
-export const CONVERSATION_AVAILABILITIES = ["missing", "needs-install", "ready", "version-problem"] as const;
+/**
+ * What the broker can say about an agent on this machine (T530: discovery and install state). 042
+ * R-559: `needs-sign-in` - installed, but the agent's own sign-in check says it is not signed in.
+ * 042 (with 024 R-374 / #25): `checking` - not known yet. One command of the readiness check (a
+ * found program's `--version`, the sign-in check) ran out of the 5 s bound and the broker asks it once
+ * more in the background; the overview after that retry carries the answer. Not known yet - neither
+ * ready nor a definite not-ready; a later overview replaces it, and a page treats it as an agent not
+ * reported yet. A new member of this closed set: the host and the extension upgrade together (the
+ * host version is pinned to the extension's), so no older page receives it.
+ */
+export const CONVERSATION_AVAILABILITIES = ["missing", "needs-install", "needs-sign-in", "ready", "version-problem", "checking"] as const;
 /**
  * The phases of a connector download (R-314, `install.ts`). npm prints no byte counts to a pipe, so
  * a phase is all there is to say; the broker sends an overview on each change (T547, G2).
@@ -355,7 +358,8 @@ export const conversationAgentAvailabilitySchema = z.strictObject({
   checkedAt: isoTimeSchema.optional(),
   /**
    * 024 R-374: the program was found, but its `--version` did not answer within the readiness
-   * bound; the broker asks it once more in the background. A host before 0.16.1 never sends it; an
+   * bound; the broker asks it once more in the background - with `checking` while that retry runs
+   * (042), with `version-problem` once it ended without a version. A host before 0.16.1 never sends it; an
    * extension before 0.16.1 refuses it (strict schema), so host and extension upgrade together.
    */
   versionTimedOut: z.boolean().optional(),
@@ -379,10 +383,13 @@ export const conversationAgentAvailabilitySchema = z.strictObject({
   testing: z.boolean().optional(),
   /** 025 R-401: the remembered offer and last choice from the host's store; absent = never seen. */
   models: z.strictObject({ offer: conversationModelOfferSchema, choice: conversationModelChoiceSchema.optional() }).optional(),
-}).refine((entry) => entry.setupSteps === undefined || entry.agent === "hermes", {
-  message: "only Hermes has setup steps",
-  path: ["setupSteps"],
-});
+}).refine(
+  (entry) => entry.setupSteps === undefined || PANEL_AGENT_ENTRIES.some((shipped) => shipped.id === entry.agent && shipped.obtain.kind === "installed"),
+  {
+    message: "only an installed program (its entry's `obtain.kind`) has setup steps",
+    path: ["setupSteps"],
+  },
+);
 export type ConversationAgentAvailability = z.infer<typeof conversationAgentAvailabilitySchema>;
 
 /**
@@ -418,6 +425,10 @@ export const CONVERSATION_ERROR_CODES = [
   "attachment-not-accepted",
   "attachment-folder-gone",
   "attachment-write-failed",
+  // 042 R-568 (T1177 F7): a file goes to the agent as text; one that is not text, or longer than the tab-text
+  // bound, is refused at the send. The `detail` is the file's name, so the panel can say which one.
+  "attachment-not-text",
+  "attachment-text-too-large",
   // 022 T618 follow-up: a command whose commandId is readable but that did not validate (not an
   // attachment piece); the panel and broker disagree, so a reload - not a retry - is the remedy.
   "invalid-command",
@@ -431,10 +442,14 @@ export const CONVERSATION_ERROR_CODES = [
   // 025 R-402: `set-model` with a value the conversation's live offer does not list / one the agent refused.
   "model-unknown",
   "model-refused",
+  // 042 R-554: the conversation's agent left the panel; it stays listed, it cannot continue.
+  "agent-retired",
+  // 042 R-559 (FR-593): the agent has no usable sign-in; the panel shows the entry's next step.
+  "sign-in-needed",
   // 026 R-415: the Hallpass skill there was changed (confirm to replace) / could not be written.
   "skill-changed",
   "skill-write-failed",
-  // 027 R-418: an extra MCP server not saved (duplicate name, list full, list unreadable); detail says which.
+  // 027 R-418: kept so a stored or older frame parses; 042 FR-609 removed the extra servers, nothing sends it.
   "mcp-server-refused",
   // 029 R-434: a question-reply whose values do not fit the question; the card stays.
   "question-invalid",
@@ -487,6 +502,8 @@ export const CONVERSATION_RULE_KINDS = ["edit", "delete", "move", "execute", "fe
 export type ConversationRuleKind = (typeof CONVERSATION_RULE_KINDS)[number];
 
 export const CONVERSATION_TOOL_STATUSES = ["pending", "running", "done", "failed", "refused"] as const;
+/** 042 R-562 (data-model "Tool row"): the closed set of a tool row's `reason`. */
+export const CONVERSATION_TOOL_REASONS = ["tab-busy", "queue-timeout", "refused-by-site", "not-a-browser-tool", "other"] as const;
 
 /** How a permission card ended (contracts "event kinds"). Only some of these are the owner's words. */
 export const CONVERSATION_PERMISSION_CLOSURES = [
@@ -526,6 +543,11 @@ export const CONVERSATION_IMAGE_MAX_CHARS = 700_000;
 export const CONVERSATION_THUMBNAIL_MAX_CHARS = 12_000;
 /** R-340 / D-022-3: the tab's visible text, in characters (address and title come on top). */
 export const CONVERSATION_TAB_TEXT_MAX_CHARS = 50_000;
+/**
+ * 042 R-568: a file is attached as text, so its bytes are bounded by that text bound: 50 000 UTF-16
+ * code units are at most 150 000 bytes of UTF-8. The panel refuses a larger file when it is added.
+ */
+export const CONVERSATION_TEXT_FILE_MAX_BYTES = CONVERSATION_TAB_TEXT_MAX_CHARS * 3;
 export const CONVERSATION_TAB_URL_MAX_CHARS = 2048;
 export const CONVERSATION_TAB_TITLE_MAX_CHARS = 512;
 /** R-340 / D-022-4: per file, and all files of one message together. */
@@ -666,6 +688,8 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
     status: z.enum(CONVERSATION_TOOL_STATUSES),
     /** Allowed by the owner's "for this conversation" rule rather than by a card (R-317). */
     byRule: z.literal(true).optional(),
+    /** 042 R-562: why the row ended as it did, from a closed set the panel words per locale. */
+    reason: z.enum(CONVERSATION_TOOL_REASONS).optional(),
   }),
   z.strictObject({
     type: z.literal("permission"),
@@ -796,8 +820,7 @@ const conversationTarget = z.strictObject({ conversationId: conversationIdSchema
  */
 /**
  * 021 FR-361: `mode` is the mode chosen before the first message, which the agent starts in (absent:
- * strict). For an agent in `CONVERSATION_MODE_FIXED_AGENTS` it is the conversation's mode for good
- * (D-021-16); every other agent switches later with `ui.conversation.set-mode`.
+ * strict); an agent switches later with `ui.conversation.set-mode`.
  */
 const START = {
   type: z.literal("ui.conversation.start"),
@@ -971,69 +994,6 @@ export const conversationInstallSkillCommandSchema = z.strictObject({
   payload: z.strictObject({ location: z.enum(AGENT_SKILL_LOCATIONS), replaceChanged: z.literal(true).optional() }),
 });
 
-/** 027 D-027-1: the agents an extra MCP server can be handed to - those that take MCP servers (023 R-365). */
-export const PANEL_MCP_AGENTS = ["claude-code", "codex", "hermes"] as const;
-/** 027 R-418: at most this many extra servers. */
-export const PANEL_MCP_SERVERS_MAX = 10;
-const PANEL_MCP_TOOLS_SHOWN = 50;
-
-/** 027 R-418 (FR-425, FR-431): one extra MCP server for side-panel conversations - names of variables, never values. */
-export const panelMcpServerSchema = z.strictObject({
-  name: z
-    .string()
-    .regex(/^[A-Za-z0-9_-]{1,40}$/u)
-    // Hallpass's own entry is `hallpass`, or `hallpass_panel` beside an owner's Codex `hallpass` (019 R-322).
-    .refine((name) => !name.toLowerCase().startsWith("hallpass"), { message: "a name starting with hallpass is Hallpass's own" }),
-  command: z.string().min(1).max(400),
-  args: z.array(z.string().max(400)).max(30),
-  variables: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/u)).max(10),
-  agents: z.array(z.enum(PANEL_MCP_AGENTS)).min(1).max(PANEL_MCP_AGENTS.length),
-});
-export type PanelMcpServer = z.infer<typeof panelMcpServerSchema>;
-
-/** 027 R-421: the last Check of a server. */
-const panelMcpCheckSchema = z.discriminatedUnion("outcome", [
-  z.strictObject({
-    outcome: z.literal("works"),
-    tools: z.array(z.string().min(1).max(128)).max(PANEL_MCP_TOOLS_SHOWN),
-    toolCount: z.number().int().nonnegative(),
-    at: isoTimeSchema,
-  }),
-  z.strictObject({ outcome: z.literal("failed"), detail: z.string().min(1).max(300), at: isoTimeSchema }),
-]);
-
-/** 027 R-422: what the page sees of a server - each variable set or not, never its value. */
-export const panelMcpServerViewSchema = panelMcpServerSchema.extend({
-  variables: z.array(z.strictObject({ name: z.string().min(1).max(100), set: z.boolean() })).max(10),
-  check: panelMcpCheckSchema.optional(),
-  checking: z.literal(true).optional(),
-  /** R-420: the owner's Codex has an entry of this name a session entry cannot be merged over. */
-  codexSkipped: z.literal(true).optional(),
-});
-export type PanelMcpServerView = z.infer<typeof panelMcpServerViewSchema>;
-
-/** 027: the list as the overview carries it; `unreadable` when the file could not be read (R-417). */
-export const panelMcpServerListSchema = z.strictObject({
-  servers: z.array(panelMcpServerViewSchema).max(PANEL_MCP_SERVERS_MAX),
-  unreadable: z.literal(true).optional(),
-});
-export type PanelMcpServerList = z.infer<typeof panelMcpServerListSchema>;
-
-/** 027: add a server, or replace `previousName` (an edit, which may rename it). */
-export const conversationMcpServerSaveCommandSchema = z.strictObject({
-  type: z.literal("ui.conversation.mcp-server-save"),
-  payload: z.strictObject({ server: panelMcpServerSchema, previousName: z.string().min(1).max(40).optional() }),
-});
-export const conversationMcpServerRemoveCommandSchema = z.strictObject({
-  type: z.literal("ui.conversation.mcp-server-remove"),
-  payload: z.strictObject({ name: z.string().min(1).max(40) }),
-});
-/** 027 D-027-2: start the server once and list its tools; ok at once, the result arrives in the overview. */
-export const conversationMcpServerCheckCommandSchema = z.strictObject({
-  type: z.literal("ui.conversation.mcp-server-check"),
-  payload: z.strictObject({ name: z.string().min(1).max(40) }),
-});
-
 /** R-379: one test prompt outside the pool; ok at start, the result arrives in the overview. */
 export const conversationTestCommandSchema = z.strictObject({
   type: z.literal("ui.conversation.test"),
@@ -1068,10 +1028,6 @@ export const conversationCommandSchema = z.discriminatedUnion("type", [
   conversationTestCommandSchema,
   // 026: from the settings page only.
   conversationInstallSkillCommandSchema,
-  // 027: from the settings page only.
-  conversationMcpServerSaveCommandSchema,
-  conversationMcpServerRemoveCommandSchema,
-  conversationMcpServerCheckCommandSchema,
 ]);
 export type ConversationCommand = z.infer<typeof conversationCommandSchema>;
 
@@ -1210,8 +1166,6 @@ export const conversationOverviewFrameSchema = z.strictObject({
   notice: z.enum(CONVERSATION_LIST_NOTICES).optional(),
   /** 026: the Hallpass skill's state in each folder; absent from a host before 026. */
   skills: z.array(agentSkillStateSchema).max(AGENT_SKILL_LOCATIONS.length).optional(),
-  /** 027: the extra MCP servers for side-panel conversations; absent from a host before 027. */
-  mcpServers: panelMcpServerListSchema.optional(),
 });
 
 /**
@@ -1344,8 +1298,6 @@ export const conversationPanelStateSchema = z.strictObject({
   choices: agentChoicesSchema.optional(),
   /** 026: the overview's skill states, which the settings projection takes (the panel shows none). */
   skills: z.array(agentSkillStateSchema).max(AGENT_SKILL_LOCATIONS.length).optional(),
-  /** 027: the overview's extra MCP servers, which the settings projection takes (the panel shows none). */
-  mcpServers: panelMcpServerListSchema.optional(),
 });
 export type ConversationPanelState = z.infer<typeof conversationPanelStateSchema>;
 

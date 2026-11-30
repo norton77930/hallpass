@@ -1,4 +1,6 @@
 import { expect, type BrowserContext, type Page } from "@playwright/test";
+import type { ConversationAgent } from "@hallpass/contracts";
+import { offeredAgents } from "../../../apps/extension/src/agent-entries.js";
 import { lookup, type AppLocale } from "../../../apps/extension/src/locales/catalog.js";
 import type { PackagedWorker } from "./packaged-extension.js";
 
@@ -16,7 +18,10 @@ import type { PackagedWorker } from "./packaged-extension.js";
  */
 
 export type SettingsSection = "agents" | "sites" | "tools" | "connection";
-export type SettingsAgent = "claude-code" | "codex" | "hermes" | "deepseek";
+/** The agents the settings page offers (042 R-554: the retired ones have no card). */
+export type SettingsAgent = ConversationAgent;
+/** The offered agents in entry order - the cards the page draws, whatever the entries are (042 R-553). */
+export const SETTINGS_AGENTS: readonly SettingsAgent[] = offeredAgents();
 export type SiteMode = "ask" | "follow-a-plan" | "skip-checks";
 
 /** One agent card as rendered (FR-377): its state, the Enabled switch, the default mark, open or not. */
@@ -443,7 +448,7 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
       await ensure("agents");
       // Download is in the open card only. A card opens by itself from the state it first shows (FR-377):
       // one first shown in another state and needing a download only later stays shut, so open it as the
-      // owner would (#20: in one of three runs Codex read Needs a download with its card shut).
+      // owner would (#20: in one of three runs a card read Needs a download with its card shut).
       const disc = card(agent).locator("button.disc");
       if ((await disc.getAttribute("aria-expanded")) !== "true") await disc.click();
       await expect(disc).toHaveAttribute("aria-expanded", "true");

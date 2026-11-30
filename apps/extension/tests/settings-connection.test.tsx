@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOW, renderSettings, ui } from "./fixtures/settings-harness.js";
 import { PROTOTYPE_A_OUTPUT, prototypeAState } from "./fixtures/settings-prototype-a.js";
 
+
 /** 024 T785 (US7, FR-387, FR-395, D-024-17): Connection & diagnostics. */
 
 const connection = (): HTMLElement => {
@@ -134,11 +135,11 @@ describe("T785 each agent's last lines (FR-387)", () => {
   it("requests one agent's lines on press and says it is reading", async () => {
     const { commands } = renderSettings({ route: "connection" });
     await act(async () => {
-      fireEvent.click(within(diag("codex")).getByRole("button", { name: ui("settings.diag.show") }));
+      fireEvent.click(within(diag("hermes")).getByRole("button", { name: ui("settings.diag.show") }));
     });
     expect(commands()).toHaveLength(1);
-    expect(commands()[0]).toMatchObject({ type: "ui.conversation.diagnostics", payload: { agent: "codex" } });
-    expect(within(diag("codex")).getByText(ui("settings.diag.reading"))).toBeTruthy();
+    expect(commands()[0]).toMatchObject({ type: "ui.conversation.diagnostics", payload: { agent: "hermes" } });
+    expect(within(diag("hermes")).getByText(ui("settings.diag.reading"))).toBeTruthy();
   });
 
   it("shows the lines with the time they were read once they arrive, and Hide closes them", async () => {

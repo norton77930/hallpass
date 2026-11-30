@@ -36,8 +36,16 @@ class Stopped extends Error {
 const NOT_SENT = "conversation.attach.refused.notSent";
 const TRANSFER_FAILED: Refusal = { key: "conversation.attach.refused.transfer" };
 
+/** 042 R-568: the refusals that name a file (the broker's `detail` is its name): the sentence, with the name in it. */
+const NAMED_FILE_REFUSALS: Readonly<Record<string, string>> = {
+  "attachment-not-text": "conversation.attach.refused.notText",
+  "attachment-text-too-large": "conversation.attach.refused.textTooLong",
+};
+
 /** The broker's refusal in the panel's words: its own code's sentence, then "nothing was sent". */
 function refusalOf(error: ConversationError): Refusal {
+  const named = NAMED_FILE_REFUSALS[error.code];
+  if (named !== undefined) return { key: named, vars: { name: error.detail }, then: NOT_SENT };
   return (CONVERSATION_ERROR_CODES as readonly string[]).includes(error.code)
     ? { key: `conversation.error.${error.code}`, then: NOT_SENT }
     : TRANSFER_FAILED;

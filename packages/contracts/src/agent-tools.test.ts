@@ -39,18 +39,22 @@ describe("022 ui.tab.capture", () => {
 });
 
 describe("022 tab-capture-result", () => {
-  it("carries an image, a page or a PDF file", () => {
+  it("carries an image or a page, and no PDF file (042 R-568: a PDF tab is refused)", () => {
     for (const value of [
       { ok: true, kind: "image", mimeType: "image/jpeg", data: "AAAA", width: 1280, height: 720 },
       { ok: true, kind: "page", url: "https://example.test/a", title: "A page", text: "words", cut: false },
-      { ok: true, kind: "file", name: "paper.pdf", mimeType: "application/pdf", data: "AAAA", size: 3 },
     ]) {
       expect(agentPanelMessageSchema.safeParse(result(value)).success, value.kind).toBe(true);
     }
+    expect(
+      agentPanelMessageSchema.safeParse(
+        result({ ok: true, kind: "file", name: "paper.pdf", mimeType: "application/pdf", data: "AAAA", size: 3 }),
+      ).success,
+    ).toBe(false);
   });
 
-  it("carries the refusals restricted, not-active, too-large and failed", () => {
-    for (const code of ["restricted", "not-active", "too-large", "failed"]) {
+  it("carries the refusals restricted, not-active, too-large, pdf and failed", () => {
+    for (const code of ["restricted", "not-active", "too-large", "pdf", "failed"]) {
       expect(agentPanelMessageSchema.safeParse(result({ ok: false, code, message: "why" })).success).toBe(true);
     }
     expect(agentPanelMessageSchema.safeParse(result({ ok: false, code: "other", message: "why" })).success).toBe(false);
@@ -66,9 +70,6 @@ describe("022 tab-capture-result", () => {
       agentPanelMessageSchema.safeParse(result({ ok: true, kind: "page", url: "https://x.test", title: "t", text: "x".repeat(50_001), cut: true }))
         .success,
     ).toBe(false);
-    expect(
-      agentPanelMessageSchema.safeParse(result({ ok: true, kind: "file", name: "a.pdf", mimeType: "text/plain", data: "AAAA", size: 3 })).success,
-    ).toBe(false);
   });
 });
 
@@ -80,7 +81,7 @@ describe("022 tab-capture-result", () => {
 describe("024 panel projection additions", () => {
   const base = { paired: [], sessions: [], tabs: [], sites: [], bridge: "connected" };
   const conversation = { available: true, consent: "granted", conversations: [], agents: [], folders: [] };
-  const choices = { enabled: { "claude-code": true, codex: false, hermes: true, deepseek: true }, default: "hermes" };
+  const choices = { enabled: { "claude-code": true, usher: true, codex: false, hermes: true, deepseek: true }, default: "hermes" };
   const session = { sessionId: "s-1", agentId: "a-1", tabs: [] };
   const state = (payload: Record<string, unknown>) => agentPanelMessageSchema.safeParse({ type: "worker.agent.state", payload }).success;
 

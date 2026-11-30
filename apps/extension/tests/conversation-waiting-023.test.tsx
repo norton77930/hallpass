@@ -4,23 +4,22 @@ import type { ConversationAgent, ConversationEvent, ConversationPanelState, Conv
 import { installAgentPort, project, renderShell, uninstallAgentPort, type FakeAgentPort } from "./helpers/agent-shell-harness.js";
 import { CONVERSATION_ID, CONVERSATION_READY, VIEW, commandsSent, emitEvent, installTabStorage, withConversation } from "./helpers/conversation-fixtures.js";
 
+
 /**
  * 023/T709 (US2, D-023-5, R-370, FR-367, FR-368, FR-373) - what the panel says while it waits:
  * the starting line for every agent with its expected time, and from the moment a message is sent
  * until the turn's first update, "Waiting for the model… N s" with a hint from 30 s. Panel only.
  */
 
-const FOUR_READY: ConversationPanelState = {
+const BOTH_READY: ConversationPanelState = {
   ...CONVERSATION_READY,
   agents: [
     { agent: "claude-code", availability: "ready", version: "2.1.0" },
-    { agent: "codex", availability: "ready", version: "0.50.0" },
     { agent: "hermes", availability: "ready", version: "0.22.2" },
-    { agent: "deepseek", availability: "ready", version: "0.2.1-rc.2", notes: ["pre-release"] },
   ],
 };
 const withView = (view: Partial<ConversationView>): ConversationPanelState => ({
-  ...FOUR_READY,
+  ...BOTH_READY,
   conversations: [{ ...VIEW, ...view }],
   active: CONVERSATION_ID,
 });
@@ -56,7 +55,6 @@ describe("023 waiting feedback", () => {
   describe("the starting line", () => {
     it.each([
       ["claude-code", "Claude Code"],
-      ["codex", "Codex"],
       ["hermes", "Hermes"],
     ] as const)("says %s is starting and that the first start can take 30–60 s", async (agent: ConversationAgent, name: string) => {
       await open(withView({ agent, state: "starting" }));
@@ -67,14 +65,7 @@ describe("023 waiting feedback", () => {
       expect(commandsSent(port)).toEqual([{ type: "ui.conversation.stop", payload: { conversationId: CONVERSATION_ID } }]);
     });
 
-    it("keeps DeepSeek's own longer sentence and its Cancel", async () => {
-      await open(withView({ agent: "deepseek", state: "starting" }));
-
-      expect(screen.getByText("Starting DeepSeek…")).toBeTruthy();
-      expect(screen.getByText("The first start can take a few minutes.")).toBeTruthy();
-      expect(document.body.textContent).not.toContain("30–60");
-      expect(screen.getByRole("button", { name: "Cancel starting DeepSeek" })).toBeTruthy();
-    });
+    // 042: the DeepSeek-only longer sentence was deleted with DeepSeek (one starting line for every agent).
 
     it("says it in zh-TW", async () => {
       await open(withView({ agent: "hermes", state: "starting" }), "zh-TW");
@@ -170,7 +161,6 @@ describe("023 waiting feedback", () => {
     const updates: [string, ConversationEvent][] = [
       ["a message chunk", { type: "text", role: "agent", text: "Here" }],
       ["a tool call", { type: "tool", toolCallId: "t1", kind: "read", title: "Read page", inputSummary: "", status: "running" }],
-      ["a permission card", { type: "permission", requestId: "r1", toolCallId: "t1", kind: "read", title: "Read page", detail: "" }],
       // 023 R-371: a reasoning model thinks before it answers; it has answered the panel.
       ["the agent thinking", { type: "activity", activity: "thinking" }],
     ];

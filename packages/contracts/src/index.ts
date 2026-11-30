@@ -96,6 +96,8 @@ export {
   INTERRUPT_HINTS,
   // 034 R-516: what a call of a session the owner's Stop holds is told.
   HELD_HINT,
+  // 042 FR-610, R-569: what a side-panel agent is told about a local or browser-internal page.
+  LOCAL_PAGE_HINT,
   UPLOAD_HINTS,
   // 003 FR-032a: a decline answers one request, an unpair the session; how each is marked and said.
   PAIRING_DECLINED_MARKER,
@@ -309,6 +311,8 @@ export {
   CONVERSATION_TOOL_KINDS,
   CONVERSATION_RULE_KINDS,
   CONVERSATION_TOOL_STATUSES,
+  // 042 R-562: why a tool row ended as it did.
+  CONVERSATION_TOOL_REASONS,
   CONVERSATION_PERMISSION_CLOSURES,
   CONVERSATION_OWNER_ANSWERS,
   CONVERSATION_CONSENT_STATES,
@@ -320,7 +324,6 @@ export {
   CONVERSATION_PAGE_MAX_BYTES,
   CONVERSATION_INSTALL_PHASES,
   CONVERSATION_AGENT_NOTES,
-  CONVERSATION_MODE_FIXED_AGENTS,
   CONVERSATION_LIST_NOTICES,
   CONVERSATION_ATTACHMENT_KINDS,
   CONVERSATION_IMAGE_MIME_TYPES,
@@ -328,6 +331,7 @@ export {
   CONVERSATION_IMAGE_MAX_CHARS,
   CONVERSATION_THUMBNAIL_MAX_CHARS,
   CONVERSATION_TAB_TEXT_MAX_CHARS,
+  CONVERSATION_TEXT_FILE_MAX_BYTES,
   CONVERSATION_TAB_URL_MAX_CHARS,
   CONVERSATION_TAB_TITLE_MAX_CHARS,
   CONVERSATION_FILE_MAX_BYTES,
@@ -400,14 +404,6 @@ export {
   conversationInstallCancelCommandSchema,
   conversationTestCommandSchema,
   conversationInstallSkillCommandSchema,
-  conversationMcpServerSaveCommandSchema,
-  conversationMcpServerRemoveCommandSchema,
-  conversationMcpServerCheckCommandSchema,
-  panelMcpServerSchema,
-  panelMcpServerViewSchema,
-  panelMcpServerListSchema,
-  PANEL_MCP_AGENTS,
-  PANEL_MCP_SERVERS_MAX,
   agentSkillStateSchema,
   AGENT_SKILL_LOCATIONS,
   AGENT_SKILL_STATES,
@@ -434,9 +430,6 @@ export type {
   ConversationAgentAvailability,
   AgentSkillLocation,
   AgentSkillState,
-  PanelMcpServer,
-  PanelMcpServerView,
-  PanelMcpServerList,
   ConversationError,
   ConversationRuleKind,
   ConversationEvent,
@@ -483,3 +476,16 @@ export type {
   SettingsToast,
   SettingsMessage,
 } from "./settings.js";
+
+// 042 R-553, R-554: the shipped side-panel agent entries; `CONVERSATION_AGENTS` is their ids.
+export {
+  PANEL_AGENT_ENTRIES,
+  PANEL_AGENT_IDS,
+  panelAgentEntrySchema,
+  panelAgentObtainSchema,
+  panelAgentLockSchema,
+  panelAgents,
+  panelAgentEntry,
+  validateEntries,
+} from "./panel-agents.js";
+export type { PanelAgentEntry, PanelAgentId, PanelAgentEntryProblem } from "./panel-agents.js";

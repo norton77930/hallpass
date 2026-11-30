@@ -50,8 +50,8 @@ const overview = (agents: unknown[], conversations: unknown[] = []) => ({
 });
 
 describe("T638 agent identifiers (contracts/agents.md)", () => {
-  it("lists the four agents in the panel's order", () => {
-    expect(contractExport<readonly string[]>("CONVERSATION_AGENTS")).toEqual(["claude-code", "codex", "hermes", "deepseek"]);
+  it("lists the five agents in the panel's order", () => {
+    expect(contractExport<readonly string[]>("CONVERSATION_AGENTS")).toEqual(["claude-code", "usher", "codex", "hermes", "deepseek"]);
   });
 
   it("starts and installs the new agents, and refuses an unknown one", () => {
@@ -129,8 +129,7 @@ describe("D-021-16 a mode fixed once the conversation has started (R-359, FR-360
   const link = () => contractSchema("agentLinkFrameSchema");
   const command = () => contractSchema("conversationCommandSchema");
 
-  it("names DeepSeek as the one such agent and adds the mode-fixed refusal", () => {
-    expect(contractExport<readonly string[]>("CONVERSATION_MODE_FIXED_AGENTS")).toEqual(["deepseek"]);
+  it("adds the mode-fixed refusal (the agents with a fixed mode are gone, 042 R-556)", () => {
     expect(contractExport<readonly string[]>("CONVERSATION_ERROR_CODES")).toContain("mode-fixed");
     expectAccepted(
       link(),

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { win32 } from "node:path";
 import { z } from "zod";
 import { CONVERSATION_AGENTS, type ConversationAgent } from "@hallpass/contracts";
-import { AGENT_DESCRIPTIONS, LAUNCH_EXEC_BOUND_MS, type AgentPorts, type ExecResult } from "./agents.js";
+import { LAUNCH_EXEC_BOUND_MS, describeAgent, type AgentPorts, type ExecResult } from "./agents.js";
 import { runCommand } from "./run-command.js";
 
 /**
@@ -69,7 +69,7 @@ export async function readTestMachine(path: string): Promise<TestMachine | undef
 
 /** Where the made-up machine says an agent's program is: inside the data folder, under the program's own file name. */
 export function testMachineCliPath(dataDir: string, agent: ConversationAgent): string {
-  const description = AGENT_DESCRIPTIONS[agent];
+  const description = describeAgent(agent);
   return win32.join(dataDir, "test-machine", agent, description.kind === "fetched" ? `${agent}.exe` : description.cliFile);
 }
 
@@ -114,7 +114,7 @@ export function testMachinePorts(ports: AgentPorts, machine: TestMachine, run: t
   const present = new Map<string, boolean>([[key(gitBash), machine.gitBash ?? true]]);
   for (const agent of CONVERSATION_AGENTS) {
     const entry = machine.agents[agent];
-    if (entry === undefined || AGENT_DESCRIPTIONS[agent].kind === "fetched") continue;
+    if (entry === undefined || describeAgent(agent).kind === "fetched") continue;
     const cliPath = testMachineCliPath(ports.dataDir, agent);
     programs.set(key(cliPath), { agent, entry });
     present.set(key(cliPath), true);
@@ -141,7 +141,7 @@ export function testMachinePorts(ports: AgentPorts, machine: TestMachine, run: t
         const name = args[0] ?? "";
         if (name.toLowerCase() === "bash") return machine.gitBash === false ? notFound : { code: 0, stdout: `${gitBash}\r\n`, stderr: "" };
         for (const { agent } of programs.values()) {
-          const description = AGENT_DESCRIPTIONS[agent];
+          const description = describeAgent(agent);
           if (description.kind !== "fetched" && description.cliFile.toLowerCase() === name.toLowerCase()) {
             return { code: 0, stdout: `${testMachineCliPath(ports.dataDir, agent)}\r\n`, stderr: "" };
           }

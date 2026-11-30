@@ -108,8 +108,12 @@ export type RecorderDownloads = {
 
 export type RecorderDeps = {
   offscreen: Pick<OffscreenAdapter, "ensureOpen" | "close" | "send">;
-  /** One frame of the tab; the recorder hands over the last viewport it knows for the fallback. */
-  capture(tabId: number, lastViewport?: { width: number; height: number }): Promise<FrameCapture>;
+  /**
+   * One frame of the tab; the recorder hands over the last viewport it knows for the fallback, and
+   * the session the recording is of (042 FR-610: a side-panel session's frame of a page that is not
+   * a web page is refused at the picture, which comes after the call that earned it has answered).
+   */
+  capture(tabId: number, lastViewport: { width: number; height: number } | undefined, sessionId: string): Promise<FrameCapture>;
   downloads: RecorderDownloads;
   store: RecordingStore;
   clock: { now(): number; sleep(ms: number): Promise<void> };
@@ -204,7 +208,7 @@ export function createRecorder(deps: RecorderDeps): AgentRecorder {
     record: StoredRecording,
     action: (DescribedAction & { index: number }) | null,
   ): Promise<StoredRecording> {
-    const captured = await deps.capture(tabId, record.viewport);
+    const captured = await deps.capture(tabId, record.viewport, sessionId);
     if (!captured.ok) {
       deps.reportDiagnostic?.("agent.recording.frame-skipped");
       return { ...record, skipped: record.skipped + 1 };

@@ -44,6 +44,9 @@ const ERROR_CODES = [
   "attachment-not-accepted",
   "attachment-folder-gone",
   "attachment-write-failed",
+  // 042 R-568 (T1177 F7): a file that is not text, or longer than the tab-text bound, refused at the send.
+  "attachment-not-text",
+  "attachment-text-too-large",
   // 022 T618 follow-up: a readable commandId on a command that did not validate.
   "invalid-command",
   // 021 (contracts/agents.md): a start the owner stopped, and an agent that cannot reach its model.
@@ -54,6 +57,9 @@ const ERROR_CODES = [
   // 025 R-402: a set-model value not in the live offer, and one the agent refused.
   "model-unknown",
   "model-refused",
+  // 042 R-554, R-559: a retired agent's conversation, and an agent with no usable sign-in.
+  "agent-retired",
+  "sign-in-needed",
   // 026 R-415: the Hallpass skill's install refused (changed copy) or not written.
   "skill-changed",
   "skill-write-failed",
@@ -237,9 +243,9 @@ describe("T519 conversation link frames (R-323)", () => {
     expectRejected(f, { ...base, ok: false, error: { code: "folder-missing" } }, "an error without its detail");
   });
 
-  it("names exactly the thirty-three ConversationError codes, including in-use-elsewhere, not-found, busy, path-entry, invalid-command, 021's three, 025's two, 026's two, 027's one and 029's one", () => {
+  it("names exactly the thirty-seven ConversationError codes, including in-use-elsewhere, not-found, busy, path-entry, invalid-command, 021's three, 025's two, 042's four, 026's two, 027's one and 029's one", () => {
     const f = frame();
-    expect(ERROR_CODES).toHaveLength(33);
+    expect(ERROR_CODES).toHaveLength(37);
     for (const code of ERROR_CODES) {
       expectAccepted(
         f,

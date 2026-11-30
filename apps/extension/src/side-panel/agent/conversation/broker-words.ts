@@ -10,19 +10,18 @@
  * `conversation.ts`, `commands.ts`, `agents.ts`, `folders.ts`.
  */
 
-import type { ConversationAgent } from "@hallpass/contracts";
-
 type T = (key: string) => string;
 
 /** `<path> is not an existing folder.` (addExisting: a chosen or typed path that is no folder). */
 const NOT_A_FOLDER = /^([\s\S]{1,1024}) is not an existing folder\.$/u;
 
 /**
- * 021 FR-355: where an agent's own model setting lives, for the two agents Hallpass has words for.
- * Never a key field: Hallpass does not ask for, read or store a key.
+ * 021 FR-355: where an agent's own model setting lives, for an agent whose entry says so in its notes
+ * (042 R-553: the entry's notes, in the locale, are the words). Never a key field: Hallpass does not
+ * ask for, read or store a key.
  */
-export function modelUnreachableHint(agent: ConversationAgent | undefined, t: T): string | undefined {
-  return agent === "hermes" || agent === "deepseek" ? t(`conversation.hint.agent-model-unreachable.${agent}`) : undefined;
+export function modelUnreachableHint(notes: readonly string[]): string | undefined {
+  return notes.length === 0 ? undefined : notes.join(" ");
 }
 
 /** The typed or chosen path the broker said is no folder, or `undefined` for any other detail. */

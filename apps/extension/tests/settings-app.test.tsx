@@ -5,6 +5,7 @@ import { SettingsApp } from "../src/settings/SettingsApp.js";
 import { NOW, ui } from "./fixtures/settings-harness.js";
 import { prototypeAState } from "./fixtures/settings-prototype-a.js";
 
+
 /**
  * 024 S3: the connector (`SettingsApp`) - the one place that touches `chrome.*`. A fake port stands in
  * for the service worker: the tests push worker messages through it and read the commands back.
@@ -131,10 +132,10 @@ describe("the connector: commands and their results", () => {
     await mount();
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
     await act(async () => {
-      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Codex" }) }));
+      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Claude Code" }) }));
     });
     const command = settingsCommandSchema.parse(port.last());
-    expect(command).toMatchObject({ type: "ui.settings.choices-set", payload: { enabled: { codex: false } } });
+    expect(command).toMatchObject({ type: "ui.settings.choices-set", payload: { enabled: { "claude-code": false } } });
     expect(sentCommands(port).map((item) => item.commandId)).toEqual([...new Set(sentCommands(port).map((item) => item.commandId))]);
     // The default moved: the result says so, to the page that asked.
     await act(async () => {
@@ -149,7 +150,7 @@ describe("the connector: commands and their results", () => {
     await mount();
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
     await act(async () => {
-      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Codex" }) }));
+      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Claude Code" }) }));
     });
     await act(async () => {
       port.emit({ type: "worker.settings.result", payload: { commandId: settingsCommandSchema.parse(port.last()).commandId, ok: false, error: { code: "no-such-agent" } } });
@@ -164,7 +165,7 @@ describe("the connector: commands and their results", () => {
     await mount();
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
     await act(async () => {
-      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Codex" }) }));
+      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Claude Code" }) }));
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(31_000);
@@ -176,8 +177,8 @@ describe("the connector: commands and their results", () => {
     const port = installChrome();
     await mount();
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
-    port.emit({ type: "worker.settings.toast", payload: { kind: "install-done", agent: "codex" } });
-    expect(screen.getByText(ui("settings.toast.downloadDone", { agent: "Codex" }))).toBeTruthy();
+    port.emit({ type: "worker.settings.toast", payload: { kind: "install-done", agent: "claude-code" } });
+    expect(screen.getByText(ui("settings.toast.downloadDone", { agent: "Claude Code" }))).toBeTruthy();
   });
 
   it("hands an agent's lines to the page when the worker sends them, and requests them only on press", async () => {
@@ -186,14 +187,14 @@ describe("the connector: commands and their results", () => {
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
     fireEvent.click(screen.getByRole("button", { name: new RegExp(ui("settings.nav.connection")) }));
     expect(sentCommands(port).filter((command) => command.type === "ui.conversation.diagnostics")).toHaveLength(0);
-    const block = document.querySelector("[data-diag='codex']") as HTMLElement;
+    const block = document.querySelector("[data-diag='hermes']") as HTMLElement;
     await act(async () => {
       fireEvent.click(within(block).getByRole("button", { name: ui("settings.diag.show") }));
     });
-    expect(sentCommands(port).at(-1)).toMatchObject({ type: "ui.conversation.diagnostics", payload: { agent: "codex" } });
+    expect(sentCommands(port).at(-1)).toMatchObject({ type: "ui.conversation.diagnostics", payload: { agent: "hermes" } });
     port.emit({
       type: "worker.settings.diagnostics",
-      payload: { agent: "codex", readAt: new Date(2026, 9, 24, 12, 0, 5).toISOString(), lines: ["first <redacted>", "second"] },
+      payload: { agent: "hermes", readAt: new Date(2026, 9, 24, 12, 0, 5).toISOString(), lines: ["first <redacted>", "second"] },
     });
     expect(block.querySelector("pre")?.textContent).toBe("first <redacted>\nsecond");
   });
@@ -206,7 +207,7 @@ describe("the connector: reconnecting", () => {
     await mount();
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
     await act(async () => {
-      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Codex" }) }));
+      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Claude Code" }) }));
     });
     port.drop();
     await act(async () => {

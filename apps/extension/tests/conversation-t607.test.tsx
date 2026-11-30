@@ -20,6 +20,7 @@ import {
   withConversation,
 } from "./helpers/conversation-fixtures.js";
 
+
 /**
  * 020/T607 - the defects of the full shot review that sit in the Conversation tab: folder names, one
  * name per mode, one word for "ready", the drawer's time, the folder picker's rows, a crashed agent
@@ -115,29 +116,7 @@ describe("T607 the Conversation tab", () => {
     });
   });
 
-  describe("A2 one name per permission mode", () => {
-    it.each(["en-US", "zh-TW"] as const)("in %s the chip and the menu option say the same words", (locale) => {
-      for (const mode of ["strict", "agent-review"] as const) {
-        expect(lookup(`conversation.mode.short.${mode}`, locale)).toBe(lookup(`conversation.mode.${mode}`, locale));
-      }
-    });
-
-    it("uses the agreed words", () => {
-      expect(ui("conversation.mode.strict")).toBe("Ask first");
-      expect(ui("conversation.mode.agent-review")).toBe("Agent review");
-      expect(lookup("conversation.mode.strict", "zh-TW")).toBe("變更前先問");
-      expect(lookup("conversation.mode.agent-review", "zh-TW")).toBe("agent 自行審查");
-    });
-
-    it.each(["claude-code", "codex"] as const)("shows the chip's words as the option's title for %s", async (agent) => {
-      await open({ ...CONVERSATION_OPEN, conversations: [{ ...VIEW, agent }] });
-      const chip = () => document.querySelector<HTMLElement>("[data-chip=mode]")!;
-      expect(chip().querySelector(".agent-conversation-chip-short")?.textContent).toBe("Ask first");
-      fireEvent.click(chip());
-      const options = [...document.querySelectorAll(".agent-conversation-mode-option label")].map((label) => label.textContent);
-      expect(options).toEqual(["Ask first", "Agent review"]);
-    });
-  });
+  // 042 R-556: the A2 tests (one name per permission mode, the mode chip words) were deleted with the mode chip.
 
   describe("A3 ready is one word in zh-TW", () => {
     it("renders no agent's ready state as 就緒", async () => {

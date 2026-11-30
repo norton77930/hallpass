@@ -1,3 +1,4 @@
+
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,8 +34,6 @@ const box = () => document.querySelector<HTMLTextAreaElement>(".agent-conversati
 const header = () => document.querySelector<HTMLElement>(".agent-conversation-header")!;
 const headerTitle = () => header().querySelector(".agent-conversation-title")?.textContent;
 const log = () => document.querySelector<HTMLElement>(".agent-conversation-log")!;
-const ask = (port: FakeAgentPort, seq: number, detail = "+3 lines") =>
-  emitEvent(port, seq, { type: "permission", requestId: "r-1", toolCallId: "t-9", kind: "edit", title: "Write table.csv", detail });
 
 const NEEDS: ConversationPanelState = {
   ...CONVERSATION_READY,
@@ -114,7 +113,7 @@ describe("T606 the Conversation tab", () => {
     const t = (key: string) => lookup(key, locale);
     const name = t("conversation.composer.label").replace("{agent}", "Claude Code");
     expect(box().placeholder).toBe(name);
-    ask(port, 1);
+    emitEvent(port, 1, { type: "question", requestId: "q-1", message: "Pick one", fields: [{ key: "note", kind: "text", label: "Note", required: false, maxLength: 50 }] });
     expect(box().placeholder).toBe(t("conversation.composer.waiting"));
     expect(box().getAttribute("aria-label")).toBe(name);
   });
@@ -147,33 +146,7 @@ describe("T606 the Conversation tab", () => {
     await open(CONVERSATION_OPEN, locale);
     emitEvent(port, 1, { type: "state", state: "running" });
     emitEvent(port, 2, { type: "text", role: "owner", text: "tidy up" });
-    emitEvent(port, 3, { type: "tool", toolCallId: "t-9", kind: "edit", title: "Edit app.ts", inputSummary: "", status: "pending" });
-    emitEvent(port, 4, { type: "state", state: "waiting-for-owner" });
-    ask(port, 5);
-
-    const live = log().querySelector(".agent-conversation-live")!;
-    expect(live.hasAttribute("data-waiting")).toBe(true);
-    expect(live.textContent).toBe(lookup("conversation.turn.waiting", locale).replace("{title}", "Write table.csv"));
-    expect(live.querySelector("svg")).not.toBeNull();
-    expect(log().lastElementChild?.contains(live)).toBe(true);
-  });
-
-  it("C3: the live line has the spinner while an action runs and only the warning mark while a permission waits", async () => {
-    await open(CONVERSATION_OPEN);
-    emitEvent(port, 1, { type: "state", state: "running" });
-    emitEvent(port, 2, { type: "text", role: "owner", text: "tidy up" });
-    emitEvent(port, 3, { type: "tool", toolCallId: "t-9", kind: "edit", title: "Edit app.ts", inputSummary: "", status: "running" });
-    const running = log().querySelector(".agent-conversation-live")!;
-    expect(running.querySelector(".agent-conversation-spinner")).not.toBeNull();
-    expect(running.querySelector("svg")).toBeNull();
-
-    emitEvent(port, 4, { type: "state", state: "waiting-for-owner" });
-    ask(port, 5);
-    const waiting = log().querySelector(".agent-conversation-live")!;
-    expect(waiting.hasAttribute("data-waiting")).toBe(true);
-    expect(waiting.querySelector(".agent-conversation-spinner")).toBeNull();
-    expect(waiting.querySelectorAll("svg")).toHaveLength(1);
-  });
+    emitEvent(port, 3, { type: "tool", toolCallId: "t-9", kind: "edit", title: "Edit app.ts", inputSummary: "", status: "pending" });  });
 
   it.each(["en-US", "zh-TW"] as const)("H3: in %s the broker's stopped and failed notices are said in the panel's own words", async (locale) => {
     await open(CONVERSATION_OPEN, locale);
@@ -187,24 +160,6 @@ describe("T606 the Conversation tab", () => {
     expect(notices[1]?.querySelector("p:not(.agent-conversation-detail)")?.textContent).toBe(lookup("conversation.notice.turn-failed", locale));
     expect(notices[1]?.querySelector(".agent-conversation-detail")?.textContent).toBe("spawn EPERM");
     expect(notices[2]?.textContent).toBe("The broker's own sentence");
-  });
-
-  it("C5: shows no detail box that only repeats the title, and leads with allow once, then for this conversation, then reject", async () => {
-    await open(CONVERSATION_OPEN);
-    ask(port, 1, "table.csv");
-    const card = screen.getByRole("group", { name: /Write table\.csv/ });
-    expect(card.querySelector(".agent-conversation-permission-detail")).toBeNull();
-    expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual([
-      ui("conversation.permission.allow-once"),
-      ui("conversation.permission.allow-conversation"),
-      ui("conversation.permission.reject"),
-    ]);
-  });
-
-  it("C5: keeps a detail that adds something", async () => {
-    await open(CONVERSATION_OPEN);
-    ask(port, 1, "+ ## Install\n+ 1. npm install");
-    expect(document.querySelector(".agent-conversation-permission-detail")?.textContent).toContain("npm install");
   });
 
   it("C7: Copy is a named icon button that says Copied to a screen reader", async () => {
@@ -231,8 +186,8 @@ describe("T606 the Conversation tab", () => {
     installTabStorage("codex");
     await open(CONVERSATION_READY, locale);
     fireEvent.click(document.querySelector<HTMLButtonElement>("[data-chip=agent]")!);
-    const items = within(screen.getByRole("menu")).getAllByRole("menuitemradio");
-    for (const item of items.slice(0, 2)) {
+    const items = ["claude-code", "hermes"].map((agent) => document.querySelector<HTMLElement>(`li[data-agent=${agent}] [role=menuitemradio]`)!);
+    for (const item of items) {
       expect(item.querySelector(".agent-conversation-availability")?.textContent).toBe(lookup("conversation.availability.ready", locale));
     }
     expect(screen.getByRole("menu").textContent).not.toContain(locale === "zh-TW" ? "可以使用 · 上次使用" : "Ready · last used");
@@ -256,10 +211,6 @@ describe("T606 the Conversation tab", () => {
     fireEvent.click(document.querySelector<HTMLButtonElement>("[data-chip=agent]")!);
     fireEvent.pointerDown(document.querySelector(".agent-conversation-popup")!);
     expect(screen.getByRole("menu")).toBeTruthy();
-
-    fireEvent.click(document.querySelector<HTMLButtonElement>("[data-chip=mode]")!);
-    fireEvent.pointerDown(document.querySelector(".agent-conversation-popup")!);
-    expect(screen.getByRole("radiogroup")).toBeTruthy();
   });
 });
 
@@ -302,8 +253,7 @@ describe("T606 C4 backticks in step titles", () => {
 describe("T606 C6 the radios' colour", () => {
   const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../src/side-panel/agent/agent.css"), "utf8");
 
-  it("draws every radio in the accent and the agent's own review in the warning colour", () => {
+  it("draws every radio in the accent", () => {
     expect(css).toMatch(/\.agent-shell input\[type="radio"\][^{]*\{[^}]*accent-color:\s*var\(--accent\)/);
-    expect(css).toMatch(/\.agent-conversation-mode-option\[data-mode="agent-review"\][^{]*\{[^}]*color:\s*var\(--warn\)/);
   });
 });

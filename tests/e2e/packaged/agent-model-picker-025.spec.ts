@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { BrowserContext, Page } from "@playwright/test";
 import { hostDataDirectory } from "@hallpass/agent-host";
+import { agentNameOf } from "../../../apps/extension/src/agent-entries.js";
 import { lookup, type AppLocale } from "../../../apps/extension/src/locales/catalog.js";
 import { copyFor, localeFromEnv, openSidePanel, waitForAgentPanel, type SidePanelDriver } from "../fixtures/side-panel-driver.js";
 import { expect, test, type PackagedWorker } from "../fixtures/packaged-extension.js";
@@ -58,9 +59,8 @@ const AGENT_CHIP = ".agent-conversation-chips button.agent-conversation-chip[ari
 const MODEL_CHIP = 'button[data-chip="model"]';
 const MODEL_POPUP = "div.agent-conversation-model";
 const FIRST_MESSAGE = "opening";
-const CLAUDE = ui("conversation.agent.claude-code");
-const CODEX = ui("conversation.agent.codex");
-const HERMES = ui("conversation.agent.hermes");
+const CLAUDE = agentNameOf("claude-code", locale);
+const HERMES = agentNameOf("hermes", locale);
 /** The fake's invented names (`FAKE_ACP_MODELS=config`): what the agent calls its models and efforts. */
 const NAMES = { alpha: "Model Alpha", beta: "Model Beta", gamma: "Model Gamma", high: "High", medium: "Medium", low: "Low" } as const;
 
@@ -78,7 +78,7 @@ if (attach) mkdirSync(SHOTS, { recursive: true });
 
 type Fixtures = { extensionContext: BrowserContext; extensionId: string; extensionWorker: PackagedWorker };
 type Shape = "none" | "config" | "config-no-effort" | "models" | "refuse" | "effort-moves";
-type Scenario = "claude" | "codex" | "hermes";
+type Scenario = "claude" | "hermes";
 
 test.afterEach(async () => {
   if (!broker) return;
@@ -346,11 +346,11 @@ test.describe("025 model picker (quickstart L1-L10)", () => {
   });
 
   /* visual state 3 */
-  test("a3: a running Codex conversation shows 'model · effort' on its chip (config shape)", async ({ extensionContext, extensionId, extensionWorker }) => {
+  test("a3: a running Claude Code conversation (config shape) shows 'model · effort' on its chip", async ({ extensionContext, extensionId, extensionWorker }) => {
     test.setTimeout(240_000);
-    await resetHost({ shape: "config", scenario: "codex" });
+    await resetHost({ shape: "config" });
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, { agent: CODEX });
+    await startConversation(panel, { agent: CLAUDE });
     await clickChip(panel);
     await chooseRadio(panel, "model", "model-beta");
     await chooseRadio(panel, "effort", "high");
@@ -917,7 +917,7 @@ async function startConversation(panel: SidePanelDriver, input: { agent: string 
   await waitComposerReady(panel);
   const shape = JSON.parse(await readFile(SWITCH_FILE!, "utf8")) as { FAKE_ACP_MODELS?: string };
   if (shape.FAKE_ACP_MODELS !== "none") {
-    const agent = input.agent === CODEX ? "codex" : input.agent === HERMES ? "hermes" : "claude-code";
+    const agent = input.agent === HERMES ? "hermes" : "claude-code";
     await expectOfferRemembered(agent);
     await expect.poll(() => modelChip(panel), { timeout: 20_000, message: "the running conversation shows its model chip" }).not.toBeNull();
   }

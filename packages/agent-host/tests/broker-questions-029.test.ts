@@ -61,12 +61,14 @@ describe("029 T868 Hallpass advertises form questions (R-429)", () => {
     expect(agentText(h, id, from)).not.toContain("elicit:unsupported");
   });
 
-  it("a fieldless MCP approval still arrives as a permission card", async () => {
+  it("a fieldless MCP approval of another server's tool is a permission request: refused (042 R-555), no question", async () => {
     h = await poolHarness();
     const id = await h.start();
-    const from = await sendOnly(h, id, "ask:form:empty");
-    await waitFor(() => events(h!, id, from).some((event) => event.type === "permission"), "a permission card");
+    const from = h.rec.of(id).length;
+    await h.turn(id, "ask:form:empty");
+    expect(agentText(h, id, from)).toContain("permission:selected");
     expect(events(h, id, from).some((event) => event.type === "question")).toBe(false);
+    expect(events(h, id, from).some((event) => (event.type as string) === "permission")).toBe(false);
   });
 });
 
@@ -197,12 +199,11 @@ describe("029 T874 every ending (R-435)", () => {
 });
 
 describe("029 T875 a waiting question holds the conversation like a card (R-437)", () => {
-  it("a mode change is refused busy while it waits, and the state returns to running once answered", async () => {
+  it("the conversation stays waiting while it waits, and the turn ends once answered", async () => {
     h = await poolHarness();
     const id = await h.start();
     const from = await sendOnly(h, id, "ask:form:kinds");
     const { requestId } = await questionFor(h, id, from);
-    expect(await h.pool.setMode(id, "agent-review")).toMatchObject({ ok: false, error: { code: "busy" } });
     await sleep(200);
     expect(h.pool.state(id)).toBe("waiting-for-owner");
     expect((await h.pool.questionReply(id, requestId, { action: "decline" })).ok).toBe(true);
@@ -246,8 +247,8 @@ describe("029 T879, T881 a secret answer stays out of everything but the reply (
   });
 });
 
-describe("029 T880 Hermes and DeepSeek are unchanged (FR-448)", () => {
-  for (const agent of ["hermes", "deepseek"] as ConversationAgent[]) {
+describe("029 T880 Hermes is unchanged (FR-448)", () => {
+  for (const agent of ["hermes"] as ConversationAgent[]) {
     it(`${agent}: a turn without a question runs as before`, async () => {
       h = await poolHarness();
       const id = await h.start(agent);
@@ -277,14 +278,5 @@ describe("029 R-438 the adapters' display hints reach the card", () => {
     expect((await h.pool.questionReply(id, question.requestId, { action: "accept", values })).ok).toBe(true);
     await untilTurnEnds(h, id, from);
     expect(agentText(h, id, from)).toContain(`content:${JSON.stringify(values)}`);
-  });
-
-  it("Codex's user-input request: the words as the label, the tag as the chip, the note joined to its question", async () => {
-    h = await poolHarness();
-    const id = await h.start("codex");
-    const from = await sendOnly(h, id, "ask:form:codex");
-    const question = await questionFor(h, id, from);
-    expect(question.fields[0]).toMatchObject({ key: "scope", label: "Which scope should the new token have?", chip: "Token scope", required: true });
-    expect(question.fields[1]).toMatchObject({ key: "scope_note", otherFor: "scope" });
   });
 });

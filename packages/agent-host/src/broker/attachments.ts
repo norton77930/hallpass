@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { appendFile, copyFile, link, mkdir, readdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, link, mkdir, open, readdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { basename, dirname, join } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
   CONVERSATION_MAX_IMAGES,
   CONVERSATION_MAX_TABS,
   CONVERSATION_TAB_TEXT_MAX_CHARS,
+  CONVERSATION_TEXT_FILE_MAX_BYTES,
   type ConversationAttachmentKind,
   type ConversationCommand,
   type ConversationError,
@@ -27,9 +28,10 @@ import type { Clock, ClockTimer } from "./conversation.js";
  * dot hides nothing on Windows, the name only says what it is), and only `take` - the send - gives
  * it its final name, by an exclusive create (a hard link, else a copy
  * that refuses an existing name), so no copy is ever visible half-written and no existing file is
- * ever replaced. 023 (R-366): for an agent that takes no page context, `take` writes the tab the same
- * way, as `<title>.txt` holding its title, address and text. This store is the authority on the limits; the panel's own checks are only early,
- * friendly refusals.
+ * ever replaced. 042 R-568 (T1177 F7): `take` also reads a file's bytes and hands the broker its text - the
+ * prompt carries the text, never a path - and refuses a file that is not text (strict UTF-8, no NUL) or is
+ * longer than the tab-text bound; the tab is never written to a file (it supersedes 023 R-366). This
+ * store is the authority on the limits; the panel's own checks are only early, friendly refusals.
  *
  * No name from the panel decides a path: the final name is the sanitised last segment of the name
  * it gave, the folder is the conversation's own after `realpath`, and `hallpass-attachments` must
@@ -58,7 +60,13 @@ const MAX_NAME_NUMBER = 999;
 /** The raw bytes 700 000 base64 characters hold. */
 const IMAGE_MAX_BYTES = (CONVERSATION_IMAGE_MAX_CHARS / 4) * 3;
 /** 50 000 UTF-16 code units are at most 150 000 bytes of UTF-8. */
-const TAB_MAX_BYTES = CONVERSATION_TAB_TEXT_MAX_CHARS * 3;
+const TAB_MAX_BYTES = CONVERSATION_TEXT_FILE_MAX_BYTES;
+/**
+ * T1177 G2: how much of a staged file is read to tell text from not-text. One UTF-8 character more than
+ * the bound, so a file just over it is judged on bytes past the bound too; a character cut by the end of
+ * the read is not counted as invalid (the decoder streams).
+ */
+const TEXT_PROBE_BYTES = TAB_MAX_BYTES + 4;
 /** An extension longer than this is not kept apart when a long name is shortened. */
 const EXTENSION_MAX_CHARS = 20;
 /** T618: what a part file is called, and the only names the stale sweep ever removes. */
@@ -71,8 +79,8 @@ type AttachCommand = Extract<ConversationCommand, { type: "ui.conversation.attac
 export type AttachPiece = Omit<AttachCommand["payload"], "conversationId">;
 
 /**
- * What a send hands the prompt and the owner's bubble, in the order the send named them. A tab's
- * `file` (023 R-366): the text file it was written to for an agent that takes no page context.
+ * What a send hands the prompt and the owner's bubble, in the order the send named them. A file's
+ * `text` (042 R-568) is what the prompt carries; its `path` is only the owner's bubble's.
  */
 export type ReadyAttachment =
   | { kind: "image"; id: string; name: string; size: number; mimeType: string; data: string; thumbnail?: string }
@@ -85,16 +93,11 @@ export type ReadyAttachment =
       title: string;
       text: string;
       cut: boolean;
-      file?: { name: string; path: string };
     }
-  | { kind: "file"; id: string; name: string; size: number; path: string };
+  | { kind: "file"; id: string; name: string; size: number; path: string; text: string };
 
-/** 023 R-366: how `take` hands the tab - in memory (page context), or written to a `.txt` file. */
-export type TakeOptions = { tabAsFile?: boolean };
-
-/** The file a ready attachment put in the folder, if any: a copied file, or a tab written as one. */
-const placedPath = (attachment: ReadyAttachment): string | undefined =>
-  attachment.kind === "file" ? attachment.path : attachment.kind === "tab" ? attachment.file?.path : undefined;
+/** The file a ready attachment put in the folder, if any. */
+const placedPath = (attachment: ReadyAttachment): string | undefined => (attachment.kind === "file" ? attachment.path : undefined);
 
 export type AttachmentOutcome<T = undefined> = { ok: true; value?: T } | { ok: false; error: ConversationError };
 /** What a send gets: every named attachment ready, or why not. */
@@ -110,6 +113,8 @@ export type AttachmentFs = {
   copyExclusive: (source: string, target: string) => Promise<void>;
   unlink: (path: string) => Promise<void>;
   readdir: (path: string) => Promise<string[]>;
+  /** The first `maxBytes` bytes of a staged file (042 R-568: the text the prompt carries). */
+  readPrefix: (path: string, maxBytes: number) => Promise<Buffer>;
   /** Last modification, in ms since the epoch (wall clock). */
   mtimeMs: (path: string) => Promise<number>;
 };
@@ -123,6 +128,21 @@ const nodeFs: AttachmentFs = {
   copyExclusive: (source, target) => copyFile(source, target, constants.COPYFILE_EXCL),
   unlink: (path) => unlink(path),
   readdir: (path) => readdir(path),
+  readPrefix: async (path, maxBytes) => {
+    const handle = await open(path, "r");
+    try {
+      const buffer = Buffer.alloc(maxBytes);
+      let filled = 0;
+      while (filled < maxBytes) {
+        const { bytesRead } = await handle.read(buffer, filled, maxBytes - filled, filled);
+        if (bytesRead === 0) break;
+        filled += bytesRead;
+      }
+      return buffer.subarray(0, filled);
+    } finally {
+      await handle.close();
+    }
+  },
   mtimeMs: async (path) => (await stat(path)).mtimeMs,
 };
 
@@ -206,21 +226,6 @@ export function sanitizeAttachmentName(raw: string): string {
   const device = DEVICE_NAME.test((name.split(".")[0] ?? "").trimEnd());
   const { stem, extension } = splitExtension(device ? `_${name}` : name);
   return fit(stem, "", extension);
-}
-
-/**
- * 023 R-366: the name a tab is written under - its title through the same sanitiser, with `.txt`.
- * Slashes in a title are words, not folders, so they are replaced rather than split on; an empty
- * title is `tab`.
- */
-export function tabFileName(title: string): string {
-  const words = title.trim().replace(/[\\/]/gu, "_");
-  return sanitizeAttachmentName(`${words === "" ? "tab" : words}.txt`);
-}
-
-/** 023 R-366: what the tab's file holds - its title, its address, a blank line, its text. */
-export function tabFileText(tab: { title: string; url: string; text: string }): string {
-  return `${tab.title}\n${tab.url}\n\n${tab.text}`;
 }
 
 /** `data (2).csv` for `data.csv`, within the name bound. */
@@ -307,9 +312,9 @@ export class AttachmentStore {
    * The send: every named attachment finished, the files moved to their final names. A refusal
    * drops what it named (T618: not the rest), and any file this call already placed.
    */
-  take(ids: readonly string[], options: TakeOptions = {}): Promise<TakeOutcome> {
+  take(ids: readonly string[]): Promise<TakeOutcome> {
     return this.serial(async () => {
-      const outcome = await this.claim(ids, options);
+      const outcome = await this.claim(ids);
       if (!outcome.ok) for (const id of ids) await this.drop(id);
       return outcome;
     });
@@ -326,7 +331,7 @@ export class AttachmentStore {
     });
   }
 
-  /** The files a send placed (a tab's file too, 023) and then could not send are removed again (FR-332). */
+  /** The files a send placed and then could not send are removed again (FR-332). */
   discard(placed: readonly ReadyAttachment[]): Promise<void> {
     return this.serial(() => this.removePlaced(placed));
   }
@@ -505,7 +510,7 @@ export class AttachmentStore {
     return { ok: true, value: chosen };
   }
 
-  private async claim(ids: readonly string[], options: TakeOptions): Promise<TakeOutcome> {
+  private async claim(ids: readonly string[]): Promise<TakeOutcome> {
     const found = this.find(ids);
     if (!found.ok) return found;
     const chosen = found.value;
@@ -533,19 +538,14 @@ export class AttachmentStore {
       }
       if (staged.kind === "tab") {
         const text = Buffer.concat(staged.chunks).toString("utf8");
-        const tab: Extract<ReadyAttachment, { kind: "tab" }> = { kind: "tab", id: staged.id, name: staged.name, size: staged.declaredSize, ...staged.tab!, text };
-        if (options.tabAsFile === true) {
-          // 023 R-366: for an agent without page context, the tab is a text file beside the attached files.
-          const checked = await folder();
-          const written = checked.ok ? await this.placeTab(staged, checked.value!, text) : checked;
-          if (!written.ok) {
-            await this.removePlaced(ready);
-            return written;
-          }
-          tab.file = { name: basename(written.value!), path: written.value! };
-        }
-        ready.push(tab);
+        ready.push({ kind: "tab", id: staged.id, name: staged.name, size: staged.declaredSize, ...staged.tab!, text });
         continue;
+      }
+      // 042 R-568: the file's text goes in the prompt, so a file that is not text is refused before it is placed.
+      const read = await this.readText(staged);
+      if (!read.ok) {
+        await this.removePlaced(ready);
+        return read;
       }
       const checked = await folder();
       const placed = checked.ok ? await this.place(staged, checked.value!) : checked;
@@ -553,7 +553,14 @@ export class AttachmentStore {
         await this.removePlaced(ready);
         return placed;
       }
-      ready.push({ kind: "file", id: staged.id, name: basename(placed.value!), size: staged.declaredSize, path: placed.value! });
+      ready.push({
+        kind: "file",
+        id: staged.id,
+        name: basename(placed.value!),
+        size: staged.declaredSize,
+        path: placed.value!,
+        text: read.value!,
+      });
     }
     for (const staged of chosen) {
       staged.timer?.cancel();
@@ -563,25 +570,40 @@ export class AttachmentStore {
   }
 
   /**
-   * 023 R-366: the tab's file, placed the way a file is - written whole as a part file first, then
-   * given its name exclusively (` (n)` past a taken one) - so it is never seen half-written and never
-   * replaces a file. A part left by a failure goes with the staged tab (`drop`).
+   * 042 R-568 (T1177 F7, G2): a staged file's text - strict UTF-8, no NUL byte, at most the tab-text bound
+   * (`CONVERSATION_TAB_TEXT_MAX_CHARS` characters). Anything else is refused with the file's name as the
+   * `detail`, which the panel puts into its own words. What the file is comes before how big it is: only
+   * the first bytes past the bound are read, and a file that is not text there is `attachment-not-text`
+   * whatever its size; a text file over the bound is `attachment-text-too-large`. A file that cannot be
+   * read back is a write failure.
    */
-  private async placeTab(staged: Staged, folder: string, text: string): Promise<AttachmentOutcome<string>> {
-    const part = join(folder, `.${staged.id}.part`);
+  private async readText(staged: Staged): Promise<AttachmentOutcome<string>> {
+    const name = sanitizeAttachmentName(staged.name);
+    let bytes: Buffer;
     try {
-      await this.fs.writeExclusive(part, Buffer.from(tabFileText({ ...staged.tab!, text }), "utf8"));
+      bytes = await this.fs.readPrefix(staged.partPath!, TEXT_PROBE_BYTES);
     } catch (error) {
       return this.writeFailure(error);
     }
-    staged.partPath = part;
-    return this.place(staged, folder, tabFileName(staged.tab!.title));
+    if (bytes.includes(0)) return refuse("attachment-not-text", name);
+    // A file longer than what was read ends mid-stream, so a character cut at the end is not an error.
+    const whole = bytes.length < TEXT_PROBE_BYTES;
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: !whole });
+    } catch {
+      return refuse("attachment-not-text", name);
+    }
+    if (!whole || text.length > CONVERSATION_TAB_TEXT_MAX_CHARS) {
+      return refuse("attachment-text-too-large", name);
+    }
+    return { ok: true, value: text };
   }
 
   /** The part file under its final name: exclusive, ` (n)` past a taken one, then the part removed. */
-  private async place(staged: Staged, folder: string, name?: string): Promise<AttachmentOutcome<string>> {
+  private async place(staged: Staged, folder: string): Promise<AttachmentOutcome<string>> {
     const part = staged.partPath!;
-    const base = name ?? sanitizeAttachmentName(staged.name);
+    const base = sanitizeAttachmentName(staged.name);
     let linkWorks = true;
     for (let n = 1; n <= MAX_NAME_NUMBER; n++) {
       const name = n === 1 ? base : numberedName(base, n);

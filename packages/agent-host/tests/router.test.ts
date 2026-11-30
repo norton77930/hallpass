@@ -4,7 +4,14 @@ import {
   AGENT_CALL_TIMEOUT_SLACK_MS as SLACK_MS,
   AGENT_MAX_CALL_TIMEOUT_MS as MAX_CALL_TIMEOUT_MS,
 } from "@hallpass/contracts";
-import { CallRouter, CALL_TIMEOUT_MS, KEEP_ALIVE_CAP_MS, KEEP_ALIVE_SLACK_MS } from "../src/router.js";
+import {
+  CallRouter,
+  CALL_TIMEOUT_MS,
+  KEEP_ALIVE_CAP_MS,
+  KEEP_ALIVE_SLACK_MS,
+  MAX_WAITING_PER_TAB,
+  QUEUE_WAIT_MS,
+} from "../src/router.js";
 
 function request(callId: string, overrides: Partial<AgentNativeRequest> = {}): AgentNativeRequest {
   return { callId, sessionId: "session-1", tool: "tabs_context", args: {}, ...overrides };
@@ -40,22 +47,162 @@ describe("call router", () => {
     await expect(second).resolves.toEqual({ callId: "call-2", outcome: "ok", result: [] });
   });
 
-  it("refuses a second call on a tab that already has one in flight", async () => {
-    const sent: unknown[] = [];
-    const router = new CallRouter({ send: (frame) => sent.push(frame) });
+  /**
+   * 042 R-561 (FR-606) - a call on a tab that already has one in flight waits its turn.
+   *
+   * Until 042 the second call was refused `busy`, and an agent that sends one turn's calls in
+   * parallel (Pi, Claude Code in a terminal) saw a failure for a call that only had to wait. One call
+   * per tab still reaches the worker at a time (FR-043); the rest wait here, in the order they came.
+   */
+  describe("per-tab queue (042 R-561)", () => {
+    function sentIds(sent: Array<{ callId?: string; type?: string }>): string[] {
+      return sent.map((frame) => (frame.type === undefined ? frame.callId! : `${frame.type}:${frame.callId}`));
+    }
 
-    const first = router.call(request("call-1", { tabId: 7 }));
-    const busy = await router.call(request("call-2", { tabId: 7 }));
+    it("sends a second call on a busy tab when the first settles, and both complete in arrival order", async () => {
+      const sent: AgentNativeRequest[] = [];
+      const router = new CallRouter({ send: (frame) => sent.push(frame) });
+      const completed: string[] = [];
 
-    expect(busy).toEqual({ callId: "call-2", outcome: "busy", reason: "tab-in-flight" });
-    // The refused call never reached the worker: a busy tab is decided here, not on the far side.
-    expect(sent).toHaveLength(1);
+      const first = router.call(request("call-1", { tabId: 7 })).then((answer) => {
+        completed.push(answer.callId);
+        return answer;
+      });
+      const second = router.call(request("call-2", { tabId: 7 })).then((answer) => {
+        completed.push(answer.callId);
+        return answer;
+      });
+      // The waiting call has not reached the worker: one call per tab is still decided here.
+      expect(sentIds(sent)).toEqual(["call-1"]);
 
-    router.settle({ callId: "call-1", outcome: "ok" });
-    await first;
-    // Once the tab is free the next call goes through.
-    void router.call(request("call-3", { tabId: 7 }));
-    expect(sent).toHaveLength(2);
+      router.settle({ callId: "call-1", outcome: "ok", result: [] });
+      expect(sentIds(sent)).toEqual(["call-1", "call-2"]);
+      router.settle({ callId: "call-2", outcome: "ok", result: [] });
+
+      await expect(first).resolves.toEqual({ callId: "call-1", outcome: "ok", result: [] });
+      await expect(second).resolves.toEqual({ callId: "call-2", outcome: "ok", result: [] });
+      expect(completed).toEqual(["call-1", "call-2"]);
+    });
+
+    it("refuses a fifth waiting call as busy, and leaves other tabs alone", async () => {
+      const sent: AgentNativeRequest[] = [];
+      const router = new CallRouter({ send: (frame) => sent.push(frame) });
+
+      void router.call(request("call-1", { tabId: 7 }));
+      for (const callId of ["call-2", "call-3", "call-4", "call-5"]) void router.call(request(callId, { tabId: 7 }));
+      const fifth = await router.call(request("call-6", { tabId: 7 }));
+
+      expect(fifth).toEqual({ callId: "call-6", outcome: "busy", reason: "tab-in-flight" });
+      expect(MAX_WAITING_PER_TAB).toBe(4);
+      // Another tab, and a call naming none, do not contend with tab 7's queue.
+      void router.call(request("call-7", { tabId: 8 }));
+      void router.call(request("call-8"));
+      expect(sentIds(sent)).toEqual(["call-1", "call-7", "call-8"]);
+    });
+
+    it("answers a call that waited over 60 s busy/queue-timeout and never sends it afterwards", async () => {
+      const sent: AgentNativeRequest[] = [];
+      // A first call that is legitimately long (a question on screen), so the wait bound is what ends.
+      const router = new CallRouter({ send: (frame) => sent.push(frame), timeoutMs: 300_000 });
+
+      void router.call(request("call-1", { tabId: 7 }));
+      const stuck = router.call(request("call-2", { tabId: 7 }));
+      await vi.advanceTimersByTimeAsync(30_000);
+      const later = router.call(request("call-3", { tabId: 7 }));
+
+      await vi.advanceTimersByTimeAsync(QUEUE_WAIT_MS - 30_000 - 1);
+      expect(router.waiting).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(stuck).resolves.toEqual({ callId: "call-2", outcome: "busy", reason: "queue-timeout" });
+      expect(QUEUE_WAIT_MS).toBe(60_000);
+
+      // The first call ends: the timed-out waiter is gone, and the next one in line is the one sent.
+      router.settle({ callId: "call-1", outcome: "ok" });
+      expect(sentIds(sent)).toEqual(["call-1", "call-3"]);
+      router.settle({ callId: "call-3", outcome: "ok" });
+      await expect(later).resolves.toEqual({ callId: "call-3", outcome: "ok" });
+      expect(router.settle({ callId: "call-2", outcome: "ok" })).toBe(false);
+      expect(sentIds(sent)).toEqual(["call-1", "call-3"]);
+    });
+
+    it("drops waiting calls with the stopped answer when the session stops, sending none of them", async () => {
+      const sent: AgentNativeRequest[] = [];
+      const router = new CallRouter({ send: (frame) => sent.push(frame) });
+
+      const first = router.call(request("call-1", { tabId: 7 }));
+      const waiting = [router.call(request("call-2", { tabId: 7 })), router.call(request("call-3", { tabId: 7 }))];
+      router.failAll("stopped", "owner-stopped");
+
+      await expect(first).resolves.toEqual({ callId: "call-1", outcome: "stopped", reason: "owner-stopped" });
+      await expect(Promise.all(waiting)).resolves.toEqual([
+        { callId: "call-2", outcome: "stopped", reason: "owner-stopped" },
+        { callId: "call-3", outcome: "stopped", reason: "owner-stopped" },
+      ]);
+      expect(sentIds(sent)).toEqual(["call-1"]);
+      expect(router.inFlight).toBe(0);
+      expect(router.waiting).toBe(0);
+      // No wait bound is left to fire into a session that is over.
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("tells a waiting call it never left this process when the link drops under the one in flight", async () => {
+      const router = new CallRouter({ send: () => undefined });
+
+      const first = router.call(request("call-1", { tabId: 7 }));
+      const waiting = router.call(request("call-2", { tabId: 7 }));
+      router.failAll("failed", "call-unconfirmed", { outcome: "failed", reason: "bridge-lost" });
+
+      await expect(first).resolves.toEqual({ callId: "call-1", outcome: "failed", reason: "call-unconfirmed" });
+      await expect(waiting).resolves.toEqual({ callId: "call-2", outcome: "failed", reason: "bridge-lost" });
+    });
+
+    it("starts a queued call's own bound when it is sent, not when it arrived", async () => {
+      const router = new CallRouter({ send: () => undefined });
+
+      void router.call(request("call-1", { tabId: 7 }));
+      await vi.advanceTimersByTimeAsync(20_000);
+      const queued = router.call(request("call-2", { tabId: 7 }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      router.settle({ callId: "call-1", outcome: "ok" });
+
+      // Its arrival plus the bound (50 s) has passed; its sending plus the bound (55 s) has not.
+      await vi.advanceTimersByTimeAsync(CALL_TIMEOUT_MS - 1);
+      expect(router.inFlight).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(queued).resolves.toEqual({ callId: "call-2", outcome: "timed-out", reason: "no-answer" });
+    });
+
+    it("sends the next call exactly once after the one in flight times out, after its stop", async () => {
+      const frames: Array<{ callId?: string; type?: string }> = [];
+      const router = new CallRouter({
+        send: (frame) => frames.push(frame),
+        onTimeout: (callId) => frames.push({ type: "stop", callId }),
+      });
+
+      const first = router.call(request("call-1", { tabId: 7 }));
+      void router.call(request("call-2", { tabId: 7 }));
+      await vi.advanceTimersByTimeAsync(CALL_TIMEOUT_MS);
+
+      await expect(first).resolves.toEqual({ callId: "call-1", outcome: "timed-out", reason: "no-answer" });
+      // The worker is told to drop the old call before the next one on that tab reaches it.
+      expect(sentIds(frames)).toEqual(["call-1", "stop:call-1", "call-2"]);
+      // A late answer for the timed-out call sends nothing more.
+      expect(router.settle({ callId: "call-1", outcome: "ok" })).toBe(false);
+      expect(sentIds(frames)).toEqual(["call-1", "stop:call-1", "call-2"]);
+    });
+
+    it("refuses a call id that is already waiting", async () => {
+      const router = new CallRouter({ send: () => undefined });
+
+      void router.call(request("call-1", { tabId: 7 }));
+      void router.call(request("call-2", { tabId: 7 }));
+
+      await expect(router.call(request("call-2", { tabId: 8 }))).resolves.toEqual({
+        callId: "call-2",
+        outcome: "failed",
+        reason: "duplicate-call-id",
+      });
+    });
   });
 
   it("lets calls that name no tab run alongside each other", () => {

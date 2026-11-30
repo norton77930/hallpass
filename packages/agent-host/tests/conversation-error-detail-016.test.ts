@@ -78,7 +78,7 @@ describe("0.16.1 a turn error whose words are in `data` (the Codex connector's s
       log: (code, detail) => lines.push(`${code} ${detail ?? ""}`),
     });
     cleanups.push(h.cleanup);
-    const id = await h.start("codex");
+    const id = await h.start("claude-code");
     await h.turn(id, "fail:turn");
 
     const notices = h.rec.of(id).flatMap((entry) => (entry.event.type === "notice" ? [entry.event] : []));
@@ -92,7 +92,7 @@ describe("0.16.1 a turn error whose words are in `data` (the Codex connector's s
   it("no detail at all: the notice still says the error's own message", async () => {
     const h = await poolHarness({ env: { FAKE_ACP_TURN_ERROR: LIMIT }, spawnAgent: connectorShaped(() => undefined) });
     cleanups.push(h.cleanup);
-    const id = await h.start("codex");
+    const id = await h.start("claude-code");
     await h.turn(id, "fail:turn");
     const notices = h.rec.of(id).flatMap((entry) => (entry.event.type === "notice" ? [entry.event] : []));
     expect(notices.map((notice) => notice.text)).toEqual(["The agent's turn failed: Internal error"]);

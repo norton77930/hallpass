@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { installAgentPort, project, renderShell, ui, uninstallAgentPort, type FakeAgentPort } from "./helpers/agent-shell-harness.js";
 import { CONVERSATION_OPEN, CONVERSATION_READY, emitEvent, installTabStorage, withConversation } from "./helpers/conversation-fixtures.js";
 
+
 /**
  * 020/T600 - keyboard and screen-reader pass over the new conversation controls (FR-323, the 006
  * bar): the header's list and new buttons, the chips and what they open, the folded steps, the
@@ -61,20 +62,14 @@ describe("T600 the conversation controls are named, reachable and say their stat
     expect(screen.getByRole("menu").id).toBe(agent.getAttribute("aria-controls"));
     expectNamedAndReachable(frame());
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-
-    const mode = chip("conversation.chip.mode", ui("conversation.mode.strict"));
-    fireEvent.click(mode);
-    expect(mode.getAttribute("aria-expanded")).toBe("true");
-    expectNamedAndReachable(frame());
   });
 
-  it("an open conversation: folded steps, the permission card above the box, Stop", async () => {
+  it("an open conversation: folded steps, Stop", async () => {
     renderShell();
     project(port, withConversation(CONVERSATION_OPEN));
     await settle();
     emitEvent(port, 1, { type: "tool", toolCallId: "t-1", kind: "read", title: "Read a.txt", inputSummary: "a.txt", status: "done" });
     emitEvent(port, 2, { type: "tool", toolCallId: "t-2", kind: "read", title: "Read b.txt", inputSummary: "b.txt", status: "done" });
-    emitEvent(port, 3, { type: "permission", requestId: "r-1", toolCallId: "t-3", kind: "edit", title: "Write c.txt", detail: "+1 line" });
     expectNamedAndReachable(frame());
 
     const steps = screen.getByRole("button", { name: ui("conversation.turn.steps").replace("{count}", "2") });
@@ -83,11 +78,9 @@ describe("T600 the conversation controls are named, reachable and say their stat
     expect(steps.getAttribute("aria-expanded")).toBe("true");
     expect(document.getElementById(steps.getAttribute("aria-controls") ?? "")).not.toBeNull();
 
-    const card = screen.getByRole("group", {
-      name: ui("conversation.permission.title").replace("{agent}", "Claude Code").replace("{title}", "Write c.txt"),
-    });
+    emitEvent(port, 3, { type: "state", state: "running" });
     const box = screen.getByRole("textbox", { name: ui("conversation.composer.label").replace("{agent}", "Claude Code") });
-    expect(card.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(box).toBeTruthy();
     expect(screen.getByRole("button", { name: ui("conversation.stop") })).toBeTruthy();
   });
 

@@ -70,7 +70,9 @@ function harness(input: {
     capture: captureTab,
     tabSize: input.tabSize ?? (async () => FRAME),
     reportDiagnostic: (code) => void diagnostics.push(code),
-    ...(input.captureDeps ? { captureDeps: input.captureDeps } : {}),
+    // 042 review round 1: the window shows the tab it is asked about - these tests are about the
+    // picture, and `capture.test.ts` is about which tab the window shows.
+    ...(input.captureDeps ? { captureDeps: { isShowing: async () => true, ...input.captureDeps } } : {}),
     ...(input.currentViewport ? { currentViewport: input.currentViewport } : {}),
     ...(input.sendOverAttachment ? { sendOverAttachment: input.sendOverAttachment } : {}),
     ...(input.ensureAttached ? { ensureAttached: input.ensureAttached } : {}),

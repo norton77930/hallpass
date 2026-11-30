@@ -8,6 +8,7 @@ import { SETTINGS_KEYS } from "../src/settings/settings-keys.js";
 import { NOW, refusedSend, renderSettings, ui, withAgent } from "./fixtures/settings-harness.js";
 import { prototypeAState } from "./fixtures/settings-prototype-a.js";
 
+
 /**
  * 025 R-409 (#18, #19): DeepSeek's download size on its card, and the settings page's polish points -
  * the time left on a collapsed download row, a toast close button that can be seen and hit, "Not known
@@ -28,30 +29,34 @@ const disclosure = (cardElement: HTMLElement): HTMLElement => {
   return found;
 };
 
-describe("#18 DeepSeek names its download size", () => {
-  it("says about 730 MB on the download button and in the note", () => {
-    const state = withAgent(prototypeAState(NOW), "deepseek", (entry) => {
-      const { install: _install, installing: _installing, ...rest } = entry;
-      return { ...rest, availability: "needs-install" };
-    });
+describe("#18 an agent names its download size (042: Claude Code's helper; the DeepSeek 730 MB test went with DeepSeek)", () => {
+  it("says about 60 MB on the download button and in the note", () => {
+    const state = withAgent(prototypeAState(NOW), "claude-code", () => ({ agent: "claude-code", availability: "needs-install" }));
     const { container } = renderSettings({ state });
-    const deepseek = card(container, "deepseek");
-    expect(within(deepseek).getByRole("button", { name: ui("settings.action.downloadAgent", { size: "730 MB" }) })).toBeTruthy();
-    expect(within(deepseek).getByText(ui("settings.note.notInstalled", { size: "730 MB", estimate: "5–6" }))).toBeTruthy();
-    expect(deepseek.textContent).toContain("730 MB");
+    const claude = card(container, "claude-code");
+    expect(within(claude).getByRole("button", { name: ui("settings.action.downloadHelper", { size: "60 MB" }) })).toBeTruthy();
+    expect(within(claude).getByText(ui("settings.note.helperWhy", { agent: "Claude Code", size: "60 MB" }))).toBeTruthy();
+    expect(claude.textContent).toContain("60 MB");
   });
 });
 
 describe("#19 time left while downloading", () => {
   it("shows the estimate on the collapsed row too, and nothing when the worker has none", () => {
-    const { container, project } = renderSettings();
+    const downloading = (etaSeconds: number | null) =>
+      withAgent(prototypeAState(NOW), "claude-code", () => ({
+        agent: "claude-code",
+        availability: "needs-install",
+        installing: "downloading",
+        install: { phase: "downloading", percent: 42, etaSeconds, startedAt: new Date(NOW).toISOString(), browserId: "browser-work" },
+      }));
+    const { container, project } = renderSettings({ state: downloading(191) });
     // 191 s: about three minutes.
-    expect(within(card(container, "deepseek")).getByText(ui("settings.progress.timeLeft", { minutes: 3 }))).toBeTruthy();
-    project(withAgent(prototypeAState(NOW), "deepseek", (entry) => ({ ...entry, install: { ...entry.install!, etaSeconds: 40 } })));
-    expect(within(card(container, "deepseek")).getByText(ui("settings.progress.timeLeftShort"))).toBeTruthy();
-    project(withAgent(prototypeAState(NOW), "deepseek", (entry) => ({ ...entry, install: { ...entry.install!, etaSeconds: null } })));
-    expect(within(card(container, "deepseek")).queryByText(/left/u)).toBeNull();
-    expect(within(card(container, "deepseek")).queryByText(/剩/u)).toBeNull();
+    expect(within(card(container, "claude-code")).getByText(ui("settings.progress.timeLeft", { minutes: 3 }))).toBeTruthy();
+    project(downloading(40));
+    expect(within(card(container, "claude-code")).getByText(ui("settings.progress.timeLeftShort"))).toBeTruthy();
+    project(downloading(null));
+    expect(within(card(container, "claude-code")).queryByText(/left/u)).toBeNull();
+    expect(within(card(container, "claude-code")).queryByText(/剩/u)).toBeNull();
   });
 
   it("words it for zh-TW", () => {
@@ -76,6 +81,18 @@ describe("#19 the toast's close button", () => {
 });
 
 describe("#19 the Accepts row", () => {
+  it("says a tab and text files are accepted whatever the agent takes: Hallpass puts their text in the prompt (042 R-568)", () => {
+    const state = withAgent(prototypeAState(NOW), "claude-code", (entry) => ({ ...entry, accepts: { image: false, context: false } }));
+    const { container } = renderSettings({ state });
+    const claude = card(container, "claude-code");
+    fireEvent.click(disclosure(claude));
+    const chips = [...(within(claude).getByText(ui("settings.check.attach")).nextElementSibling?.querySelectorAll(".chip") ?? [])];
+    const byLabel = (label: string) => chips.find((chip) => chip.textContent?.includes(label));
+    expect(byLabel(ui("settings.attach.images"))?.classList.contains("no")).toBe(true);
+    expect(byLabel(ui("settings.attach.tab"))?.classList.contains("no")).toBe(false);
+    expect(byLabel(ui("settings.attach.files"))?.classList.contains("no")).toBe(false);
+  });
+
   it("says Not known yet for an agent that has not reported its input types", () => {
     const state = withAgent(prototypeAState(NOW), "claude-code", (entry) => {
       const { accepts: _accepts, ...rest } = entry;

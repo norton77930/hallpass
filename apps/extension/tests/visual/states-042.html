@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Spec 042 panel states (capture fixture, not shipped)</title>
+    <style>
+      html, body { margin: 0; }
+      * { box-sizing: border-box; }
+      #root { width: 380px; height: 760px; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 13px system-ui, sans-serif; border: 1px solid var(--line); }
+      #root.wide { width: 980px; height: auto; min-height: 760px; display: block; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./states-042.tsx"></script>
+  </body>
+</html>

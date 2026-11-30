@@ -162,7 +162,7 @@ describe("T559 the index under the pool", () => {
     const h = await poolHarness({ dir, index });
     try {
       const removed = await h.start("claude-code");
-      const kept = await h.start("codex");
+      const kept = await h.start("hermes");
       const scratch = join(dir, "data", "scratch", removed);
       expect((await stat(scratch)).isDirectory()).toBe(true);
 

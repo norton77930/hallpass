@@ -1,6 +1,6 @@
 import { execFileSync, execSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
@@ -25,15 +25,13 @@ export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
  * The host entries and the flat names they take inside `host/` (T201; the broker is 019 T568).
- * `broker.js` resolves `./mcp-server.js`, `./codex-app-server-shim.js` (019 SC-135: what Codex's
- * `CODEX_PATH` runs, strict turns made read-only) and the pinned adapter manifests from its own location.
+ * `broker.js` resolves `./mcp-server.js` and the pinned agent manifests from its own location.
  */
 export const HOST_ENTRIES = [
   { entry: "packages/agent-host/src/mcp-server.ts", output: "mcp-server.js" },
   { entry: "packages/agent-host/src/native-host.ts", output: "native-host.js" },
   { entry: "packages/agent-host/src/install/cli.ts", output: "install.js" },
   { entry: "packages/agent-host/src/broker.ts", output: "broker.js" },
-  { entry: "packages/agent-host/src/codex-app-server-shim.ts", output: "codex-app-server-shim.js" },
 ] as const;
 
 /**
@@ -74,9 +72,8 @@ export function sha256Of(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-/** The pinned manifests the broker installs from on the owner's consent (R-314; 021 R-345 adds DeepSeek). */
+/** The pinned manifests the broker installs from on the owner's consent (R-314; 042 R-567: one folder per shipped agent that downloads). */
 export const AGENT_MANIFEST_FILES = ["package.json", "package-lock.json"] as const;
-const AGENT_MANIFEST_DIRECTORIES = ["claude-code", "codex", "deepseek"] as const;
 
 /** What the zip's root holds, exactly (US1.1; the contract test pins it). */
 // 028 (issue #1): install.sh / uninstall.sh beside the PowerShell pair, for macOS and Linux.
@@ -169,7 +166,13 @@ export function stageHostRuntime(
   for (const file of KOFFI_PACKAGE_FILES) {
     copy(resolve(nodeModules, file), resolve(hostDir, "node_modules", file), `node_modules/${file}`);
   }
-  for (const agent of AGENT_MANIFEST_DIRECTORIES) {
+  // 042 SC-271: one folder per shipped agent that downloads - the folder is the agent's own, so a new agent
+  // needs no edit here.
+  const manifestFolders = readdirSync(agents, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  for (const agent of manifestFolders) {
     for (const file of AGENT_MANIFEST_FILES) {
       copy(resolve(agents, agent, file), resolve(hostDir, "agents", agent, file), `agents/${agent}/${file}`);
     }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { conversationEventSchema, type ConversationAgent, type ConversationEvent } from "@hallpass/contracts";
+import { conversationEventSchema, type ConversationAgent, type ConversationEvent, type PanelAgentEntry } from "@hallpass/contracts";
+import { injectTestAgentEntry } from "../src/broker/agents.js";
 import { CONVERSATION_IDLE_MS } from "../src/broker/conversation.js";
 import { fakeBrowserAccess, poolHarness, waitFor, type PoolHarnessOptions } from "./conversation-harness.js";
 
@@ -8,14 +9,17 @@ import { fakeBrowserAccess, poolHarness, waitFor, type PoolHarnessOptions } from
  * says when a conversation's `hallpass` server greets (`conversation-browser-attached`, handed to the
  * pool as `browserAttached`). Hermes starts its servers before it answers `session/new` / `session/load`,
  * so when no greeting came 10 s after that, it did not take them: one `browser-tools-missing` notice per
- * conversation - a restart does not say it again. DeepSeek takes no servers at all: the notice comes at
- * once. Claude Code and Codex are not checked (no false alarms). Without a browser connection nothing
- * was offered, so nothing is missing.
+ * conversation - a later run does not say it again. An agent whose entry takes no browser tools (042:
+ * DeepSeek is retired; an injected fetched entry stands in) hears the notice at once. Claude Code is not
+ * checked (no false alarms). Without a browser connection nothing was offered, so nothing is missing.
  */
 
 const harnesses: Awaited<ReturnType<typeof poolHarness>>[] = [];
+let undo: (() => void) | undefined;
 afterEach(async () => {
   for (const h of harnesses.splice(0)) await h.cleanup();
+  undo?.();
+  undo = undefined;
 });
 
 async function setup(options: PoolHarnessOptions = {}, browser = true) {
@@ -55,7 +59,7 @@ describe("023 T714 Hermes: a greeting within 10 s, or one notice", () => {
     expect(browserNotices(h, id)).toEqual([]);
   });
 
-  it("says browser-tools-missing once, 10 s after session/new, and not again after a restart", async () => {
+  it("says browser-tools-missing once, 10 s after session/new, and not again later", async () => {
     const { h } = await setup();
     const id = await h.start("hermes");
     // TestClock keeps real time under its offset, so the real milliseconds since session/new count
@@ -68,8 +72,6 @@ describe("023 T714 Hermes: a greeting within 10 s, or one notice", () => {
     expect(notices[0]).toMatchObject({ type: "notice", code: "browser-tools-missing", agent: "hermes" });
     expect(conversationEventSchema.safeParse(notices[0]).success).toBe(true);
 
-    // A mode change restarts Hermes (launch-time mode): a new run, a new check - and still one notice.
-    expect(await h.pool.setMode(id, "agent-review")).toEqual({ ok: true });
     h.clock.advance(TEN_SECONDS);
     expect(browserNotices(h, id)).toHaveLength(1);
   });
@@ -111,14 +113,31 @@ describe("023 T714 Hermes: a greeting within 10 s, or one notice", () => {
   });
 });
 
-describe("023 T714 DeepSeek takes no browser tools: the notice at once", () => {
+/** A fetched entry that takes no browser tools (042 R-559: `takesBrowserTools: false`). */
+const NO_TOOLS = "no-tools-test" as ConversationAgent;
+const NO_TOOLS_ENTRY: PanelAgentEntry = {
+  id: NO_TOOLS,
+  names: { "en-US": "No Tools Test", "zh-TW": "No Tools Test" },
+  notes: { "en-US": [], "zh-TW": [] },
+  mark: "N",
+  obtain: { kind: "fetched", package: "@example/no-tools-test", version: "1.0.0", downloadSize: "1 MB", installTimeoutMs: 60_000 },
+  start: { launchArgs: ["acp"], expectedAccepts: { image: true, context: false } },
+  continueWith: "load",
+  lock: { kind: "browser-only-by-build" },
+  takesBrowserTools: false,
+  signIn: { check: "none", nextStep: { "en-US": "Sign in.", "zh-TW": "Sign in." } },
+};
+
+describe("023 T714 an agent that takes no browser tools: the notice at once", () => {
   it("comes with the start, without waiting, and once", async () => {
+    undo = injectTestAgentEntry(NO_TOOLS_ENTRY);
     const { h } = await setup();
-    const id = await h.start("deepseek");
+    const id = await h.start(NO_TOOLS);
     const notices = browserNotices(h, id);
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatchObject({ type: "notice", code: "browser-tools-missing", agent: "deepseek" });
-    expect(conversationEventSchema.safeParse(notices[0]).success).toBe(true);
+    expect(notices[0]).toMatchObject({ type: "notice", code: "browser-tools-missing", agent: NO_TOOLS });
+    // The injected id is no contract agent id, so the event is not checked against the schema here.
+    expect(notices[0]!.text).toMatch(/No Tools Test/u);
     h.pool.browserAttached(id);
     h.clock.advance(TEN_SECONDS);
     h.clock.advance(CONVERSATION_IDLE_MS);
@@ -128,8 +147,8 @@ describe("023 T714 DeepSeek takes no browser tools: the notice at once", () => {
   });
 });
 
-describe("023 T714 Claude Code and Codex are not checked (FR-374)", () => {
-  it.each<ConversationAgent>(["claude-code", "codex"])("%s: never a notice", async (agent) => {
+describe("023 T714 Claude Code is not checked (FR-374)", () => {
+  it.each<ConversationAgent>(["claude-code"])("%s: never a notice", async (agent) => {
     const { h } = await setup();
     const id = await h.start(agent);
     h.clock.advance(TEN_SECONDS);

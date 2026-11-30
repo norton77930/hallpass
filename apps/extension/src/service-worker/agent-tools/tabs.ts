@@ -522,7 +522,9 @@ export function createAgentTabTools(deps: AgentTabToolDeps): AgentTabToolRunner 
       if (url !== "about:blank" && created.url === "about:blank") {
         void announceOnceCommitted(created.id);
       }
-      return { callId, outcome: "ok", result: { tabId: created.id } };
+      // 042 R-563 (FR-608): the tab is named from the record Chrome created it with, so the agent
+      // needs no `tabs_context` to see where it is; before the commit that is `about:blank` and "".
+      return { callId, outcome: "ok", result: { tabId: created.id, url: created.url, title: created.title } };
     }
 
     const tabId = args.tabId as number;

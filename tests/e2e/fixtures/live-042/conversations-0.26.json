@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "conversationId": "live042-codex-strict-0001",
+      "agent": "codex",
+      "agentSessionId": "codex-session-0-26-a",
+      "title": "Plan the billing refactor",
+      "folder": { "kind": "project", "path": "C:\\Projects\\billing" },
+      "mode": "strict",
+      "createdAt": "2026-11-02T09:15:00.000Z",
+      "lastUsedAt": "2026-11-03T10:20:00.000Z",
+      "resumable": true,
+      "model": { "model": "gpt-5-codex", "effort": "medium" }
+    },
+    {
+      "conversationId": "live042-deepseek-review-0002",
+      "agent": "deepseek",
+      "agentSessionId": "deepseek-session-0-26-b",
+      "title": "Summarise the release notes",
+      "folder": { "kind": "scratch" },
+      "mode": "agent-review",
+      "createdAt": "2026-11-05T14:00:00.000Z",
+      "lastUsedAt": "2026-11-05T14:30:00.000Z",
+      "resumable": true
+    },
+    {
+      "conversationId": "live042-codex-ended-0003",
+      "agent": "codex",
+      "agentSessionId": "codex-session-0-26-c",
+      "title": "Check the sign-up form",
+      "folder": { "kind": "scratch" },
+      "mode": "agent-review",
+      "createdAt": "2026-11-08T08:00:00.000Z",
+      "lastUsedAt": "2026-11-08T08:45:00.000Z",
+      "resumable": false
+    },
+    {
+      "conversationId": "live042-claude-code-0004",
+      "agent": "claude-code",
+      "agentSessionId": "claude-session-0-26-d",
+      "title": "Compare the two pricing pages",
+      "folder": { "kind": "scratch" },
+      "mode": "strict",
+      "createdAt": "2026-11-12T16:00:00.000Z",
+      "lastUsedAt": "2026-11-12T16:10:00.000Z",
+      "resumable": true
+    }
+  ]
+}

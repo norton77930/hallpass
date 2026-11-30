@@ -168,85 +168,99 @@ the agent picker, or from *Extension options* at `chrome://extensions`. It has f
   was allowed there for the session, so its next action on that site asks again. A session card's *Manage this site's permissions ↗* opens
   this section at its site.
 - **Browser tools**: which agents can use Hallpass's browser tools, and the switch that lets side-panel
-  agents use them. Below it, **extra MCP servers for side-panel conversations**: servers you add here
-  (a command, its arguments, the names of the environment variables it needs, and which of Claude Code,
-  Codex and Hermes get it) are handed to side-panel conversations besides the browser tools, without
-  touching the agents' own settings. **Check** starts one once and lists its tools. Variable values are
-  read from your environment and never stored or shown. The program runs with your rights: add only
-  what you trust.
+  agents use them.
 - **Connection & diagnostics**: whether the helper is connected, the versions, this browser's name, and
   an agent's last lines of output when you ask, with secrets removed.
 
 No API key is asked for, shown or stored there; key variables are named only.
 
-## Talk to your agent in the side panel
+## Talk to an agent in the side panel
 
 Everything above is a coding agent in a terminal using your browser. The side panel can also go the
-other way: its **Conversation** tab lets you talk to the Claude Code or Codex already installed on
-your computer, about the page you are looking at, without switching to a terminal. The other tab,
-**Sessions**, shows the connection and the sessions described above, and a consent card from an
-external agent stays above both tabs.
+other way: its **Conversation** tab lets you talk to an agent about the page you are looking at,
+without switching to a terminal. The other tab, **Sessions**, shows the connection and the sessions
+described above, and a consent card from an external agent stays above both tabs.
 
-- **It is your own agent.** The panel drives the Claude Code or Codex you installed and signed in to
-  (it must be installed; Hallpass does not install or log in to it for you). It has the same sign-in,
-  settings, instruction files, MCP servers and hooks as in your terminal, and its conversation is
-  kept by the agent itself. Hallpass keeps only a short list of recent conversations (title, agent,
-  folder, mode, last used) so you can continue one later.
+A panel agent is **locked to the browser tools**: it can use Hallpass's browser tools and nothing
+else on your computer - no files, no shell, no web fetch or search of its own. Each agent below is
+launched that way, whatever its own settings allow, and Hallpass refuses to start one whose lock it
+cannot confirm instead of starting it unlocked.
+
+- **Claude Code** - the one you installed and signed in to (Hallpass does not install or sign in to it
+  for you). It is started with every tool except Hallpass's browser tools switched off and no MCP
+  server but Hallpass's, for the panel's conversations only; your own Claude Code settings, sign-in
+  and terminal sessions are not changed. Version 2.1.330 or later; an older one is shown as a version
+  problem. A small pinned *connector* (about 60 MB) is downloaded once, with your consent, so the
+  panel can talk to it.
+- **Hermes** - the one you installed. It runs with its own model and settings; Hallpass puts one
+  managed settings layer over it that leaves it no tools of its own, and never asks for or stores a
+  key. Its browser tools need Hermes' optional MCP component; the settings page says when it is
+  missing.
+- **Usher** - coming to the panel; it will be offered here when it is ready.
+
+How a conversation works:
+
 - **One-time download, with your consent.** An agent that needs a download says so in the panel's
   agent picker, with a link to its card on the settings page; the card shows what it is about to fetch
-  and waits for you: a small pinned *connector* (about 60 MB for Claude Code, about
-  20 MB for Codex) that lets the panel talk to the agent you already have. It is downloaded by the
-  `npm` that comes with your Node.js, with `npm ci` against a lockfile shipped in the Hallpass
-  package: every file is checked against its pinned hash, no install script runs, and the connector
-  never updates itself. The request goes to the npm registry (`registry.npmjs.org`, unless your own
-  npm is configured otherwise); Hallpass adds no data of its own. It is stored under
-  `%LOCALAPPDATA%\hallpass\agents\`. Nothing is downloaded before you agree.
+  and waits for you. The connector is downloaded by the `npm` that comes with your Node.js, with
+  `npm ci` against a lockfile shipped in the Hallpass package: every file is checked against its
+  pinned hash, no install script runs, and the connector never updates itself. The request goes to
+  the npm registry (`registry.npmjs.org`, unless your own npm is configured otherwise); Hallpass adds
+  no data of its own. It is stored under `%LOCALAPPDATA%\hallpass\agents\`. Nothing is downloaded
+  before you agree.
 - **One-time consent to use this browser.** The first conversation also asks whether agents started
   from the side panel may use this browser. There is no per-conversation pairing; the same site modes
-  and the same consent cards apply as for an external agent, and the decisions are shared with them.
-  The settings page's site list says whether the panel or an external agent last changed a site. Take
-  the consent back with **Let side-panel agents use the browser tools** under *Browser tools* on the
-  settings page.
+  apply as for an external agent, and the decisions are shared with them. The settings page's site
+  list says whether the panel or an external agent last changed a site. Take the consent back with
+  **Let side-panel agents use the browser tools** under *Browser tools* on the settings page.
+- **Consent comes only from Hallpass.** There is one conversation mode. A panel agent has no file or
+  command of its own to ask about, so the only card you see is Hallpass's own: the site's consent
+  card, as for an external agent. A site on **ask** raises it before the action; **follow-a-plan** and
+  **skip-checks** apply as they do everywhere else. Every action the agent takes is listed in the
+  conversation, and a card left unanswered keeps the agent waiting; it never expires into an approval.
 - **One folder per conversation.** A conversation starts in its own *scratch folder* under
   `%LOCALAPPDATA%\hallpass\scratch\`, or in a project folder you add through the Windows folder
   dialog. The folder is shown in the conversation and never changes; to work somewhere else, start a
-  new conversation. Hallpass never deletes a scratch folder (the agent may have written files you
-  want); the panel can open it.
-- **Ask before changes, always visible.** A conversation starts in the agent's strictest asking
-  mode. Before the agent edits a file or runs a command that changes something, the conversation shows
-  a card: *Allow once*, *Reject*, or *Allow for this conversation*. Reading is not asked. You can
-  switch one conversation to the agent's own automatic review, where only what the agent's own
-  reviewer blocks comes to you; the next conversation starts strict again. A mode that approves
-  everything without asking is **never offered**. Every action the agent reports is listed in the
-  conversation. For Claude Code, strict mode asks even where your own settings would allow the action.
-  For Codex, Hallpass keeps strict turns read-only, so Codex asks before changing files in its folder
-  too; commands your own Codex rules allow still run without asking, and the panel says so. A card left
-  unanswered keeps the agent waiting; it never expires into an approval. "Allow for this conversation"
-  covers that kind of action in that conversation only.
-- **Questions as cards.** When Claude Code or Codex asks you something with choices or a few fields,
-  the question appears as a card above the box. Pick or type your answer and press **Send**, or press
-  **Skip** to tell the agent you chose not to answer; **Stop** ends the turn without answering. The
-  card says which agent asks and, when the question belongs to one of its tool calls, which. Your
-  answer goes to the agent and its model provider like a message, and may go on to that tool. A field
-  that asks for a secret hides what you type, and the conversation shows only that it was answered.
-  Hallpass shows forms only; it never opens a link an agent asks you to visit. Hermes and DeepSeek ask
-  in their replies, as before.
-- **Model and reasoning effort.** The model chip after the mode chip lists the models the agent itself
-  offers (its default first) and, where it has them, its reasoning-effort levels. Pick before the first
-  message or between turns; a change adds one line to the conversation. Hallpass remembers each agent's
-  list and your last choice in its own data folder and asks the agent to switch when a conversation
-  starts or continues; it never writes the agent's own settings. If the agent refuses, the conversation
-  keeps its model and shows what the agent said; an agent that does not answer within 30 s is treated
-  the same way. Hermes may refuse a model of another provider than the
-  one it is set up with; that refusal is Hermes's own.
+  new conversation. Hallpass never deletes a scratch folder; the panel can open it.
+- **Questions as cards.** When the agent asks you something with choices or a few fields, the question
+  appears as a card above the box. Pick or type your answer and press **Send**, or press **Skip** to
+  tell the agent you chose not to answer; **Stop** ends the turn without answering. A field that asks
+  for a secret hides what you type, and the conversation shows only that it was answered. Hallpass
+  shows forms only; it never opens a link an agent asks you to visit.
+- **Model and reasoning effort.** The model chip lists the models the agent itself offers (its default
+  first) and, where it has them, its reasoning-effort levels. Pick before the first message or between
+  turns; a change adds one line to the conversation. Hallpass remembers each agent's list and your last
+  choice in its own data folder and never writes the agent's own settings. If the agent refuses, the
+  conversation keeps its model and shows what the agent said.
 - **The browser tools are the same tools.** When the agent uses the page, the call is listed in the
-  conversation and the site's mode applies exactly as for an external agent; a site on **ask** raises
-  its consent card first. The agent starts on the tab you were viewing when you sent the message, and
-  tabs it opens go into its own tab group.
+  conversation and the site's mode applies exactly as for an external agent. Calls on the same tab
+  wait their turn instead of being refused, and a step that fails says why. The agent starts on the
+  tab you were viewing when you sent the message, and tabs it opens go into its own tab group;
+  `tabs_create` answers with the new tab's address and title.
+- **Old conversations stay listed.** A conversation with an agent that has left the panel (Codex,
+  DeepSeek) keeps its title and date in the list but shows no messages - the agent keeps its own record,
+  and Hallpass stores no message content - and cannot continue; it explains why and points to the next
+  section.
 - **Lifetime.** Closing the side panel does not stop a running agent, and reopening it shows the same
   conversation. Closing the browser ends every agent, and you can continue the conversation later. An
   agent idle for 10 minutes is stopped and comes back on your next message. At most three panel agents
   run at once. No agent process outlives the browser.
+
+## Other agents through the MCP route
+
+Codex, DeepSeek and any other coding agent that speaks stdio MCP - in a terminal or an editor - use
+your browser through the same Hallpass MCP server, with the same pairing, site modes and consent
+cards as the tools above. They are not offered in the side panel: Hallpass cannot confirm that they
+stay locked to the browser tools there, and the terminal route is unchanged.
+
+Set them up with the steps under [Install](#install): add `node "<folder>\host\mcp-server.js"` as a
+stdio MCP server in the agent's own configuration (step 4; the zip's `README.md` shows where Claude
+Desktop, Codex CLI, Cursor and CodeBuddy keep it - for Codex CLI, a `[mcp_servers.hallpass]` entry in
+its `config.toml`), then ask the agent to use hallpass. The first call shows the pairing card in the
+side panel, as in [First use](#first-use). The settings page's **Skill for your coding agents** gives
+Codex and other agents a short guide to the cards. The optional extra-MCP-servers list that earlier
+versions kept for side-panel conversations is gone from the settings page; a list you saved is left
+as it was, in `panel-mcp-servers.json` under `%LOCALAPPDATA%\hallpass\`, and nothing reads it.
 
 ## The consent model
 

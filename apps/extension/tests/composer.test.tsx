@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { agentPanelCommandSchema, type ConversationPanelState, type ConversationView } from "@hallpass/contracts";
+import { agentPanelCommandSchema, type ConversationPanelState } from "@hallpass/contracts";
 import {
   installAgentPort,
   project,
@@ -23,7 +23,7 @@ import { lookup } from "../src/locales/catalog.js";
 
 /** The key 020 remembered the last-used agent under; 024 R-380 stopped reading and writing it. */
 const LAST_AGENT_KEY = "conversationLastAgent";
-const ALL_ON = { "claude-code": true, codex: true, hermes: true, deepseek: true } as const;
+const ALL_ON = { "claude-code": true, usher: true, codex: true, hermes: true, deepseek: true } as const;
 
 type FakeStorage = { items: Record<string, unknown>; writes: Record<string, unknown>[]; failGet: boolean; failSet: boolean };
 
@@ -68,7 +68,7 @@ const expectValidCommands = (port: FakeAgentPort) => {
 
 const NEW_ID = "conv-fedcba9876543210";
 /** What the worker projects once the started conversation is open. */
-const opened = (base: ConversationPanelState, agent: "claude-code" | "codex" = "claude-code"): ConversationPanelState => ({
+const opened = (base: ConversationPanelState, agent: "claude-code" | "hermes" = "claude-code"): ConversationPanelState => ({
   ...base,
   consent: "granted",
   agents: base.agents.map((entry) => ({ ...entry, availability: "ready" as const })),
@@ -98,12 +98,11 @@ describe("T587 the composer comes first", () => {
 
   it("opens with the message box focused and the owner's default agent on the chip (scenario 1)", async () => {
     // 024 R-380: the default is the owner's choice on the settings page, not the agent used last.
-    await open({ ...CONVERSATION_READY, choices: { enabled: ALL_ON, default: "codex" } });
+    await open({ ...CONVERSATION_READY, choices: { enabled: ALL_ON, default: "hermes" } });
 
     expect(document.activeElement).toBe(box());
-    expect(agentChip().textContent).toContain("Codex");
+    expect(agentChip().textContent).toContain("Hermes");
     expect(screen.getByRole("button", { name: ui("conversation.chip.folder").replace("{folder}", ui("conversation.folder.scratch")) })).toBeTruthy();
-    expect(screen.getByRole("button", { name: ui("conversation.chip.mode").replace("{mode}", ui("conversation.mode.strict")) })).toBeTruthy();
     // No picker step: nothing to choose before typing.
     expect(screen.queryByRole("menu")).toBeNull();
     expect(screen.queryByRole("radiogroup")).toBeNull();
@@ -121,19 +120,20 @@ describe("T587 the composer comes first", () => {
     expect(isAbove(box(), row!)).toBe(true);
   });
 
-  it("falls back to the only ready agent when the owner chose no default (scenario 2)", async () => {
-    await open({ ...CONVERSATION_READY, agents: [{ agent: "claude-code", availability: "needs-install" }, { agent: "codex", availability: "ready" }] });
-    expect(agentChip().textContent).toContain("Codex");
+  it("does not start on a ready Hermes when the owner chose no default: Claude Code is on the chip and the setup card shows (scenario 2, 042 FR-599)", async () => {
+    await open({ ...CONVERSATION_READY, agents: [{ agent: "claude-code", availability: "needs-install" }, { agent: "hermes", availability: "ready" }] });
+    expect(agentChip().textContent).toContain("Claude Code");
+    expect(document.querySelector("[data-setup=no-agent]")).not.toBeNull();
   });
 
   it("falls back to the first supported agent when none is ready", async () => {
-    await open({ ...CONVERSATION_READY, agents: [{ agent: "claude-code", availability: "needs-install" }, { agent: "codex", availability: "missing" }] });
+    await open({ ...CONVERSATION_READY, agents: [{ agent: "claude-code", availability: "needs-install" }, { agent: "hermes", availability: "missing" }] });
     expect(agentChip().textContent).toContain("Claude Code");
   });
 
   it("does not remember the agent last used: a stored value changes nothing (024 R-380)", async () => {
-    storage.items[LAST_AGENT_KEY] = "codex";
-    await open({ ...CONVERSATION_READY, agents: [{ agent: "claude-code", availability: "ready" }, { agent: "codex", availability: "ready" }] });
+    storage.items[LAST_AGENT_KEY] = "hermes";
+    await open({ ...CONVERSATION_READY, agents: [{ agent: "claude-code", availability: "ready" }, { agent: "hermes", availability: "ready" }] });
     expect(agentChip().textContent).toContain("Claude Code");
   });
 
@@ -167,19 +167,17 @@ describe("T587 the composer comes first", () => {
     expect(commandsSent(port)).toEqual([{ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } }]);
   });
 
-  // 021 FR-361: the chosen mode goes with the start; a switch sent beside the first message raced it.
-  it("starts in the folder chosen on the folder chip and in the mode chosen on the mode chip", async () => {
+  // 042 R-556: one mode, so the start names none (there is no mode chip any more).
+  it("starts in the folder chosen on the folder chip, naming no mode", async () => {
     await open({ ...CONVERSATION_READY, folders: [{ path: "D:\\work\\shop", addedAt: "2026-10-18T00:00:00.000Z" }] });
     fireEvent.click(screen.getByRole("button", { name: ui("conversation.chip.folder").replace("{folder}", ui("conversation.folder.scratch")) }));
     fireEvent.click(screen.getByRole("radio", { name: "D:\\work\\shop" }));
-    fireEvent.click(screen.getByRole("button", { name: ui("conversation.chip.mode").replace("{mode}", ui("conversation.mode.strict")) }));
-    fireEvent.click(screen.getByRole("radio", { name: ui("conversation.mode.agent-review") }));
     expect(commandsSent(port)).toEqual([]);
 
     type("fix the tests");
     fireEvent.click(sendButton());
     expect(commandsSent(port)).toEqual([
-      { type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "project", path: "D:\\work\\shop" }, mode: "agent-review" } },
+      { type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "project", path: "D:\\work\\shop" } } },
     ]);
 
     project(port, withConversation(opened({ ...CONVERSATION_READY, folders: [{ path: "D:\\work\\shop", addedAt: "2026-10-18T00:00:00.000Z" }] })));
@@ -231,7 +229,7 @@ describe("T589 the first-use card holds the message (scenario 3, FR-314)", () =>
     consent: "unknown",
     agents: [
       { agent: "claude-code", availability: "ready" },
-      { agent: "codex", availability: "missing" },
+      { agent: "hermes", availability: "missing" },
     ],
   };
 
@@ -267,7 +265,8 @@ describe("T589 the first-use card holds the message (scenario 3, FR-314)", () =>
   });
 
   it("offers no card and no download for an agent that is not ready: Send stays off (024 D-024-2)", async () => {
-    await open({ ...NEEDS, agents: [{ agent: "claude-code", availability: "needs-install" }, NEEDS.agents[1]!] });
+    // 042: with a ready Hermes beside it, the owner's default (Claude Code) is the one on the chip and cannot be sent to.
+    await open({ ...NEEDS, choices: { enabled: ALL_ON, default: "claude-code" }, agents: [{ agent: "claude-code", availability: "needs-install" }, { agent: "hermes", availability: "ready" }] });
     type("what is on this page?");
 
     expect(sendButton().disabled).toBe(true);
@@ -316,7 +315,8 @@ describe("T588 the agent menu (scenario 4, FR-313)", () => {
         ...CONVERSATION_READY,
         agents: [
           { agent: "claude-code", availability: "version-problem", version: "1.0.0", detail: "needs 2.x" },
-          { agent: "codex", availability: "missing" },
+          { agent: "usher", availability: "needs-sign-in" },
+          { agent: "hermes", availability: "missing" },
         ],
       }),
     );
@@ -325,15 +325,15 @@ describe("T588 the agent menu (scenario 4, FR-313)", () => {
 
     const menu = screen.getByRole("menu", { name: ui("conversation.agentMenu.label") });
     const items = within(menu).getAllByRole("menuitemradio");
-    expect(items).toHaveLength(4); // 021: every contract agent is listed (no choices from the worker: all on); S3 (T669) pins the rows.
+    expect(items).toHaveLength(3); // 042: the offered entries only (Claude Code, Usher, Hermes)
     expect(items[0]?.textContent).toContain("Claude Code");
     expect(items[0]?.hasAttribute("disabled")).toBe(true);
     const reasons = (agent: string) => document.querySelector(`li[data-agent=${agent}] .agent-conversation-reason`)?.textContent;
     expect(reasons("claude-code")).toBe(ui("conversation.agentMenu.notReady.version").replace("{agent}", "Claude Code"));
-    expect(reasons("codex")).toBe(ui("conversation.agentMenu.notReady.missing").replace("{agent}", "Codex"));
-    expect(screen.queryByText("Install Codex by following its official setup guide, then run codex once in a terminal to sign in.")).toBeNull();
+    expect(reasons("usher")).toBe(ui("conversation.agentMenu.notReady.signIn").replace("{agent}", "Usher"));
+    expect(reasons("hermes")).toBe(ui("conversation.agentMenu.notReady.missing").replace("{agent}", "Hermes"));
 
-    // Neither can be chosen: the chip stays where it was, and nothing can be sent.
+    // None can be chosen: the chip stays where it was, and nothing can be sent.
     fireEvent.click(items[1]!);
     expect(agentChip().textContent).toContain("Claude Code");
     type("hello");
@@ -343,15 +343,15 @@ describe("T588 the agent menu (scenario 4, FR-313)", () => {
 
   it("names ready and needs-download, and the chosen agent is the one started", async () => {
     renderShell();
-    project(port, withConversation({ ...CONVERSATION_READY, agents: [{ agent: "claude-code", availability: "ready" }, { agent: "codex", availability: "needs-install" }] }));
+    project(port, withConversation({ ...CONVERSATION_READY, agents: [{ agent: "claude-code", availability: "ready" }, { agent: "hermes", availability: "needs-install" }] }));
     await settle();
     fireEvent.click(agentChip());
     const items = within(screen.getByRole("menu")).getAllByRole("menuitemradio");
     expect(items[0]?.textContent).toContain(ui("conversation.availability.ready"));
     expect(items[0]?.getAttribute("aria-checked")).toBe("true");
     expect(items[1]?.hasAttribute("disabled")).toBe(true);
-    expect(document.querySelector("li[data-agent=codex] .agent-conversation-reason")?.textContent).toBe(
-      ui("conversation.agentMenu.notReady.download").replace("{agent}", "Codex"),
+    expect(document.querySelector("li[data-agent=hermes] .agent-conversation-reason")?.textContent).toBe(
+      ui("conversation.agentMenu.notReady.download").replace("{agent}", "Hermes"),
     );
 
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
@@ -400,7 +400,7 @@ describe("T590 agent and folder fixed once started (scenario 5, FR-315)", () => 
     uninstallAgentPort();
   });
 
-  it("shows agent and folder as fixed, keeps the mode switchable, and offers a new conversation", async () => {
+  it("shows agent and folder as fixed, offers a new conversation", async () => {
     renderShell();
     project(port, withConversation(CONVERSATION_OPEN));
     await settle();
@@ -411,18 +411,14 @@ describe("T590 agent and folder fixed once started (scenario 5, FR-315)", () => 
     expect(chips.textContent).toContain(ui("conversation.folder.scratch"));
     expect(chips.querySelectorAll("[data-fixed]")).toHaveLength(2);
 
-    // 020 FR-320 (T597): the mode is a chip of its own here too; its menu holds the choice.
-    fireEvent.click(within(chips).getByRole("button", { name: ui("conversation.chip.mode").replace("{mode}", ui("conversation.mode.strict")) }));
-    fireEvent.click(screen.getByRole("radio", { name: ui("conversation.mode.agent-review") }));
-    expect(commandsSent(port)).toEqual([
-      { type: "ui.conversation.set-mode", payload: { conversationId: CONVERSATION_ID, mode: "agent-review" } },
-    ]);
+    // 042 R-556: there is no mode chip; nothing here changes a mode.
+    expect(within(chips).queryByRole("button", { name: /mode/i })).toBeNull();
 
     // Another agent or folder is a new conversation (FR-303): the composer again, the open one stays.
     fireEvent.click(screen.getByRole("button", { name: ui("conversation.new") }));
     expect(agentChip()).toBeTruthy();
     expect(document.activeElement).toBe(box());
-    expect(commandsSent(port)).toHaveLength(1);
+    expect(commandsSent(port)).toHaveLength(0);
   });
 });
 
@@ -468,9 +464,16 @@ describe("T605 the planned layout", () => {
     fireEvent.click(screen.getByRole("button", { name: t("conversation.suggest.summarise") }));
     expect(box().value).toBe(t("conversation.suggest.summarise"));
     expect(document.activeElement).toBe(box());
-    fireEvent.click(screen.getByRole("button", { name: t("conversation.suggest.csv") }));
-    expect(box().value).toBe(t("conversation.suggest.csv"));
+    fireEvent.click(screen.getByRole("button", { name: t("conversation.suggest.table") }));
+    expect(box().value).toBe(t("conversation.suggest.table"));
     expect(commandsSent(port)).toEqual([]);
+  });
+
+  it.each(["en-US", "zh-TW"] as const)("in %s the empty conversation offers nothing a browser-only agent cannot do (042)", (locale) => {
+    const words = /csv|folder|file|coding agent|資料夾|檔案/iu;
+    for (const key of ["conversation.welcome.lead", "conversation.suggest.summarise", "conversation.suggest.table"]) {
+      expect(lookup(key, locale), key).not.toMatch(words);
+    }
   });
 
   it("keeps the log before the message box in an open conversation", async () => {
@@ -529,7 +532,7 @@ describe("T605 the planned layout", () => {
     await open();
     fireEvent.click(agentChip());
     const badges = [...document.querySelectorAll(".agent-conversation-agent-badge")];
-    expect(badges.map((badge) => badge.textContent)).toEqual(["C", "X", "H", "D"]);
+    expect(badges.map((badge) => badge.textContent)).toEqual(["C", "U", "H"]);
     for (const badge of badges) expect(badge.getAttribute("aria-hidden")).toBe("true");
   });
 
@@ -542,30 +545,6 @@ describe("T605 the planned layout", () => {
     expect(remove.querySelector(".agent-sr-only")).not.toBeNull();
   });
 
-  it.each([
-    ["en-US", "strict"],
-    ["zh-TW", "strict"],
-    ["en-US", "agent-review"],
-    ["zh-TW", "agent-review"],
-  ] as const)("in %s the %s mode chip shows its short label and keeps the full name", async (locale, mode) => {
-    await open(CONVERSATION_READY, locale);
-    const t = (key: string) => lookup(key, locale);
-    const name = (m: string) => t("conversation.chip.mode").replace("{mode}", t(`conversation.mode.${m}`));
-    if (mode !== "strict") {
-      fireEvent.click(screen.getByRole("button", { name: name("strict") }));
-      fireEvent.click(screen.getByRole("radio", { name: t(`conversation.mode.${mode}`) }));
-    }
-
-    const chip = screen.getByRole("button", { name: name(mode) });
-    expect(chip.getAttribute("title")).toBe(name(mode));
-    const short = chip.querySelector(".agent-conversation-chip-short")!;
-    expect(short.textContent).toBe(t(`conversation.mode.short.${mode}`));
-    expect(short.getAttribute("aria-hidden")).toBe("true");
-    const full = chip.querySelector(".agent-conversation-chip-text")!;
-    expect(full.textContent).toBe(t(`conversation.mode.${mode}`));
-    expect(full.classList.contains("agent-sr-only")).toBe(true);
-  });
-
   it("names the empty conversation in its header", async () => {
     await open();
     const header = screen.getByRole("region", { name: ui("conversation.header.label") });
@@ -574,278 +553,19 @@ describe("T605 the planned layout", () => {
   });
 });
 
-const FOUR_AGENTS = (
-  accepts: { hermes?: { image: boolean; context: boolean }; deepseek?: { image: boolean; context: boolean } } = {},
-): ConversationPanelState => ({
+/** 042: Claude Code and Hermes report; Usher is offered but reports nothing. Hermes is the agent whose descriptor may say what it accepts. */
+const TWO_AGENTS = (accepts: { hermes?: { image: boolean; context: boolean } } = {}): ConversationPanelState => ({
   ...CONVERSATION_READY,
   agents: [
     { agent: "claude-code", availability: "ready", version: "2.1.0" },
-    { agent: "codex", availability: "ready", version: "0.50.0" },
     { agent: "hermes", availability: "ready", version: "0.22.2", ...(accepts.hermes === undefined ? {} : { accepts: accepts.hermes }) },
-    { agent: "deepseek", availability: "ready", version: "0.2.1-rc.2", ...(accepts.deepseek === undefined ? {} : { accepts: accepts.deepseek }) },
   ],
 });
-const withHermesOrDeepSeek = (agent: "hermes" | "deepseek", mode: "strict" | "agent-review" = "strict", extra: Partial<ConversationView> = {}): ConversationPanelState => ({
-  ...FOUR_AGENTS(),
-  conversations: [{ ...VIEW, agent, mode, ...extra }],
-  active: CONVERSATION_ID,
-});
 
-describe("T679 the mode menu for Hermes and DeepSeek (US3, D-021-5, D-021-8, FR-358)", () => {
-  let port: FakeAgentPort;
+// 042 R-556: the T679 mode-menu tests (Hermes automatic-mode and restart notes, zh-TW key walk) and the
+// D-021-16 DeepSeek fixed-mode tests (chip unavailable, mode with the start) were deleted with the mode chip.
 
-  beforeEach(() => {
-    port = installAgentPort();
-    installStorage();
-  });
-
-  afterEach(() => {
-    cleanup();
-    uninstallAgentPort();
-  });
-
-  async function open(conversation: ConversationPanelState, locale: "en-US" | "zh-TW" = "en-US") {
-    renderShell(locale);
-    project(port, withConversation(conversation));
-    await settle();
-  }
-  const modeChipButton = () => document.querySelector<HTMLButtonElement>("button[data-chip=mode]")!;
-  const menuText = () => document.querySelector(".agent-conversation-mode")?.textContent ?? "";
-
-  it("tells a Hermes owner that automatic mode runs commands without a folder boundary", async () => {
-    await open(withHermesOrDeepSeek("hermes"));
-    fireEvent.click(modeChipButton());
-
-    const reviewOption = document.querySelector('[data-mode="agent-review"]')!;
-    expect(reviewOption.textContent).toContain("Hermes runs commands without a folder boundary");
-    expect(document.querySelector('[data-mode="strict"]')?.textContent).not.toContain("folder boundary");
-    // It is part of the radio's description, so a screen reader reads it with the choice.
-    const radio = within(reviewOption as HTMLElement).getByRole("radio");
-    const described = (radio.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent ?? "");
-    expect(described.join(" ")).toContain("folder boundary");
-  });
-
-  // D-021-16: a started DeepSeek conversation offers no switch at all (below), so only Hermes restarts.
-  it("tells a Hermes owner that switching the mode restarts the agent", async () => {
-    await open(withHermesOrDeepSeek("hermes"));
-    fireEvent.click(modeChipButton());
-    expect(menuText()).toContain("Changing the mode restarts Hermes");
-  });
-
-  it("carries neither note for Claude Code or Codex", async () => {
-    await open(CONVERSATION_OPEN);
-    fireEvent.click(modeChipButton());
-    expect(menuText()).not.toContain("restarts");
-    expect(menuText()).not.toContain("folder boundary");
-  });
-
-  it("shows them on the empty conversation's chip for the agent chosen, in the panel's language", async () => {
-    await open(FOUR_AGENTS(), "zh-TW");
-    fireEvent.click(document.querySelector<HTMLButtonElement>("button[data-chip=agent]")!);
-    fireEvent.click(screen.getAllByRole("menuitemradio")[2]!);
-    fireEvent.click(modeChipButton());
-
-    const text = menuText();
-    expect(text).toContain(lookup("conversation.mode.hermesAutomaticNote", "zh-TW"));
-    expect(text).toContain(lookup("conversation.mode.restartNote", "zh-TW").replace("{agent}", "Hermes"));
-    expect(text).not.toContain("restarts");
-    expect(text).not.toContain("folder boundary");
-  });
-
-  it("has no English left in zh-TW for any new key", () => {
-    const keys = [
-      "conversation.mode.hermesAutomaticNote",
-      "conversation.mode.restartNote",
-      "conversation.note.git-missing",
-      "conversation.note.pre-release",
-      "conversation.state.starting",
-      "conversation.state.startingSlow",
-      "conversation.state.cancelStart",
-      "conversation.state.cancelStartLabel",
-      "conversation.state.start-cancelled",
-      "conversation.permission.rejectOnly",
-      "conversation.noReplay",
-      "conversation.firstUse.settings.hermes",
-      "conversation.firstUse.settings.deepseek",
-      "conversation.error.start-cancelled",
-      "conversation.error.agent-model-unreachable",
-      "conversation.hint.agent-model-unreachable.hermes",
-      "conversation.hint.agent-model-unreachable.deepseek",
-      "conversation.mode.fixedNote",
-      "conversation.error.mode-fixed",
-    ];
-    for (const key of keys) {
-      const en = lookup(key, "en-US");
-      const zh = lookup(key, "zh-TW");
-      expect(en, key).not.toBe(lookup("workspace.title", "en-US")); // the key exists
-      expect(zh, key).not.toBe(en);
-      expect(zh, key).toMatch(/[一-鿿]/u);
-    }
-  });
-});
-
-describe("D-021-16 DeepSeek's mode is fixed once its conversation has started (FR-360)", () => {
-  let port: FakeAgentPort;
-
-  beforeEach(() => {
-    port = installAgentPort();
-    installStorage();
-  });
-
-  afterEach(() => {
-    cleanup();
-    uninstallAgentPort();
-  });
-
-  async function open(conversation: ConversationPanelState, locale: "en-US" | "zh-TW" = "en-US") {
-    renderShell(locale);
-    project(port, withConversation(conversation));
-    await settle();
-  }
-  const modeChipButton = () => document.querySelector<HTMLButtonElement>("button[data-chip=mode]")!;
-  const description = (chip: HTMLElement) =>
-    (chip.getAttribute("aria-describedby") ?? "")
-      .split(" ")
-      .map((id) => document.getElementById(id)?.textContent ?? "")
-      .join(" ");
-
-  it("a started DeepSeek conversation's mode chip is unavailable, says why on screen, and opens nothing", async () => {
-    await open(withHermesOrDeepSeek("deepseek", "agent-review"));
-    const chip = modeChipButton();
-    // Still reachable by keyboard, so a screen reader meets it and its reason.
-    expect(chip.disabled).toBe(false);
-    expect(chip.getAttribute("aria-disabled")).toBe("true");
-    expect(chip.getAttribute("aria-label")).toBe(ui("conversation.chip.mode").replace("{mode}", ui("conversation.mode.agent-review")));
-    const why = "DeepSeek keeps the mode it started with. To use another mode, start a new conversation.";
-    expect(description(chip)).toBe(why);
-    const line = [...document.querySelectorAll(".agent-conversation-note")].find((note) => note.textContent === why);
-    expect(line).toBeDefined();
-    expect(line?.classList.contains("agent-sr-only")).toBe(false);
-
-    fireEvent.click(chip);
-    expect(screen.queryByRole("radiogroup")).toBeNull();
-    expect(chip.getAttribute("aria-expanded")).toBe("false");
-    expect(commandsSent(port)).toEqual([]);
-  });
-
-  it("says why in zh-TW", async () => {
-    await open(withHermesOrDeepSeek("deepseek"), "zh-TW");
-    expect(description(modeChipButton())).toBe("DeepSeek 會沿用開始時的模式。要換模式，請開新對話。");
-  });
-
-  it("Claude Code and Hermes conversations keep a switchable chip", async () => {
-    for (const conversation of [CONVERSATION_OPEN, withHermesOrDeepSeek("hermes")]) {
-      await open(conversation);
-      const chip = modeChipButton();
-      expect(chip.hasAttribute("aria-disabled")).toBe(false);
-      expect(document.body.textContent).not.toContain("keeps the mode it started with");
-      fireEvent.click(chip);
-      expect(screen.getByRole("radiogroup")).toBeTruthy();
-      cleanup();
-    }
-  });
-
-  it("before the start the DeepSeek chip offers the choice, with no restart note", async () => {
-    await open(FOUR_AGENTS());
-    fireEvent.click(document.querySelector<HTMLButtonElement>("button[data-chip=agent]")!);
-    fireEvent.click(screen.getAllByRole("menuitemradio")[3]!);
-    const chip = modeChipButton();
-    expect(chip.hasAttribute("aria-disabled")).toBe(false);
-    fireEvent.click(chip);
-    expect(screen.getByRole("radiogroup")).toBeTruthy();
-    expect(document.querySelector(".agent-conversation-mode")?.textContent).not.toContain("restarts");
-  });
-
-  // FR-361: for every agent the mode chosen before the first message is the first start's, and the
-  // open conversation shows it; nothing is switched beside the first message.
-  it.each([
-    [0, "claude-code"],
-    [1, "codex"],
-    [2, "hermes"],
-    [3, "deepseek"],
-  ] as const)("the empty conversation's mode goes with the start (%i: %s) and the opened conversation shows it", async (index, agent) => {
-    await open(FOUR_AGENTS());
-    fireEvent.click(document.querySelector<HTMLButtonElement>("button[data-chip=agent]")!);
-    fireEvent.click(screen.getAllByRole("menuitemradio")[index]!);
-    fireEvent.click(modeChipButton());
-    fireEvent.click(screen.getByRole("radio", { name: ui("conversation.mode.agent-review") }));
-
-    type("tidy the invoices");
-    fireEvent.click(sendButton());
-    expect(commandsSent(port)).toEqual([{ type: "ui.conversation.start", payload: { agent, folder: { kind: "scratch" }, mode: "agent-review" } }]);
-
-    // What the broker reports for that start: listed in automatic, and its first mode event says so.
-    project(
-      port,
-      withConversation({
-        ...FOUR_AGENTS(),
-        consent: "granted",
-        conversations: [{ ...VIEW, conversationId: NEW_ID, agent, mode: "agent-review", title: "New" }],
-        active: NEW_ID,
-      }),
-    );
-    emitEvent(port, 1, { type: "mode", mode: "agent-review" }, NEW_ID);
-    await settle();
-    expect(commandsSent(port).slice(1)).toEqual([{ type: "ui.conversation.send", payload: { conversationId: NEW_ID, text: "tidy the invoices" } }]);
-    expect(modeChipButton().getAttribute("aria-label")).toBe(ui("conversation.chip.mode").replace("{mode}", ui("conversation.mode.agent-review")));
-    expectValidCommands(port);
-  });
-
-  // T701: the choice is that conversation's only - the next new conversation starts strict again.
-  it("the next new conversation opened after an Agent review start is back on Ask first and starts strict", async () => {
-    await open(FOUR_AGENTS());
-    fireEvent.click(modeChipButton());
-    fireEvent.click(screen.getByRole("radio", { name: ui("conversation.mode.agent-review") }));
-    type("tidy the invoices");
-    fireEvent.click(sendButton());
-    expect(commandsSent(port)).toEqual([{ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" }, mode: "agent-review" } }]);
-    project(
-      port,
-      withConversation({
-        ...FOUR_AGENTS(),
-        consent: "granted",
-        conversations: [{ ...VIEW, conversationId: NEW_ID, mode: "agent-review", title: "New" }],
-        active: NEW_ID,
-      }),
-    );
-    await settle();
-    expect(commandsSent(port)).toHaveLength(2);
-
-    const header = screen.getByRole("region", { name: ui("conversation.header.label") });
-    fireEvent.click(within(header).getByRole("button", { name: ui("conversation.new") }));
-    expect(modeChipButton().getAttribute("aria-label")).toBe(ui("conversation.chip.mode").replace("{mode}", ui("conversation.mode.strict")));
-    fireEvent.click(document.querySelector<HTMLButtonElement>("button[data-chip=agent]")!);
-    fireEvent.click(screen.getAllByRole("menuitemradio")[2]!);
-    type("and the receipts");
-    fireEvent.click(sendButton());
-    expect(commandsSent(port).slice(2)).toEqual([{ type: "ui.conversation.start", payload: { agent: "hermes", folder: { kind: "scratch" } } }]);
-  });
-
-  it("keeps the choice while the owner changes agent and folder on the same unsent new conversation", async () => {
-    await open({ ...FOUR_AGENTS(), folders: [{ path: "D:\\work\\shop", addedAt: "2026-10-18T00:00:00.000Z" }] });
-    fireEvent.click(modeChipButton());
-    fireEvent.click(screen.getByRole("radio", { name: ui("conversation.mode.agent-review") }));
-    fireEvent.click(document.querySelector<HTMLButtonElement>("button[data-chip=agent]")!);
-    fireEvent.click(screen.getAllByRole("menuitemradio")[3]!);
-    fireEvent.click(screen.getByRole("button", { name: ui("conversation.chip.folder").replace("{folder}", ui("conversation.folder.scratch")) }));
-    fireEvent.click(screen.getByRole("radio", { name: "D:\\work\\shop" }));
-    expect(modeChipButton().getAttribute("aria-label")).toBe(ui("conversation.chip.mode").replace("{mode}", ui("conversation.mode.agent-review")));
-    type("go");
-    fireEvent.click(sendButton());
-    expect(commandsSent(port)).toEqual([
-      { type: "ui.conversation.start", payload: { agent: "deepseek", folder: { kind: "project", path: "D:\\work\\shop" }, mode: "agent-review" } },
-    ]);
-  });
-
-  it("a strict start names no mode, as before", async () => {
-    await open(FOUR_AGENTS());
-    type("hello");
-    fireEvent.click(sendButton());
-    expect(commandsSent(port)).toEqual([{ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } }]);
-  });
-});
-
-describe("T680 the + menu follows what Hermes and DeepSeek say they accept (US5, FR-356, D-022-6)", () => {
+describe("T680 the + menu follows what Hermes says it accepts (US5, FR-356, D-022-6)", () => {
   let port: FakeAgentPort;
 
   beforeEach(() => {
@@ -873,40 +593,37 @@ describe("T680 the + menu follows what Hermes and DeepSeek say they accept (US5,
   const off = (key: string) => entry(key).getAttribute("aria-disabled") === "true";
 
   it("before the start, follows the descriptor's expectation for the agent on the chip", async () => {
-    await open(FOUR_AGENTS({ hermes: { image: true, context: true }, deepseek: { image: false, context: false } }));
+    await open(TWO_AGENTS({ hermes: { image: false, context: false } }));
 
-    fireEvent.click(agentChip());
-    fireEvent.click(screen.getAllByRole("menuitemradio")[3]!);
     fireEvent.click(plus());
-    expect(off("conversation.attach.screenshot")).toBe(true);
-    expect(entry("conversation.attach.screenshot").textContent).toContain("DeepSeek does not take images. Files still work.");
-    // 023 FR-365: no page context no longer greys the tab - the broker hands it over as a text file.
-    expect(off("conversation.attach.tab")).toBe(false);
-    expect(entry("conversation.attach.tab").textContent).not.toContain("does not take page text");
+    expect(off("conversation.attach.screenshot")).toBe(false);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
     fireEvent.click(agentChip());
     fireEvent.click(screen.getAllByRole("menuitemradio")[2]!);
     fireEvent.click(plus());
-    expect(off("conversation.attach.screenshot")).toBe(false);
+    expect(off("conversation.attach.screenshot")).toBe(true);
+    expect(entry("conversation.attach.screenshot").textContent).toContain("Hermes does not take images. Text files and tabs still work.");
+    // 023 FR-365: no page context no longer greys the tab - the broker hands it over as text (042 R-568).
     expect(off("conversation.attach.tab")).toBe(false);
+    expect(entry("conversation.attach.tab").textContent).not.toContain("does not take page text");
   });
 
   it("after the start, the value the running agent reported wins over the expectation", async () => {
-    const conversation = (agent: "hermes" | "deepseek", accepts: { image: boolean; context: boolean }): ConversationPanelState => ({
-      ...FOUR_AGENTS({ hermes: { image: true, context: true }, deepseek: { image: false, context: false } }),
-      conversations: [{ ...VIEW, agent, accepts }],
+    const conversation = (accepts: { image: boolean; context: boolean }): ConversationPanelState => ({
+      ...TWO_AGENTS({ hermes: { image: true, context: true } }),
+      conversations: [{ ...VIEW, agent: "hermes", accepts }],
       active: CONVERSATION_ID,
     });
 
-    await open(conversation("hermes", { image: false, context: true }));
+    await open(conversation({ image: false, context: true }));
     fireEvent.click(plus());
     expect(off("conversation.attach.screenshot")).toBe(true);
     expect(entry("conversation.attach.screenshot").textContent).toContain("Hermes does not take images.");
     expect(off("conversation.attach.tab")).toBe(false);
     cleanup();
 
-    await open(conversation("deepseek", { image: true, context: true }));
+    await open(conversation({ image: true, context: true }));
     fireEvent.click(plus());
     expect(off("conversation.attach.screenshot")).toBe(false);
     expect(off("conversation.attach.tab")).toBe(false);

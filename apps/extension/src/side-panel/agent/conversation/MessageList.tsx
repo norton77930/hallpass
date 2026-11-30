@@ -1,5 +1,5 @@
 import { useRef, type ReactElement } from "react";
-import { CONVERSATION_ERROR_CODES, type ConversationAgent, type ConversationState } from "@hallpass/contracts";
+import { CONVERSATION_ERROR_CODES, type ConversationState } from "@hallpass/contracts";
 import { CONVERSATION_NOTICE_KEYS } from "../../agent-panel-keys.js";
 import { actionWords } from "./action-words.js";
 import { SentAttachments } from "./attachments/AttachmentChips.js";
@@ -47,12 +47,10 @@ const noticeKey = (code: string): string | undefined =>
 export function MessageList(props: {
   timeline: readonly TimelineItem[];
   agentName: string;
-  /** 021 FR-355: the agent, for the hint on a model it could not reach. */
-  agent?: ConversationAgent;
+  /** 021 FR-355, 042 R-553: the agent's own notes in the locale, for the hint on a model it could not reach. */
+  agentNotes?: readonly string[];
   /** The conversation's latest state; while the turn is under way the last reply may still grow. */
   state?: ConversationState | undefined;
-  /** T606 (C3): the title of the permission card that waits for the owner, if one does. */
-  waitingFor?: string | undefined;
   t: (key: string) => string;
 }): ReactElement {
   const { t } = props;
@@ -64,13 +62,13 @@ export function MessageList(props: {
   // T606 (C2): the live line is the thread's last line, under the reply that is still streaming.
   const running = [...items].reverse().find((item) => item.kind === "turn-actions" && item.running);
   const live = running?.kind === "turn-actions" ? running.live : undefined;
-  const showLive = running !== undefined || props.waitingFor !== undefined;
+  const showLive = running !== undefined;
   // 023 D-023-5, R-370: the owner's message is the thread's last item and the turn is running - the
   // model has not answered yet. Any update (text, tool, card, notice, thinking R-371) follows it and
   // ends the wait.
   const lastItem = items[lastIndex];
   const modelWait =
-    props.state === "running" && props.waitingFor === undefined && lastItem?.kind === "text" && lastItem.role === "owner" ? lastItem.key : undefined;
+    props.state === "running" && lastItem?.kind === "text" && lastItem.role === "owner" ? lastItem.key : undefined;
   const waitedSeconds = useModelWaitSeconds(modelWait);
   return (
     // T606 (P4): the frame holds the log and, over its lower right corner, "Jump to latest" - outside
@@ -171,14 +169,11 @@ export function MessageList(props: {
           // both in its own words and shows nothing else of the broker's sentence - for the key
           // notice that is the variable's name only (FR-370).
           if (code === "browser-tools-missing" && item.notice.agent !== undefined) {
-            const agent = item.notice.agent;
-            const specific = agent === "hermes" || agent === "deepseek" ? `conversation.notice.browser-tools-missing.${agent}` : undefined;
+            // 042: the agent's name is the entry's (this conversation's agent); the wording is one sentence for every agent.
             return (
               <div key={item.key} className="agent-conversation-notice" data-notice-code={code}>
                 <p>
-                  <InlineCode
-                    text={specific !== undefined ? t(specific) : t("conversation.notice.browser-tools-missing").replace("{agent}", () => t(`conversation.agent.${agent}`))}
-                  />
+                  <InlineCode text={t("conversation.notice.browser-tools-missing").replace("{agent}", () => props.agentName)} />
                 </p>
               </div>
             );
@@ -216,7 +211,7 @@ export function MessageList(props: {
             );
           }
           // T609: the broker's templates are said from the locale (or left out when they only repeat the title).
-          const hint = modelUnreachableHint(props.agent, t);
+          const hint = modelUnreachableHint(props.agentNotes ?? []);
           // 023 FR-373: a key hint inside the detail is said in the panel's words, apart from the rest.
           const keyHint = code === "agent-model-unreachable" ? keyEnvHintIn(text, t) : undefined;
           const rest = keyHint?.rest ?? text;
@@ -231,7 +226,7 @@ export function MessageList(props: {
             </div>
           );
         })}
-        {showLive ? <LiveLine key="live" live={live} waitingFor={props.waitingFor} t={t} /> : null}
+        {showLive ? <LiveLine key="live" live={live} t={t} /> : null}
         {modelWait === undefined ? null : <WaitingForModel key={modelWait} t={t} seconds={waitedSeconds} />}
       </div>
       {/* S3a a11y: beside the log, which is itself a live region - inside it the hint was announced twice. */}

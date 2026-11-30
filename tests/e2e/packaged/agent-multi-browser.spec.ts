@@ -137,7 +137,7 @@ test.describe("agent: two browsers", () => {
 
       // --- SC-127: a second agent selects B; both work at the same time, each in its own browser. ---
       // (The remembered choice is now A, so this client names B itself rather than relying on memory.)
-      second = await startClient("Codex", [a, b]);
+      second = await startClient("Hermes", [a, b]);
       expect(await callOk(second, "select_browser", { browserId: b.browserId })).toMatchObject({
         browserId: b.browserId,
       });
@@ -425,7 +425,7 @@ test.describe("agent: two browsers", () => {
       first = await startClient("Claude Code", [a, b]);
       await callOk(first, "select_browser", { browserId: b.browserId });
       await pairIn(first, b);
-      second = await startClient("Codex", [a, b]);
+      second = await startClient("Hermes", [a, b]);
       await callOk(second, "select_browser", { browserId: a.browserId });
       await pairIn(second, a);
 

@@ -170,6 +170,25 @@ describe("createRecorder", () => {
     expect(state).toEqual({ state: "recording", frames: 1, skipped: 1, full: false });
   });
 
+  it("names the recording's session to every capture, so a panel session's frames can be refused (042 FR-610)", async () => {
+    const h = harness();
+    const seen: unknown[][] = [];
+    const capture = h.deps.capture;
+    h.deps.capture = (...args: Parameters<typeof capture>) => {
+      seen.push(args);
+      return capture(...args);
+    };
+    const recorder = createRecorder(h.deps);
+
+    await recorder.start("s1", 9);
+    await recorder.noteAction("s1", 9, { tool: "click", label: "click" });
+
+    expect(seen.map((args) => [args[0], args[2]])).toEqual([
+      [9, "s1"],
+      [9, "s1"],
+    ]);
+  });
+
   it("stamps each action with its own index", async () => {
     const h = harness();
     const recorder = createRecorder(h.deps);

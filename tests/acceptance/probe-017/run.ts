@@ -1,5 +1,5 @@
 /**
- * Issue #17 research probe - `npm run probe:017` (or `-- --agent codex --agent hermes`).
+ * Issue #17 research probe - `npm run probe:017` (or `-- --agent claude-code --agent hermes`).
  *
  * For each side-panel agent: the launch a strict side-panel conversation would get (the host's own
  * launcher, so the same installed connector or program), in a fresh empty folder, with no MCP server -
@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const AGENTS = ["claude-code", "codex", "hermes", "deepseek"] as const;
+const AGENTS = ["claude-code", "hermes"] as const;
 type Agent = (typeof AGENTS)[number];
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -47,16 +47,16 @@ async function main(): Promise<number> {
 
   const probe = await load(join(HERE, "probe.ts"));
   const { createAgentLauncher } = await load(join(DIST, "broker", "commands.js"));
-  const { defaultAgentPorts } = await load(join(DIST, "broker", "agents.js"));
-  const { spawnAgentProcess, MODE_ALLOW_LIST } = await load(join(DIST, "broker", "conversation.js"));
+  const { defaultAgentPorts, describeAgent } = await load(join(DIST, "broker", "agents.js"));
+  const { spawnAgentProcess } = await load(join(DIST, "broker", "conversation.js"));
   const { killTreeAsync } = await load(join(DIST, "broker", "run-command.js"));
-  const launcher = createAgentLauncher({ ports: defaultAgentPorts(join(DIST, "codex-app-server-shim.js")) });
+  const launcher = createAgentLauncher({ ports: defaultAgentPorts() });
 
   process.stdout.write(`probe-017: ${agents.length} agent(s), one model call each, up to ${boundMs / 1000} s each.\n`);
   const results: Array<{ agent: Agent; record: Record<string, any> }> = [];
   for (const agent of agents as Agent[]) {
     process.stdout.write(`  ${agent} ... `);
-    const launch = await launcher.resolveLaunch(agent, "strict");
+    const launch = await launcher.resolveLaunch(agent);
     if (!launch.ok) {
       const record = { started: false, capabilities: [], events: [], error: `${launch.error.code}: ${launch.error.detail}`, durationMs: 0 };
       results.push({ agent, record });
@@ -66,7 +66,7 @@ async function main(): Promise<number> {
     const cwd = await mkdtemp(join(tmpdir(), `hallpass-probe-017-${agent}-`));
     const child = spawnAgentProcess(launch.spec, cwd);
     try {
-      const modeId: string | undefined = MODE_ALLOW_LIST[agent]?.strict;
+      const modeId: string | undefined = describeAgent(agent).agentMode;
       const record = await probe.probeQuestions({ child, cwd, boundMs, ...(modeId === undefined ? {} : { modeId }) });
       results.push({ agent, record });
       process.stdout.write(`${probe.summarize(record)}\n`);

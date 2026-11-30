@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { link, readdir, readFile, realpath } from "node:fs/promises";
+import { readdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { PassThrough, Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
@@ -11,12 +11,12 @@ import {
   conversationResultFrameSchema,
   type ConversationEvent,
 } from "@hallpass/contracts";
-import { ATTACHMENTS_FOLDER, AttachmentStore, type AttachPiece } from "../src/broker/attachments.js";
+import { ATTACHMENTS_FOLDER, type AttachPiece } from "../src/broker/attachments.js";
 import { createCommandHandler, type ConsentStore } from "../src/broker/commands.js";
 import { CONVERSATION_IDLE_MS } from "../src/broker/conversation.js";
 import { ConversationEventLog } from "../src/broker/event-log.js";
 import type { FolderActions } from "../src/broker/folders.js";
-import { makeTempDir, poolHarness, removeDir, sleep, TestClock, turnEnded, waitFor } from "./conversation-harness.js";
+import { poolHarness, sleep, turnEnded, waitFor } from "./conversation-harness.js";
 
 /**
  * 022 T616 - attachments through a conversation (R-336, R-343, R-344; FR-333, FR-334): what the
@@ -183,7 +183,7 @@ const tab = (id: string, text = "visible words"): AttachPiece => ({
   tab: { url: "https://example.test/a", title: "A page", cut: true },
   data: b64(text),
 });
-const file = (id: string, name: string, content: string, final = true): AttachPiece => ({
+const file = (id: string, name: string, content: string | Buffer, final = true): AttachPiece => ({
   attachmentId: id,
   index: 0,
   final,
@@ -229,7 +229,7 @@ describe("022 T616 what the agent accepts (R-336, R-344)", () => {
 });
 
 describe("022 T616 the prompt and the owner's bubble (FR-333, R-343)", () => {
-  it.runIf(process.platform === "win32")("text, then each picture, then the tab as context, then one line per file", async () => {
+  it.runIf(process.platform === "win32")("text, then each picture, then the tab as context, then each file's text (never its path)", async () => {
     const { h, fake, id } = await setup({ promptCapabilities: BOTH });
     for (const piece of [file("f1", "data.csv", "a,b"), image("i1"), tab("t1"), image("i2")]) {
       expect(await h.pool.attach(id, piece)).toEqual({ ok: true });
@@ -244,8 +244,10 @@ describe("022 T616 the prompt and the owner's bubble (FR-333, R-343)", () => {
       { type: "image", data: b64("img"), mimeType: "image/png" },
       { type: "image", data: b64("img"), mimeType: "image/png" },
       { type: "resource", resource: { uri: "https://example.test/a", mimeType: "text/plain", text: "A page\n\nvisible words" } },
-      { type: "text", text: `- data.csv: ${path}` },
+      { type: "text", text: "Attached file: data.csv\n\na,b" },
     ]);
+    // T1177 F7 (R-568): the prompt never carries a local path.
+    expect(JSON.stringify(fake.prompts.at(-1))).not.toContain(ATTACHMENTS_FOLDER);
     expect(await readFile(path, "utf8")).toBe("a,b");
 
     const owner = ownerTexts(h, id).at(-1)!;
@@ -288,19 +290,6 @@ describe("022 T616 the prompt and the owner's bubble (FR-333, R-343)", () => {
     expect(await sendAndWait(h, id, "hello")).toEqual({ ok: true });
     expect(fake.prompts.at(-1)).toEqual([{ type: "text", text: "hello" }]);
     expect(ownerTexts(h, id).at(-1)).toEqual({ type: "text", role: "owner", text: "hello" });
-  });
-
-  it("Codex's title turn stays text only; the message after it carries the picture", async () => {
-    const { h, fake, id } = await setup({ scenario: "codex", promptCapabilities: BOTH });
-    expect(await h.pool.attach(id, image("i1"))).toEqual({ ok: true });
-    expect(await sendAndWait(h, id, "look at this", ["i1"])).toEqual({ ok: true });
-    expect(fake.prompts).toEqual([
-      [{ type: "text", text: "/rename look at this" }],
-      [
-        { type: "text", text: "look at this" },
-        { type: "image", data: b64("img"), mimeType: "image/png" },
-      ],
-    ]);
   });
 });
 
@@ -353,11 +342,46 @@ describe("022 T616 refusals", () => {
     expect(await readdir(join(h.dir, "data", "scratch", id, ATTACHMENTS_FOLDER))).toEqual([]);
   });
 
-  it("files need no capability: the agent is only told their path", async () => {
+  it("files need no capability: the agent gets a text file's content, not its path (T1177 F7, R-568)", async () => {
     const { h, fake, id } = await setup();
     expect(await h.pool.attach(id, file("f1", "a.txt", "x"))).toEqual({ ok: true });
     expect(await sendAndWait(h, id, "", ["f1"])).toEqual({ ok: true });
-    expect(fake.prompts.at(-1)?.[0]).toMatchObject({ type: "text", text: expect.stringMatching(/^- a\.txt: /u) });
+    expect(fake.prompts.at(-1)).toEqual([{ type: "text", text: "Attached file: a.txt\n\nx" }]);
+  });
+
+  describe("a file that is not text, or too long, is refused at the send (T1177 F7, R-568)", () => {
+    const codeOf = (outcome: { ok: boolean; error?: { code: string } }) => (outcome.ok ? "ok" : outcome.error!.code);
+
+    it("a file with a NUL byte is refused as not text, naming the file; nothing is sent or left staged", async () => {
+      const { h, fake, id } = await setup();
+      expect(await h.pool.attach(id, file("f1", "report.zip", Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x14])))).toEqual({ ok: true });
+      const sent = await h.pool.send(id, "read it", undefined, undefined, ["f1"]);
+
+      expect(sent.ok ? "ok" : sent.error).toMatchObject({ code: "attachment-not-text", detail: "report.zip" });
+      expect(fake.prompts).toEqual([]);
+      expect(codeOf(await h.pool.send(id, "again", undefined, undefined, ["f1"]))).toBe("attachment-unknown");
+      expect(await readdir(join(h.dir, "data", "scratch", id, ATTACHMENTS_FOLDER))).toEqual([]);
+    });
+
+    it("bytes that are not strict UTF-8 are not text either", async () => {
+      const { h, fake, id } = await setup();
+      expect(await h.pool.attach(id, file("f1", "latin.txt", Buffer.from([0x63, 0x61, 0x66, 0xe9])))).toEqual({ ok: true });
+
+      expect(codeOf(await h.pool.send(id, "", undefined, undefined, ["f1"]))).toBe("attachment-not-text");
+      expect(fake.prompts).toEqual([]);
+    });
+
+    it("a text file longer than the tab-text bound (50 000 characters) is refused, naming the file; the bound itself is taken", async () => {
+      const { h, fake, id } = await setup();
+      expect(await h.pool.attach(id, file("f1", "big.log", "a".repeat(50_001)))).toEqual({ ok: true });
+      const sent = await h.pool.send(id, "", undefined, undefined, ["f1"]);
+      expect(sent.ok ? "ok" : sent.error).toMatchObject({ code: "attachment-text-too-large", detail: "big.log" });
+      expect(fake.prompts).toEqual([]);
+
+      expect(await h.pool.attach(id, file("f2", "ok.log", "a".repeat(50_000)))).toEqual({ ok: true });
+      expect(await sendAndWait(h, id, "", ["f2"])).toEqual({ ok: true });
+      expect(fake.prompts.at(-1)).toEqual([{ type: "text", text: `Attached file: ok.log\n\n${"a".repeat(50_000)}` }]);
+    });
   });
 
   it("an attachment of an unknown conversation is not-found", async () => {
@@ -519,51 +543,30 @@ describe("022 T616 a replayed picture (R-343)", () => {
 });
 
 /**
- * 023 T712 (R-366, D-023-3, FR-365/366): an agent that takes no page context gets the tab as a text
- * file - title, address, a blank line, the text - in the same `hallpass-attachments` folder as files,
- * named from the tab's title through the file-name sanitiser with `.txt`, numbered on collision, and
- * named in the same text block as the files. An agent that takes context gets the resource as before.
+ * 042 T1177 F7 (R-568, supersedes 023 R-366's file): an agent that takes no page context gets the tab as
+ * one text block - a header naming it as an attached tab with its title and address, a blank line, the
+ * tab's text - and no file is written for it. An agent that takes context gets the resource as before.
  */
-describe("023 T712 the tab as a file for an agent without page context", () => {
+describe("the tab as text for an agent without page context (T1177 F7)", () => {
   const NO_CONTEXT = { image: true, embeddedContext: false };
-  const titled = (id: string, title: string, text = "visible words"): AttachPiece => ({
-    ...tab(id, text),
-    name: title,
-    tab: { url: "https://example.test/a", title, cut: false },
-  });
 
-  it.runIf(process.platform === "win32")("is written as <title>.txt with title, address, blank line and text, and named like a file", async () => {
+  it.runIf(process.platform === "win32")("is one text block with title, address, blank line and text; no tab file, no path", async () => {
     const { h, fake, id } = await setup({ promptCapabilities: NO_CONTEXT });
     expect(await h.pool.attach(id, tab("t1"))).toEqual({ ok: true });
     expect(await h.pool.attach(id, file("f1", "data.csv", "a,b"))).toEqual({ ok: true });
     expect(await sendAndWait(h, id, "summarise", ["t1", "f1"])).toEqual({ ok: true });
 
-    const folder = await realpath(join(h.dir, "data", "scratch", id, ATTACHMENTS_FOLDER));
-    const tabPath = join(folder, "A page.txt");
-    expect(await readFile(tabPath, "utf8")).toBe("A page\nhttps://example.test/a\n\nvisible words");
     expect(fake.prompts.at(-1)).toEqual([
       { type: "text", text: "summarise" },
-      { type: "text", text: `- A page.txt: ${tabPath}\n- data.csv: ${join(folder, "data.csv")}` },
+      { type: "text", text: "Attached tab: A page (https://example.test/a)\n\nvisible words" },
+      { type: "text", text: "Attached file: data.csv\n\na,b" },
     ]);
+    expect(JSON.stringify(fake.prompts.at(-1))).not.toContain(ATTACHMENTS_FOLDER);
     // The owner's bubble shows the tab as the composer did.
-    expect(ownerTexts(h, id).at(-1)?.attachments).toEqual([
-      { kind: "tab", name: "A page", cut: true },
-      { kind: "file", name: "data.csv", size: 3, path: join(folder, "data.csv") },
-    ]);
-    expect((await readdir(folder)).sort()).toEqual(["A page.txt", "data.csv"]);
-  });
-
-  it.runIf(process.platform === "win32")("is numbered past a name already taken, and its title goes through the sanitiser", async () => {
-    const { h, fake, id } = await setup({ promptCapabilities: NO_CONTEXT });
-    expect(await h.pool.attach(id, titled("t1", "Docs / intro: what?"))).toEqual({ ok: true });
-    expect(await sendAndWait(h, id, "", ["t1"])).toEqual({ ok: true });
-    expect(await h.pool.attach(id, titled("t2", "Docs / intro: what?", "second"))).toEqual({ ok: true });
-    expect(await sendAndWait(h, id, "", ["t2"])).toEqual({ ok: true });
-
+    expect(ownerTexts(h, id).at(-1)?.attachments?.[0]).toEqual({ kind: "tab", name: "A page", cut: true });
+    // Only the file's copy is in the folder (as before); no `.txt` was written for the tab.
     const folder = await realpath(join(h.dir, "data", "scratch", id, ATTACHMENTS_FOLDER));
-    expect((await readdir(folder)).sort()).toEqual(["Docs _ intro_ what_ (2).txt", "Docs _ intro_ what_.txt"]);
-    expect(await readFile(join(folder, "Docs _ intro_ what_ (2).txt"), "utf8")).toBe("Docs / intro: what?\nhttps://example.test/a\n\nsecond");
-    expect(fake.prompts.at(-1)).toEqual([{ type: "text", text: `- Docs _ intro_ what_ (2).txt: ${join(folder, "Docs _ intro_ what_ (2).txt")}` }]);
+    expect((await readdir(folder)).sort()).toEqual(["data.csv"]);
   });
 
   it("an agent that takes page context still gets the tab as a resource, and no file is written", async () => {
@@ -577,30 +580,10 @@ describe("023 T712 the tab as a file for an agent without page context", () => {
     expect(await readdir(join(h.dir, "data", "scratch", id, ATTACHMENTS_FOLDER)).catch(() => [])).toEqual([]);
   });
 
-  it("a take that fails after the tab file was placed removes it again, part file included", async () => {
-    const dir = await makeTempDir("hallpass-tabfile-");
-    try {
-      // Links work for the tab's file only; the data file can neither be linked nor copied.
-      const store = new AttachmentStore({
-        folder: dir,
-        clock: new TestClock(),
-        fs: {
-          link: async (existing, target) => {
-            if (!target.endsWith(".txt")) throw Object.assign(new Error("no links"), { code: "EPERM" });
-            await link(existing, target);
-          },
-          copyExclusive: async () => {
-            throw Object.assign(new Error("denied"), { code: "EACCES" });
-          },
-        },
-      });
-      expect(await store.receive(tab("t1"))).toEqual({ ok: true });
-      expect(await store.receive(file("f1", "data.csv", "a,b"))).toEqual({ ok: true });
-      const taken = await store.take(["t1", "f1"], { tabAsFile: true });
-      expect(taken.ok ? "ok" : taken.error.code).toBe("attachment-write-failed");
-      expect(await readdir(join(dir, ATTACHMENTS_FOLDER))).toEqual([]);
-    } finally {
-      await removeDir(dir);
-    }
+  it("an agent that says nothing about context (the ACP default: none) gets the tab as text too", async () => {
+    const { h, fake, id } = await setup();
+    expect(await h.pool.attach(id, tab("t1"))).toEqual({ ok: true });
+    expect(await sendAndWait(h, id, "see", ["t1"])).toEqual({ ok: true });
+    expect(fake.prompts.at(-1)?.[1]).toMatchObject({ type: "text", text: "Attached tab: A page (https://example.test/a)\n\nvisible words" });
   });
 });

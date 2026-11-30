@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  CaptureNotOfTab,
   captureTab,
   captureThroughProtocol,
   cropRect,
@@ -31,6 +32,22 @@ const FRAME = { width: 1187, height: 707 };
 /** What `captureVisibleTab` hands back for that frame at DPR 1.25. */
 const IMAGE = { width: 1484, height: 884 };
 const REGION = { x: 100, y: 200, width: 300, height: 100 };
+
+/**
+ * Every picture here is of window 9, and the tests below this file's last block are about what the
+ * picture is, not which tab the window shows: so the window shows whichever tab it is asked about
+ * (042 review round 1 asks it on both sides of every visible-tab picture). The block that is about
+ * that question injects its own answer.
+ */
+beforeEach(() => {
+  (globalThis as { chrome?: unknown }).chrome = {
+    tabs: { get: async (tabId: number) => ({ id: tabId, active: true, windowId: 9 }) },
+  };
+});
+
+afterEach(() => {
+  delete (globalThis as { chrome?: unknown }).chrome;
+});
 
 describe("T310 capture geometry", () => {
   it("crops a region at the picture's own density", () => {
@@ -709,5 +726,129 @@ describe("031 the surface path photographs a tab without bringing it forward", (
     await expect(
       captureTab({ tabId: 7, windowId: 9, isActive: true, path: { kind: "surface" } }, { send: async () => ({}) }),
     ).rejects.toThrow();
+  });
+});
+
+/**
+ * 042 review round 1, CR-I1 - a visible-tab picture is of the tab the call named, or it is not kept.
+ *
+ * `captureVisibleTab(windowId)` photographs whatever the window shows. A tab another capture brought
+ * forward, or the neighbour Chrome shows once the named tab closed, would otherwise come back as the
+ * named tab's picture. So the window is asked on both sides of the shot, and the pictures of one
+ * window take turns.
+ */
+describe("a visible-tab picture is only ever of the named tab", () => {
+  /** A window that shows one tab at a time, which `activateTab` changes. */
+  function windowOf(showing: number) {
+    const steps: string[] = [];
+    const window = { showing };
+    const deps = {
+      activateTab: async (tabId: number) => {
+        steps.push(`activate ${tabId}`);
+        window.showing = tabId;
+      },
+      isShowing: async (tabId: number, windowId: number) => windowId === 9 && window.showing === tabId,
+      captureVisibleTab: async () => {
+        steps.push(`shoot ${window.showing}`);
+        // A picture takes a moment, in which another capture could move the window.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return `data:image/png;base64,${btoa(`tab-${window.showing}`)}`;
+      },
+      awaitFrame: async () => undefined,
+      measure: async () => FRAME,
+      encodeJpeg: async (base64: string) => base64,
+    };
+    return { steps, window, deps };
+  }
+
+  it("takes no picture when the window is not showing the tab that was named", async () => {
+    const { steps, deps } = windowOf(3);
+
+    await expect(captureTab({ tabId: 7, windowId: 9, isActive: true, frame: FRAME }, deps)).rejects.toBeInstanceOf(CaptureNotOfTab);
+    expect(steps).toEqual([]);
+  });
+
+  it("throws the picture away when the window stopped showing the tab while it was taken", async () => {
+    const { window, deps } = windowOf(7);
+    const shoot = deps.captureVisibleTab;
+    deps.captureVisibleTab = async () => {
+      const picture = await shoot();
+      window.showing = 3;
+      return picture;
+    };
+
+    await expect(captureTab({ tabId: 7, windowId: 9, isActive: true, frame: FRAME }, deps)).rejects.toBeInstanceOf(CaptureNotOfTab);
+  });
+
+  it("takes two background tabs' pictures in one window in turn, each of its own tab", async () => {
+    const { steps, window, deps } = windowOf(1);
+
+    const [first, second] = await Promise.all([
+      captureTab({ tabId: 7, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME }, deps),
+      captureTab({ tabId: 8, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME }, deps),
+    ]);
+
+    expect(atob(first.data)).toBe("tab-7");
+    expect(atob(second.data)).toBe("tab-8");
+    expect(steps).toEqual(["activate 7", "shoot 7", "activate 1", "activate 8", "shoot 8", "activate 1"]);
+    expect(window.showing).toBe(1);
+  });
+
+  it("asks nothing of the window for a surface picture of a tab already in front", async () => {
+    const isShowing = vi.fn(async () => false);
+    const send = async () => ({ data: "QUJD" });
+
+    const image = await captureTab(
+      { tabId: 7, windowId: 9, isActive: true, frame: FRAME, path: { kind: "surface" } },
+      { send, isShowing, measure: async () => FRAME, encodeJpeg: async (base64: string) => base64 },
+    );
+
+    expect(image.data).toBe("QUJD");
+    expect(isShowing).not.toHaveBeenCalled();
+  });
+
+  /**
+   * 042 review round 2: a shot that never settles would hold the window's turn - and every later
+   * picture in that window - until the worker restarted. The shot is bounded like the surface one,
+   * so the hung capture fails (its caller's capture-refused / capture-failed) and the turn moves on.
+   */
+  it("lets the next picture in the window go once a shot that never answers has run out its bound", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const hung of ["visible-tab", "protocol"] as const) {
+        const { steps, window, deps } = windowOf(1);
+        const shoot = deps.captureVisibleTab;
+        let first = true;
+        deps.captureVisibleTab = () => {
+          if (hung === "visible-tab" && first) {
+            first = false;
+            return new Promise<string>(() => undefined);
+          }
+          return shoot();
+        };
+        const send = async (_tabId: number, method: string) =>
+          method === "Page.captureScreenshot" ? new Promise<Record<string, unknown>>(() => undefined) : {};
+        const path = hung === "protocol" ? { kind: "protocol" as const, clip: { x: 0, y: 0, ...FRAME }, scale: 1 } : undefined;
+
+        const stuck = captureTab(
+          { tabId: 7, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME, ...(path ? { path } : {}) },
+          { ...deps, send },
+        ).then(
+          () => "resolved",
+          (error: unknown) => (error instanceof Error ? error.name : String(error)),
+        );
+        const next = captureTab({ tabId: 8, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME }, deps);
+
+        await vi.advanceTimersByTimeAsync(SURFACE_CAPTURE_TIMEOUT_MS - 1);
+        expect(steps, hung).not.toContain("activate 8");
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await stuck, hung).toBe("CaptureTimeout");
+        await vi.advanceTimersByTimeAsync(10);
+        expect(atob((await next).data), hung).toBe("tab-8");
+        expect(window.showing, hung).toBe(1);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -6,10 +6,11 @@ import { installAgentPort, project, renderShell, ui, uninstallAgentPort, type Fa
 import { CONVERSATION_READY, commandsSent, installTabStorage, withConversation } from "./helpers/conversation-fixtures.js";
 
 /**
- * 021/T669 - Hermes and DeepSeek in the agent menu (US4, FR-343 - FR-345, FR-350, FR-358), as 024
- * leaves it (FR-384, D-024-3).
+ * 021/T669 - Hermes in the agent menu (US4, FR-343 - FR-345, FR-350, FR-358), as 024 leaves it
+ * (FR-384, D-024-3) and 042 narrows it (R-554: Codex and DeepSeek are no longer offered; their tests
+ * here went with them).
  *
- * The menu lists the contract's four agents in the contract's order with their state (a worker that
+ * The menu lists the offered entries in entry order with their state (a worker that
  * sends no choices is read as "all enabled"; the choices themselves are covered in
  * conversation-agents-024.test.tsx). An agent that cannot start says why in one line and links to its
  * card on the settings page - install and version guidance live there now. The worker's notes
@@ -27,18 +28,20 @@ const agentChip = () => document.querySelector<HTMLButtonElement>("button[data-c
 const sendButton = () => screen.getByRole("button", { name: ui("conversation.composer.send") }) as HTMLButtonElement;
 const items = () => within(screen.getByRole("menu")).getAllByRole("menuitemradio");
 
-const FOUR = (overrides: Partial<Record<(typeof CONVERSATION_AGENTS)[number], ConversationAgentAvailability>> = {}): ConversationPanelState => ({
+/** 042: an older worker still reports the retired ids; the menu lists the three offered ones only. */
+const TWO = (overrides: Partial<Record<(typeof CONVERSATION_AGENTS)[number], ConversationAgentAvailability>> = {}): ConversationPanelState => ({
   ...CONVERSATION_READY,
   consent: "unknown",
   agents: [
     overrides["claude-code"] ?? { agent: "claude-code", availability: "ready", version: "2.1.0" },
+    overrides.usher ?? { agent: "usher", availability: "ready", version: "0.1.0" },
     overrides.codex ?? { agent: "codex", availability: "ready", version: "0.50.0" },
     overrides.hermes ?? { agent: "hermes", availability: "ready", version: "0.22.2" },
-    overrides.deepseek ?? { agent: "deepseek", availability: "needs-install", notes: ["pre-release"] },
+    overrides.deepseek ?? { agent: "deepseek", availability: "ready", version: "0.2.1" },
   ],
 });
 
-describe("T669 Hermes and DeepSeek in the agent menu", () => {
+describe("T669 the agent menu", () => {
   let port: FakeAgentPort;
 
   beforeEach(() => {
@@ -60,26 +63,22 @@ describe("T669 Hermes and DeepSeek in the agent menu", () => {
   const choose = (name: RegExp) => {
     fireEvent.click(screen.getByRole("menuitemradio", { name }));
   };
-  const rowOf = (agent: string) => document.querySelector<HTMLElement>(`li[data-agent=${agent}]`)!;
+  const rowOf = (agent: string) => document.querySelector<HTMLElement>(`li[data-agent=${agent}]`) as HTMLElement;
 
-  it("lists the four agents in the contract's order, each with its mark and its state", async () => {
-    await open(FOUR());
+  it("lists the offered entries in entry order, each with its mark and its state, and never a retired agent", async () => {
+    await open(TWO());
 
-    expect(CONVERSATION_AGENTS).toEqual(["claude-code", "codex", "hermes", "deepseek"]);
     const rows = items();
-    expect(rows).toHaveLength(4);
-    expect(rows.map((row) => row.querySelector(".agent-conversation-agent-name")?.textContent)).toEqual(["Claude Code", "Codex", "Hermes", "DeepSeek"]);
-    expect(rows.map((row) => row.querySelector(".agent-conversation-agent-badge")?.textContent)).toEqual(["C", "X", "H", "D"]);
+    expect(rows).toHaveLength(3);
+    expect(rows.map((row) => row.querySelector(".agent-conversation-agent-name")?.textContent)).toEqual(["Claude Code", "Usher", "Hermes"]);
+    expect(rows.map((row) => row.querySelector(".agent-conversation-agent-badge")?.textContent)).toEqual(["C", "U", "H"]);
     expect(rows[2]?.textContent).toContain(ui("conversation.availability.ready"));
-    // DeepSeek still needs its one-time download: it says so as a reason and cannot be chosen from here.
-    expect(rows[3]?.hasAttribute("disabled")).toBe(true);
-    expect(rowOf("deepseek").querySelector(".agent-conversation-reason")?.textContent).toBe(
-      ui("conversation.agentMenu.notReady.download").replace("{agent}", "DeepSeek"),
-    );
+    expect(rowOf("codex")).toBeNull();
+    expect(rowOf("deepseek")).toBeNull();
   });
 
   it("says a Hermes that is not installed is not installed, links to its card, and cannot be sent to", async () => {
-    await open(FOUR({ hermes: { agent: "hermes", availability: "missing" } }));
+    await open(TWO({ hermes: { agent: "hermes", availability: "missing" } }));
 
     const row = rowOf("hermes");
     expect(row.querySelector(".agent-conversation-reason")?.textContent).toBe(ui("conversation.agentMenu.notReady.missing").replace("{agent}", "Hermes"));
@@ -98,7 +97,7 @@ describe("T669 Hermes and DeepSeek in the agent menu", () => {
       version: "0.21.0",
       detail: "Hallpass works with Hermes 0.22.2; this computer has Hermes 0.21.0.",
     };
-    await open(FOUR({ hermes: mismatch }));
+    await open(TWO({ hermes: mismatch }));
 
     expect(rowOf("hermes").querySelector(".agent-conversation-reason")?.textContent).toBe(ui("conversation.agentMenu.notReady.version").replace("{agent}", "Hermes"));
     expect(items()[2]?.hasAttribute("disabled")).toBe(true);
@@ -107,7 +106,7 @@ describe("T669 Hermes and DeepSeek in the agent menu", () => {
 
   it("says the version problem in zh-TW", async () => {
     await open(
-      FOUR({
+      TWO({
         hermes: {
           agent: "hermes",
           availability: "version-problem",
@@ -124,7 +123,7 @@ describe("T669 Hermes and DeepSeek in the agent menu", () => {
   });
 
   it("says that Git for Windows is needed when the worker reports git-missing", async () => {
-    await open(FOUR({ hermes: { agent: "hermes", availability: "ready", version: "0.22.2", notes: ["git-missing"] } }));
+    await open(TWO({ hermes: { agent: "hermes", availability: "ready", version: "0.22.2", notes: ["git-missing"] } }));
 
     const row = items()[2]!;
     expect(row.textContent).toContain(ui("conversation.availability.ready"));
@@ -134,10 +133,10 @@ describe("T669 Hermes and DeepSeek in the agent menu", () => {
     expect(items()[0]?.textContent).not.toContain("Git for Windows");
   });
 
-  it("marks a ready DeepSeek pre-release and puts its first use on the first-use card, with no download", async () => {
-    await open(FOUR({ deepseek: { agent: "deepseek", availability: "ready", notes: ["pre-release"] } }));
+  it("marks a ready pre-release Hermes and puts its first use on the first-use card, with no download", async () => {
+    await open(TWO({ hermes: { agent: "hermes", availability: "ready", version: "0.22.2", notes: ["pre-release"] } }));
 
-    const row = items()[3]!;
+    const row = items()[2]!;
     expect(row.textContent).toContain(ui("conversation.note.pre-release"));
     expect(row.textContent).toContain("Pre-release");
 
@@ -145,7 +144,7 @@ describe("T669 Hermes and DeepSeek in the agent menu", () => {
     fireEvent.change(box(), { target: { value: "what is on this page?" } });
     fireEvent.click(sendButton());
 
-    const card = screen.getByRole("region", { name: "Set up DeepSeek for the side panel" });
+    const card = screen.getByRole("region", { name: "Set up Hermes for the side panel" });
     const text = card.textContent ?? "";
     expect(text).not.toContain("Download size");
     expect(text).toContain(ui("conversation.note.pre-release"));
@@ -160,7 +159,7 @@ describe("T669 Hermes and DeepSeek in the agent menu", () => {
   });
 
   it("asks only for the consent on a Hermes that is ready, and says where its settings live", async () => {
-    await open(FOUR());
+    await open(TWO());
     choose(/^Hermes/);
     fireEvent.change(box(), { target: { value: "hello" } });
     fireEvent.click(sendButton());
@@ -174,19 +173,19 @@ describe("T669 Hermes and DeepSeek in the agent menu", () => {
   });
 
   it("is reachable by keyboard: arrows walk the rows that can be chosen, each named, and Escape gives the chip its focus back", async () => {
-    await open(FOUR({ deepseek: { agent: "deepseek", availability: "ready", notes: ["pre-release"] } }));
+    await open(TWO());
 
     const rows = items();
     expect(document.activeElement).toBe(rows[0]);
     for (const row of rows) expect(row.tagName).toBe("BUTTON");
-    expect(rows.map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false"]);
+    expect(rows.map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
     const menu = screen.getByRole("menu", { name: ui("conversation.agentMenu.label") });
     fireEvent.keyDown(menu, { key: "ArrowDown" });
-    fireEvent.keyDown(menu, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(rows[2]);
+    expect(document.activeElement).toBe(rows[1]);
+    fireEvent.keyDown(menu, { key: "Home" });
+    expect(document.activeElement).toBe(rows[0]);
     fireEvent.keyDown(menu, { key: "End" });
-    expect(document.activeElement).toBe(rows[3]);
-    expect(screen.getByRole("menuitemradio", { name: /^DeepSeek/ })).toBe(rows[3]);
+    expect(document.activeElement).toBe(rows[2]);
     expect(screen.getByRole("menuitemradio", { name: /^Hermes/ })).toBe(rows[2]);
     fireEvent.keyDown(menu, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
@@ -195,9 +194,8 @@ describe("T669 Hermes and DeepSeek in the agent menu", () => {
 
   it("reads in zh-TW: no row keeps an English placeholder", async () => {
     await open(
-      FOUR({
+      TWO({
         hermes: { agent: "hermes", availability: "missing" },
-        deepseek: { agent: "deepseek", availability: "needs-install", notes: ["pre-release"] },
       }),
       "zh-TW",
     );

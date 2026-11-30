@@ -65,8 +65,6 @@ export type TimelineItem =
 
 export type ConversationPicture = {
   timeline: TimelineItem[];
-  /** Cards still waiting for the owner, oldest first (FR-290, FR-294: they wait, never expire). */
-  permissions: PermissionEvent[];
   /** 029: form questions still waiting for the owner, oldest first (FR-442: they never expire). */
   questions: QuestionEvent[];
   /** The latest the broker said, if it said anything yet. */
@@ -80,15 +78,15 @@ export type ConversationPicture = {
 /**
  * The events in order, folded into what is on screen: consecutive text from the same speaker is one
  * message that grows as it streams (FR-285); an action keeps its first place and takes its latest
- * status (FR-287); a card leaves when the broker says it closed, whoever answered it (FR-288), and
- * leaves one line saying how (020 FR-319).
+ * status (FR-287); a question card leaves when the broker says it closed, whoever answered it (FR-288),
+ * and leaves one line saying how (020 FR-319); an older log's permission answer is the same line.
  */
 export function pictureOf(entries: readonly ConversationLogEntry[]): ConversationPicture {
   const timeline: TimelineItem[] = [];
   const actionSlots = new Map<string, { item: Extract<TimelineItem, { kind: "actions" }>; index: number }>();
   const permissions = new Map<string, PermissionEvent>();
   const questions = new Map<string, QuestionEvent>();
-  const picture: ConversationPicture = { timeline, permissions: [], questions: [] };
+  const picture: ConversationPicture = { timeline, questions: [] };
   for (const { seq, event } of entries) {
     switch (event.type) {
       case "text": {
@@ -123,6 +121,8 @@ export function pictureOf(entries: readonly ConversationLogEntry[]): Conversatio
         break;
       }
       case "permission":
+        // 042 R-555: the broker answers the agent's requests itself and sends none; an older log's
+        // request is kept only to name the answer line it left (below), never shown as a card.
         permissions.set(event.requestId, event);
         break;
       case "permission-closed": {
@@ -174,7 +174,6 @@ export function pictureOf(entries: readonly ConversationLogEntry[]): Conversatio
         break;
     }
   }
-  picture.permissions = [...permissions.values()];
   picture.questions = [...questions.values()];
   return picture;
 }

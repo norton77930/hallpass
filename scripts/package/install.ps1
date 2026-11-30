@@ -36,21 +36,35 @@ $requiredFiles = @(
   (Join-Path $hostDir "native-host.js"),
   $serverPath,
   (Join-Path $hostDir "broker.js"),
-  (Join-Path $hostDir "codex-app-server-shim.js"),
   (Join-Path $hostDir "node_modules\koffi\index.js"),
   (Join-Path $hostDir "node_modules\@koromix\koffi-win32-x64\win32_x64\koffi.node"),
-  (Join-Path $hostDir "agents\claude-code\package.json"),
-  (Join-Path $hostDir "agents\claude-code\package-lock.json"),
-  (Join-Path $hostDir "agents\codex\package.json"),
-  (Join-Path $hostDir "agents\codex\package-lock.json"),
-  (Join-Path $hostDir "agents\deepseek\package.json"),
-  (Join-Path $hostDir "agents\deepseek\package-lock.json"),
   (Join-Path $extensionDir "manifest.json")
 )
 foreach ($required in $requiredFiles) {
   if (-not (Test-Path -LiteralPath $required)) {
     Write-Host "找不到 $required。請把 zip 完整解壓縮後,從解壓縮出來的資料夾執行 install.ps1。" -ForegroundColor Red
     exit 1
+  }
+}
+
+# 每個要下載的 agent 一個資料夾(host\agents\<agent>):安裝時列舉,不在這裡逐一點名;每個資料夾都要有
+# package.json 與 package-lock.json,而且至少要有一個資料夾。
+$agentsDir = Join-Path $hostDir "agents"
+$agentFolders = @()
+if (Test-Path -LiteralPath $agentsDir) {
+  $agentFolders = @(Get-ChildItem -LiteralPath $agentsDir -Directory)
+}
+if ($agentFolders.Count -eq 0) {
+  Write-Host "找不到 $agentsDir 裡的 agent 資料夾。請把 zip 完整解壓縮後,從解壓縮出來的資料夾執行 install.ps1。" -ForegroundColor Red
+  exit 1
+}
+foreach ($agentFolder in $agentFolders) {
+  foreach ($manifestName in @("package.json", "package-lock.json")) {
+    $manifestFile = Join-Path $agentFolder.FullName $manifestName
+    if (-not (Test-Path -LiteralPath $manifestFile)) {
+      Write-Host "找不到 $manifestFile。請把 zip 完整解壓縮後,從解壓縮出來的資料夾執行 install.ps1。" -ForegroundColor Red
+      exit 1
+    }
   }
 }
 

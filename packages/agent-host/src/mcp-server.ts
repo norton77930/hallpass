@@ -1402,7 +1402,8 @@ export async function startAgentMcpServer(): Promise<AgentMcpServer> {
          * is unknown instead of implying it is safe to redo, the same distinction the effect
          * verdicts draw with `target-unconfirmed`.
          */
-        link.router.failAll("failed", "call-unconfirmed");
+        // 042 R-561: a call still waiting for its tab was never forwarded, so it is `bridge-lost`.
+        link.router.failAll("failed", "call-unconfirmed", { outcome: "failed", reason: "bridge-lost" });
         /**
          * A question whose panel has gone (014 FR-193, S3 review the minor finding).
          *
@@ -1595,7 +1596,13 @@ export async function startAgentMcpServer(): Promise<AgentMcpServer> {
     "tabs_context",
     {
       title: "List the agent session's tabs",
-      description: "Lists the tabs this agent session owns in the browser, as { tabId, url }.",
+      // 042 R-563 (FR-608): the fields the rows really carry (`agentTabViewSchema`), and every tab in
+      // the browser rather than only the session's (004 FR-057).
+      description:
+        "Lists every tab in the browser, as { tabId, url, title, active, windowId, holder }. holder is \"this\" " +
+        "for a tab this session holds, \"none\" for a tab nobody holds, or { sessionId } of the session holding it. " +
+        "A call for a tab that already has one in flight waits its turn; one still waiting after 60 s (for example " +
+        "behind a consent card) is answered busy with reason queue-timeout.",
       inputSchema: {},
     },
     async (_args: Record<string, unknown>, extra: ToolCallExtra) =>

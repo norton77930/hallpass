@@ -5,6 +5,59 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.28.0 — 2026-11-30
+
+**Side-panel agents are now locked to the browser.** If you used Codex or DeepSeek in the side panel,
+read the second item: they move to the MCP route.
+
+- **The side panel offers only agents locked to the browser tools: Claude Code, Usher and Hermes.**
+  Claude Code and Hermes are started so that the only tools they have are Hallpass's browser tools - no
+  files, no shell, no web fetch or search of their own - whatever their own settings allow. Your own Claude
+  Code and Hermes settings, sign-in and terminal sessions are not changed. A version Hallpass has not
+  measured the lock on (Claude Code older than 2.1.330, Hermes other than the tested one) is shown as a
+  version problem and not started, instead of being started unlocked. **Usher** is new: a small agent made
+  for the browser, which the settings page downloads for you; it uses your own model provider key
+  (`usher login <provider>` in a terminal), and Hallpass never reads or stores the key.
+- **Codex and DeepSeek leave the side panel.** Hallpass cannot confirm that they stay locked to the
+  browser tools there, so they are no longer offered, and their connectors are no longer shipped.
+  They keep working through the MCP route: see "Other agents through the MCP route" in the README.
+  Whatever they downloaded earlier stays where it is under `%LOCALAPPDATA%\hallpass\agents\`; you may
+  delete those folders.
+- **Old conversations stay listed, without their messages.** A conversation you had with Codex or
+  DeepSeek stays in the list with its title and date. Opening it shows no messages - the agent keeps its
+  own record, and Hallpass stores no message content - and explains that it cannot be continued and how
+  that agent can still use this browser from a terminal. Your stored conversations load as before.
+- **The first open picks an agent that can run.** On a first run the panel chooses Claude Code when it is
+  installed and signed in, else Usher when it is downloaded and signed in. When neither is ready, a card
+  names what each agent still needs and offers the settings page or the MCP route. While an agent's check
+  is still running (Usher's can take several seconds) its card reads "Checking…" instead of a wrong answer.
+- **Panel agents cannot open your files or the browser's own pages.** A side-panel agent cannot open,
+  read, screenshot or act on `file://` addresses, Windows drive paths or browser-internal pages; only web
+  pages (`http`, `https`) and a blank tab.
+- **Attached files and tabs reach the agent as text.** Since the agents cannot read files, a text file you
+  attach is put into the message itself, and so is the tab for an agent that cannot take page context -
+  no file path is sent any more. A file that is not text (a zip, a picture saved as a file, a spreadsheet
+  binary) or longer than 50,000 characters is refused when you send, naming the file; nothing is sent and
+  your message and attachments stay. Pictures work as before.
+- **One conversation mode.** The strict / the agent's own review choice is gone, and so are the
+  "Allow for this conversation" and similar cards. A conversation that was started in either earlier
+  mode opens in the one mode.
+- **Consent comes only from Hallpass's site card.** A browser action of a panel agent follows the
+  site's mode (ask, follow-a-plan, skip-checks) exactly as an outside agent's does, and never raises a
+  second prompt from the agent itself.
+- **Parallel calls on one tab are queued, not refused.** A call for a tab that already has a call
+  running waits its turn (up to four waiting, up to a minute) instead of failing as busy.
+- **Failed steps say why.** A browser step that fails in the panel names the reason in words you can
+  read.
+- **`tabs_create` names the tab.** Opening a tab answers with the tab's address and title, not only
+  its id.
+- **The extra MCP servers section is gone from the settings page.** Panel agents are no longer handed
+  extra servers, so the browser-only lock holds. The list you saved is left exactly as it
+  was on disk and nothing reads it.
+
+Upgrading: as every release. No stored data is migrated. If you used Codex or DeepSeek in the panel,
+add Hallpass to them as an MCP server (README, "Other agents through the MCP route").
+
 ## 0.27.1 — 2026-11-23
 
 - **A site setting changed while a question is open now applies to that call.** When an agent runs a script

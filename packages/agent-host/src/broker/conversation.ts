@@ -3,15 +3,14 @@ import { randomUUID } from "node:crypto";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import {
-  CONVERSATION_AGENTS,
+  AGENT_TOOL_NAMES,
   CONVERSATION_DIAGNOSTIC_LINES_MAX,
   CONVERSATION_DIAGNOSTIC_LINE_MAX_CHARS,
   CONVERSATION_MAX_ATTACHMENTS,
-  CONVERSATION_MODES,
-  CONVERSATION_NOTICES,
-  CONVERSATION_RULE_KINDS,
   CONVERSATION_TEXT_MAX_CHARS,
   CONVERSATION_TOOL_KINDS,
+  CONVERSATION_TOOL_REASONS,
+  type AgentToolName,
   type ConversationAccepts,
   type ConversationAgent,
   type ConversationAttachmentKind,
@@ -32,14 +31,7 @@ import {
   type QuestionReply,
 } from "@hallpass/contracts";
 import { isProcessAlive } from "../bridge-link.js";
-import {
-  AGENT_ADAPTERS,
-  AGENT_DESCRIPTIONS,
-  classifyStartFailure,
-  type AdapterLaunchSpec,
-  type AgentDescription,
-  type StartFailureVersions,
-} from "./agents.js";
+import { agentHooks, classifyStartFailure, describeAgent, isRetired, type AdapterLaunchSpec, type StartFailureVersions } from "./agents.js";
 import { ATTACHMENT_IDLE_MS, AttachmentStore, type AttachPiece, type ReadyAttachment } from "./attachments.js";
 import { PANEL_SERVER_NAME, type ConversationBrowserAccess, type PanelServerName } from "./browser-token.js";
 import type { ConversationIndex, FolderList } from "./conversation-index.js";
@@ -122,14 +114,6 @@ function withoutCutValue(text: string, env: Readonly<Record<string, string | und
 }
 /** 023 R-365: how long after `session/new` / `session/load` a checked agent's `hallpass` server has to greet. */
 export const BROWSER_CHECK_MS = 10_000;
-/** 023 R-365 (D-023-2): what each agent's `browser-tools-missing` says; the panel words it in its own locale. */
-const BROWSER_TOOLS_MISSING: Readonly<Record<ConversationAgent, string>> = {
-  "claude-code": "Claude Code did not take Hallpass's browser tools.",
-  codex: "Codex did not take Hallpass's browser tools.",
-  hermes:
-    "Hermes did not take Hallpass's browser tools, so it cannot use this browser. Hermes needs its optional MCP component for them: add it to your Hermes installation, then start a new conversation.",
-  deepseek: "DeepSeek cannot use Hallpass's browser tools. To show it a page, attach a screenshot or the current tab.",
-};
 const NEW_TITLE = "New conversation";
 
 export type ClockTimer = { cancel(): void };
@@ -145,86 +129,16 @@ export const systemClock: Clock = {
 };
 
 /**
- * R-316 / R-351 (T657): the panel's two modes and the agent mode behind each, from the agent
- * descriptions. An agent's other modes (Claude's `acceptEdits`, `plan`, `bypassPermissions`; Codex's
- * `agent-full-access`; Hermes' `dont_ask`) are never sent and never shown; the panel only ever sees
- * `strict` / `agent-review`. An agent without ACP modes (DeepSeek) has none here: its mode is the
- * launch environment alone, and nothing is ever sent as `session/set_mode` to it.
+ * 042 R-556 / R-557: what a `session/new` / `session/load` / `session/resume` carries for this agent: an entry locked by
+ * Claude Code's tool list gets `tools: []` (none of its own tools) and `strictMcpConfig` (no MCP
+ * server but the session's own `hallpass`), on every session of every run. Passed as session options:
+ * nothing in the owner's Claude settings or installation is written. M1 measured both are needed:
+ * `tools: []` alone still ran a user-level MCP tool. Any other lock is not a session option.
  */
-export const MODE_ALLOW_LIST: Readonly<Record<ConversationAgent, Readonly<Partial<Record<ConversationMode, string>>>>> =
-  Object.fromEntries(
-    CONVERSATION_AGENTS.map((agent) => [
-      agent,
-      Object.fromEntries(
-        CONVERSATION_MODES.flatMap((mode) => {
-          const id = (AGENT_DESCRIPTIONS[agent] as AgentDescription).modes[mode].agentMode;
-          return id === undefined ? [] : [[mode, id]];
-        }),
-      ),
-    ]),
-  ) as Record<ConversationAgent, Partial<Record<ConversationMode, string>>>;
-
-/** The agent's own mode id behind a panel mode, if the agent has ACP modes. */
-const agentModeId = (agent: ConversationAgent, mode: ConversationMode): string | undefined => MODE_ALLOW_LIST[agent][mode];
-
-/**
- * R-351: Hermes' tools are fixed when it starts, so this mode change restarts it. A fixed-mode agent
- * (DeepSeek, D-021-16) is refused `mode-fixed` before this is asked, and is never restarted for a mode.
- */
-export function restartsForMode(agent: ConversationAgent, from: ConversationMode, to: ConversationMode): boolean {
-  if (from === to) return false;
-  const modes = AGENT_DESCRIPTIONS[agent].modes;
-  return modes[from].atLaunch || modes[to].atLaunch;
+export function sessionMeta(agent: ConversationAgent): { _meta: Record<string, unknown> } | undefined {
+  if (describeAgent(agent).lock.kind !== "claude-tool-list") return undefined;
+  return { _meta: { claudeCode: { options: { tools: [], strictMcpConfig: true } } } };
 }
-
-/**
- * D-021-16 (R-359): the agent keeps the mode its session was created with (DeepSeek), so the mode is
- * chosen with the start, a resume continues in it, and a change is refused - never a restart.
- */
-export function modeFixedOnceStarted(agent: ConversationAgent): boolean {
-  return AGENT_DESCRIPTIONS[agent].modeFixedOnceStarted;
-}
-
-const modeFixed = (agent: ConversationAgent): { ok: false; error: ConversationError } =>
-  failure("mode-fixed", `${AGENT_DESCRIPTIONS[agent].label} keeps the mode its conversation started with; start a new conversation for another mode.`);
-
-/**
- * D-019-12 (T542a; R-317 "Measured in S4"): the tools Claude must ask about in strict mode, whatever
- * the owner's own `permissions.allow` says. Passed as conversation-scoped settings on `session/new`
- * and `session/load`; the owner's MCP servers, hooks and instructions still load. Never in the
- * agent-review mode (the same rules make `auto` ask for edits too), never for Codex: its adapter's
- * `read-only` mode alone does not ask (it sends a writable `workspaceWrite` sandbox on every turn;
- * measured with codex-cli 0.163.0 / codex-acp 1.13.1, and the earlier "it asks" card was a Windows
- * sandbox failure of 0.162.1). Codex strict is enforced by Hallpass's app-server shim behind
- * `CODEX_PATH` instead, which makes those turns read-only (`codex-strict.ts`; D-019-12, R-317).
- */
-export const CLAUDE_STRICT_ASK_RULES: readonly string[] = ["Edit", "Write", "NotebookEdit", "Bash", "PowerShell"];
-
-/** The `_meta` a `session/new` / `session/load` carries for this agent in this mode (D-019-12), if any. */
-export function sessionMeta(agent: ConversationAgent, mode: ConversationMode): { _meta: Record<string, unknown> } | undefined {
-  if (agent !== "claude-code" || mode !== "strict") return undefined;
-  return { _meta: { claudeCode: { options: { settings: { permissions: { ask: [...CLAUDE_STRICT_ASK_RULES] } } } } } };
-}
-
-/**
- * R-322 (T566): agents whose adapter starts a title-generation thread after a new session's first
- * turn - without the session's servers, so with the owner's own `hallpass`. A title set first stops
- * it: the first message of a new session goes after `/rename <title>`, which the Codex adapter
- * answers itself (no model call). A loaded session never generates one, so a resume needs none.
- */
-const RENAME_FIRST: Readonly<Record<ConversationAgent, boolean>> = { "claude-code": false, codex: true, hermes: false, deepseek: false };
-
-/** T542a: what the `mode` event says after a switch that reloaded the conversation. */
-const RELOAD_NOTE: Readonly<Record<ConversationMode, string>> = {
-  strict: "Hallpass reloaded the conversation with its strict rules: edits and commands ask you first, whatever your own settings allow.",
-  "agent-review": "Hallpass reloaded the conversation without its strict rules: your own agent settings and the agent's review apply.",
-};
-
-/** 021 R-351: what the `mode` event says after a switch that restarted a launch-time agent. */
-const RESTART_NOTE: Readonly<Record<ConversationMode, string>> = {
-  strict: "Hallpass restarted the agent with its strict settings: edits and commands ask you first.",
-  "agent-review": "Hallpass restarted the agent with its automatic settings: the agent's own review applies.",
-};
 
 export type CommandOutcome<T = undefined> = { ok: true; value?: T } | { ok: false; error: ConversationError };
 /** Whether an agent run may start - a new conversation's, or a stopped one's again (the broker's consent check, FR-299). */
@@ -307,56 +221,41 @@ function toolKind(kind: unknown): ToolKind {
   return typeof kind === "string" && (CONVERSATION_TOOL_KINDS as readonly string[]).includes(kind) ? (kind as ToolKind) : "other";
 }
 
-/** The adapter's own name for the tool, when it gives one (the Claude adapter's `_meta.claudeCode.toolName`). */
+/**
+ * The adapter's own name for the tool, when it gives one: the Claude adapter's `_meta.claudeCode.toolName`
+ * only (042 review: no other namespace is read, so another agent's `_meta` cannot name a browser tool).
+ */
 function adapterToolName(meta: unknown): string | undefined {
   if (!meta || typeof meta !== "object") return undefined;
-  for (const value of Object.values(meta as Record<string, unknown>)) {
-    if (value && typeof value === "object") {
-      const name = (value as { toolName?: unknown }).toolName;
-      if (typeof name === "string" && name.length > 0) return name;
-    }
-  }
-  return undefined;
+  const claudeCode = (meta as { claudeCode?: unknown }).claudeCode;
+  if (!claudeCode || typeof claudeCode !== "object") return undefined;
+  const name = (claudeCode as { toolName?: unknown }).toolName;
+  return typeof name === "string" && name.length > 0 ? name : undefined;
 }
 
 /**
- * R-317: what an "allow for this conversation" rule is keyed by. The tool's kind for the kinds that
- * change something; for `other` the tool's own name (finding 7: one MCP tool allowed must not allow
- * every MCP tool), else its title. `read`, `search`, `think` never get a rule. An `other` with neither
- * a name nor a title (DeepSeek announces every action so) gets none either: one key for all of them
- * would let one answer allow every later action, so "for this conversation" acts as allow-once (T668).
+ * 042 R-555 (contracts/permission-answers.md): the browser tool a permission request names, when it
+ * names one of the session's own `hallpass` server - `serverName` is this run's entry name - and only
+ * then. A tool name the adapter gives (`_meta.claudeCode.toolName`, the Claude adapter's
+ * `mcp__<server>__<tool>`) decides when there is one; otherwise the title `<server> - <tool> (MCP)`.
+ * Both are matched whole and `<tool>` must be in the contracts' tool list, so `hallpass - evil (MCP)`
+ * or `mcp__hallpass_x__click` names none.
  */
-export function permissionRuleKey(toolCall: {
-  toolCallId?: string;
-  kind?: string | null;
-  title?: string | null;
-  _meta?: unknown;
-}): string | undefined {
-  const kind = toolKind(toolCall.kind);
-  if (!(CONVERSATION_RULE_KINDS as readonly string[]).includes(kind)) return undefined;
-  if (kind !== "other") return kind;
-  const name = adapterToolName(toolCall._meta) ?? (toolCall.title?.trim() ? toolCall.title : undefined);
-  return name === undefined ? undefined : `other:${name}`;
+export function requestedBrowserTool(toolCall: { title?: string | null; _meta?: unknown }, serverName: string): AgentToolName | undefined {
+  const named = adapterToolName(toolCall._meta);
+  const prefix = `mcp__${serverName}__`;
+  const titled = `${serverName} - `;
+  const suffix = " (MCP)";
+  const tool =
+    named !== undefined
+      ? named.startsWith(prefix)
+        ? named.slice(prefix.length)
+        : undefined
+      : typeof toolCall.title === "string" && toolCall.title.startsWith(titled) && toolCall.title.endsWith(suffix)
+        ? toolCall.title.slice(titled.length, -suffix.length)
+        : undefined;
+  return tool !== undefined && (AGENT_TOOL_NAMES as readonly string[]).includes(tool) ? (tool as AgentToolName) : undefined;
 }
-
-/**
- * R-317 / SC-135: Codex's request for wider sandbox permissions - codex-acp 1.13.1 sends it with the
- * tool name `request_permissions` and `_meta.permission.title` "Grant permissions?". Each of its
- * allow options grants for the rest of the turn or the session, never for one action, so in strict
- * mode the broker declines it itself, and in no mode does it become a conversation rule.
- */
-export function isCodexSandboxPermissionsRequest(params: {
-  toolCall: unknown;
-  _meta?: { [key: string]: unknown } | null;
-}): boolean {
-  const name = params.toolCall && typeof params.toolCall === "object" ? (params.toolCall as { name?: unknown }).name : undefined;
-  const permission = params._meta?.permission;
-  const title = permission && typeof permission === "object" ? (permission as { title?: unknown }).title : undefined;
-  return name === "request_permissions" || title === "Grant permissions?";
-}
-
-/** The notice of a declined sandbox-permissions request; the panel says it in the owner's language. */
-const SANDBOX_PERMISSIONS_DECLINED: (typeof CONVERSATION_NOTICES)[number] = "sandbox-permissions-declined";
 
 /** A short description of a tool's input: the command, the path, the URL, or its JSON (FR-287). */
 function summarizeInput(rawInput: unknown, locations?: ReadonlyArray<{ path: string }> | null): string {
@@ -415,33 +314,37 @@ const STOP_NOTICE_CODES: Readonly<Partial<Record<string, string>>> = {
 };
 
 /**
- * 022 R-336 / FR-333: a message's prompt - its text (if any), each picture as an image, the tab as
- * one text resource (its title, a blank line, its text), and one text block naming each file with
- * its path. A message without attachments is the one text block it always was. 023 R-366: a tab
- * written to a file (an agent without page context) is named in that block like a file instead.
+ * 022 R-336 / FR-333: a message's prompt - its text (if any), each picture as an image, the tab, and
+ * each file. A message without attachments is the one text block it always was.
+ *
+ * 042 R-568 (T1177 F7; supersedes 023 R-366's tab file and the path line of 022 R-336): the broker is the
+ * only party that can read an attachment, and no offered agent can read a file, so the prompt carries
+ * the text itself and never a local path. The tab is one text resource (its title, a blank line, its
+ * text) for an agent that takes page context; for one that does not (`tabAsText`) it is one text block,
+ * a header naming it as an attached tab with its title and address, a blank line, its text. Each file
+ * is one text block: a header naming it, a blank line, its content (`take` refused anything that is not
+ * text, so `text` is there).
  */
-export function promptBlocks(text: string, attachments: readonly ReadyAttachment[]): acp.ContentBlock[] {
+export function promptBlocks(text: string, attachments: readonly ReadyAttachment[], tabAsText = false): acp.ContentBlock[] {
   const blocks: acp.ContentBlock[] = [];
   if (text.length > 0 || attachments.length === 0) blocks.push({ type: "text", text });
   for (const attachment of attachments) {
     if (attachment.kind === "image") blocks.push({ type: "image", data: attachment.data, mimeType: attachment.mimeType });
   }
   for (const attachment of attachments) {
-    if (attachment.kind === "tab" && attachment.file === undefined) {
-      blocks.push({
-        type: "resource",
-        resource: { uri: attachment.url, mimeType: "text/plain", text: `${attachment.title}\n\n${attachment.text}` },
-      });
-    }
+    if (attachment.kind !== "tab") continue;
+    blocks.push(
+      tabAsText
+        ? { type: "text", text: `Attached tab: ${attachment.title} (${attachment.url})\n\n${attachment.text}` }
+        : {
+            type: "resource",
+            resource: { uri: attachment.url, mimeType: "text/plain", text: `${attachment.title}\n\n${attachment.text}` },
+          },
+    );
   }
-  const files = attachments.flatMap((attachment) =>
-    attachment.kind === "file"
-      ? [`- ${attachment.name}: ${attachment.path}`]
-      : attachment.kind === "tab" && attachment.file !== undefined
-        ? [`- ${attachment.file.name}: ${attachment.file.path}`]
-        : [],
-  );
-  if (files.length > 0) blocks.push({ type: "text", text: files.join("\n") });
+  for (const attachment of attachments) {
+    if (attachment.kind === "file") blocks.push({ type: "text", text: `Attached file: ${attachment.name}\n\n${attachment.text}` });
+  }
   return blocks;
 }
 
@@ -470,20 +373,10 @@ function attachmentSummaries(attachments: readonly ReadyAttachment[]): Conversat
 /** R-343: a picture the agent replays of the owner's earlier message; the broker cannot shrink it. */
 const REPLAYED_IMAGE: ConversationAttachmentSummary = { kind: "image", name: "image" };
 
+/** What an old panel may still send for a permission card; 042 (R-555) opens none, so none is open. */
 type OwnerAnswer = "allow-once" | "reject" | "allow-conversation";
-type Closure = OwnerAnswer | "by-rule" | "cancelled" | "agent-exited";
 
-type Card = {
-  requestId: string;
-  toolCallId: string;
-  ruleKey: string | undefined;
-  options: acp.PermissionOption[];
-  /** R-353: neither the request nor an announced action says what it is - only Reject may answer it. */
-  rejectOnly: boolean;
-  resolve: (response: acp.RequestPermissionResponse) => void;
-};
-
-/** 029 R-435: a form question waiting for the owner, beside the permission cards. */
+/** 029 R-435: a form question waiting for the owner. */
 type HeldQuestion = {
   requestId: string;
   fields: QuestionField[];
@@ -499,19 +392,50 @@ export type QuestionReplyResult = { kind: "answered" } | { kind: "not-open" } | 
 /** R-353: what the agent announced about an action (`tool_call` / `tool_call_update`) during this turn. */
 type Announced = { title?: string; kind?: ToolKind; detail?: string };
 
-/** What an owner's answer did (`Conversation.answer`). */
-export type AnswerResult = "answered" | "not-open" | "reject-only";
-
-/** `stopped`: the owner pressed Stop; the conversation says so when the turn ends (US1.4). */
+/**
+ * `stopped`: the owner pressed Stop; the conversation says so when the turn ends (US1.4).
+ * `rejected`: the actions the broker refused this turn (R-555); their failed rows show as refused.
+ */
 type Turn = { cancelled: boolean; stopped: boolean; rejected: Set<string>; thinkingSaid?: true };
+
+type ToolReason = (typeof CONVERSATION_TOOL_REASONS)[number];
 
 type ToolView = {
   kind: ToolKind;
   title: string;
   inputSummary: string;
   status: "pending" | "running" | "done" | "failed" | "refused";
-  byRule?: true;
+  /** 042 R-562: why a browser step failed, or that the broker refused a request that was not one. */
+  reason?: ToolReason;
 };
+
+/**
+ * 042 R-562 (contracts/tool-answers.md): a failed `hallpass` call's reason, from the JSON answer the
+ * tool's result carries - `busy` `tab-in-flight` is a busy tab, `busy` `queue-timeout` a wait that ran
+ * out, `denied` the site's refusal (its consent card or rules); anything else, or text that is not
+ * such an answer, is `other`. Only the reason is read: nothing else of the answer is kept.
+ */
+export function failedStepReason(content: acp.ToolCallUpdate["content"]): ToolReason {
+  const text = (content ?? [])
+    .map((item) => (item.type === "content" && item.content.type === "text" ? item.content.text : ""))
+    .join("")
+    .trim();
+  // The answer itself, or (an adapter that wraps a tool's words) the one JSON object inside them.
+  const parse = (candidate: string): unknown => {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      return undefined;
+    }
+  };
+  const answer = parse(text) ?? parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+  if (!answer || typeof answer !== "object") return "other";
+  const { outcome, reason } = answer as { outcome?: unknown; reason?: unknown };
+  if (outcome === "busy" && reason === "queue-timeout") return "queue-timeout";
+  if (outcome === "busy" && reason === "tab-in-flight") return "tab-busy";
+  if (outcome === "denied") return "refused-by-site";
+  return "other";
+}
 
 export type ConversationDeps = {
   clock: Clock;
@@ -524,8 +448,6 @@ export type ConversationDeps = {
   spawnAgent?: (spec: AdapterLaunchSpec, cwd: string) => ChildProcess;
   /** S6 (T552, R-321/R-322): the browser connection handed to each agent run. None: no `mcpServers`. */
   browser?: ConversationBrowserAccess;
-  /** 027 R-419: the owner's extra MCP servers ticked for an agent, read once per run. None: no extras. */
-  extraServers?: (agent: ConversationAgent) => Promise<acp.McpServer[]>;
   log?: (code: string, detail?: string) => void;
   /** 023 R-369: what the key-name check reads; the machine's own by default. */
   userEnvironment?: UserEnvironmentPorts;
@@ -633,23 +555,14 @@ export class Conversation {
   private inertToken: string | undefined;
   /** R-322: this run's entry name, decided before `session/new` and kept for a mode reload. */
   private serverName: PanelServerName = PANEL_SERVER_NAME;
-  /** 027 R-419: this run's extra MCP servers, read when it started; every session request of the run carries them. */
-  private extraServersValue: acp.McpServer[] = [];
-  /** R-322: this run began with `session/new` and has not had its first message yet (RENAME_FIRST). */
-  private renamePending = false;
-  /** The broker's own `/rename` is in flight: what the agent says to it is not the owner's to see. */
-  private muted = false;
   private connection: acp.ClientConnection | undefined;
   private exited: Promise<never> | undefined;
   /** `starting`: closed for a restart (R-351) - the next run of the same conversation follows at once. */
   private closing: { target: "stopped" | "gone" | "starting" } | undefined;
   private turn: Turn | undefined;
-  private readonly cards = new Map<string, Card>();
-  /** 029: form questions waiting for the owner; they hold the conversation as cards do (R-437). */
+  /** 029: form questions waiting for the owner; they hold the conversation (R-437). */
   private readonly questions = new Map<string, HeldQuestion>();
   private cardCounter = 0;
-  /** R-317: "for this conversation" rules, memory only and not resumed. */
-  private readonly rules = new Set<string>();
   private readonly tools = new Map<string, ToolView>();
   /** R-353: this turn's announced actions by `toolCallId`, for a card whose request names only the id. */
   private readonly announced = new Map<string, Announced>();
@@ -669,12 +582,6 @@ export class Conversation {
    * mode and notice entries do not count: a new broker's resume has logged `starting` by then.
    */
   private contentShown = false;
-  /** R-322: where a shown replay is in the broker's own `/rename` exchange (`isRenameReplay`). */
-  private renameReplay: "off" | "first" | "reply" = "off";
-  /** The folder the agent runs in; a mode reload loads the session there again (T542a). */
-  private cwd: string | undefined;
-  /** T542a: a mode switch that reloads the session is in flight; nothing else is sent meanwhile. */
-  private reloading = false;
   /** A drift's `session/set_mode` back to the owner's mode, while it is in flight (R-316). */
   private modeReset: Promise<void> | undefined;
   private readonly outbox: ConversationEvent[] = [];
@@ -725,7 +632,7 @@ export class Conversation {
     readonly agent: ConversationAgent,
     private readonly deps: ConversationDeps,
   ) {
-    this.ownerModeId = agentModeId(agent, "strict");
+    this.ownerModeId = describeAgent(agent).agentMode;
     this.lastActivity = deps.clock.now();
   }
 
@@ -765,14 +672,14 @@ export class Conversation {
     return this.child !== undefined;
   }
 
-  /** 029 R-437: permission cards and form questions waiting for the owner. */
+  /** 029 R-437: form questions waiting for the owner (042 R-555: no permission card waits any more). */
   private get ownerWaits(): number {
-    return this.cards.size + this.questions.size;
+    return this.questions.size;
   }
 
   /** Idle for the cap: no turn and no card (data-model: only `idle` counts). */
   get evictable(): boolean {
-    return this.stateValue === "idle" && this.turn === undefined && this.ownerWaits === 0 && !this.reloading && !this.switching;
+    return this.stateValue === "idle" && this.turn === undefined && this.ownerWaits === 0 && !this.switching;
   }
 
   /** 025 R-406: the running agent's models and current values, once it reported them. */
@@ -804,23 +711,15 @@ export class Conversation {
       this.setState(request.resume ? "stopped" : "gone");
       return failure("consent-needed", "You withdrew the side-panel agent's access to this browser; the agent was not started.");
     }
-    // FR-289: every resume is strict; a first start is in the mode chosen before its first message
-    // (FR-361), a restart in its launch-time mode, and (D-021-16) a fixed-mode agent resumes in its own.
+    // 042 R-556: one launch shape per agent. `mode` is only the label the conversation keeps (one of
+    // 0.26 opens in the one shape whichever mode it was in); it changes nothing the agent is sent.
     const mode = request.mode ?? "strict";
     this.closing = undefined;
-    // A fresh start forgets the owner's "for this conversation" rules; so does any start into strict
-    // (security review 2026-11-05 S20): strict says edits and commands ask first, and a rule kept
-    // from the review mode would have the next one answered by the broker instead.
-    if (request.restart === undefined || mode === "strict") this.rules.clear();
     this.watchingMode = false;
-    this.reloading = false;
-    this.cwd = request.cwd;
     this.modeValue = mode;
-    this.ownerModeId = agentModeId(this.agent, mode);
+    this.ownerModeId = describeAgent(this.agent).agentMode;
     this.announced.clear();
     this.launchEnv = request.spec.env;
-    this.renamePending = false;
-    this.muted = false;
     this.inertToken = undefined;
     // 023 R-365: a new run, a new greeting to wait for (it may come before `session/new` answers).
     this.browserAttachedRun = false;
@@ -840,15 +739,6 @@ export class Conversation {
     const naming: Promise<PanelServerName> = (this.deps.browser?.serverName(this.agent) ?? Promise.resolve(PANEL_SERVER_NAME)).catch(
       (): PanelServerName => PANEL_SERVER_NAME,
     );
-    // 027 R-419: the extra servers, read once for this run while the agent initialises; an agent that
-    // takes no MCP servers (DeepSeek) gets none, and a list that cannot be read gives none.
-    const extras: Promise<acp.McpServer[]> =
-      this.deps.extraServers === undefined || !AGENT_ADAPTERS[this.agent].takesBrowserTools
-        ? Promise.resolve([])
-        : this.deps.extraServers(this.agent).catch((): acp.McpServer[] => {
-            this.deps.log?.("conversation.extra-servers-unreadable", this.conversationId);
-            return [];
-          });
 
     let child: ChildProcess;
     try {
@@ -907,7 +797,6 @@ export class Conversation {
       const promptCapabilities = init.agentCapabilities?.promptCapabilities;
       this.acceptsValue = { image: promptCapabilities?.image === true, context: promptCapabilities?.embeddedContext === true };
       this.serverName = await naming;
-      this.extraServersValue = await extras;
       const mcpServers = this.mcpServers();
       let modes: acp.SessionModeState | null | undefined;
       if (request.resume !== undefined && init.agentCapabilities?.loadSession !== true && init.agentCapabilities?.sessionCapabilities?.resume != null) {
@@ -916,7 +805,8 @@ export class Conversation {
         step = "session/resume";
         this.sessionId = request.resume;
         const resumed = await this.request(() =>
-          connection.agent.request("session/resume", { sessionId: request.resume!, cwd: request.cwd, mcpServers }),
+          // 042 R-557: a resume carries the lock as a new session and a load do.
+          connection.agent.request("session/resume", { sessionId: request.resume!, cwd: request.cwd, mcpServers, ...sessionMeta(this.agent) }),
         );
         await settle();
         if (!this.contentShown) this.replayNoneValue = true;
@@ -927,14 +817,13 @@ export class Conversation {
         if (init.agentCapabilities?.loadSession !== true) throw new Error("the agent cannot load a conversation");
         this.sessionId = request.resume;
         this.replay = this.contentShown ? "drop" : "show";
-        this.renameReplay = RENAME_FIRST[this.agent] ? "first" : "off";
-        // D-019-12: every resume starts strict, so it loads with the strict ask rules (Claude).
+        // 042 R-557: every load carries the lock, as every new session does (Claude Code).
         const loaded = await this.request(() =>
           connection.agent.request("session/load", {
             sessionId: request.resume!,
             cwd: request.cwd,
             mcpServers,
-            ...sessionMeta(this.agent, mode),
+            ...sessionMeta(this.agent),
           }),
         );
         await settle();
@@ -945,12 +834,11 @@ export class Conversation {
       } else {
         step = "session/new";
         const created = await this.request(() =>
-          connection.agent.request("session/new", { cwd: request.cwd, mcpServers, ...sessionMeta(this.agent, mode) }),
+          connection.agent.request("session/new", { cwd: request.cwd, mcpServers, ...sessionMeta(this.agent) }),
         );
         this.sessionId = created.sessionId;
         modes = created.modes;
         opened = created;
-        this.renamePending = RENAME_FIRST[this.agent];
       }
 
       // R-316 / FR-289: the agent's mode, set and confirmed, before anything of the owner's goes out.
@@ -986,8 +874,8 @@ export class Conversation {
             error: failure(
               "cannot-resume",
               unknownSession
-                ? `${AGENT_ADAPTERS[this.agent].label} no longer has this conversation.`
-                : `${AGENT_ADAPTERS[this.agent].label} could not continue this conversation: ${this.scrubbed(errorMessage(error))}`,
+                ? `${describeAgent(this.agent).label} no longer has this conversation.`
+                : `${describeAgent(this.agent).label} could not continue this conversation: ${this.scrubbed(errorMessage(error))}`,
             ).error,
           };
         }
@@ -995,7 +883,7 @@ export class Conversation {
         this.setState("gone");
       }
       if (error instanceof AgentExited && step !== "initialize" && step !== "session/new") {
-        return failure("agent-exited", `${AGENT_ADAPTERS[this.agent].label} ${this.scrubbed(error.message)} while starting.`);
+        return failure("agent-exited", `${describeAgent(this.agent).label} ${this.scrubbed(error.message)} while starting.`);
       }
       const failedAt = step === "initialize" || step === "session/set_mode" ? step : "session/new";
       const refused = startFailure(this.agent, failedAt, error, request.versions, this.runEnv());
@@ -1018,7 +906,7 @@ export class Conversation {
       await this.kill();
       return this.startCancelled();
     }
-    this.enqueue({ type: "mode", mode, ...(request.restart === undefined ? {} : { note: RESTART_NOTE[mode] }) });
+    this.enqueue({ type: "mode", mode });
     for (const notice of modelNotices) this.enqueue(notice);
     this.touch();
     this.setState("idle");
@@ -1234,7 +1122,6 @@ export class Conversation {
    * `model-refused` - in a notice and in the result.
    */
   async setModel(wanted: { model?: string; effort?: string }): Promise<CommandOutcome> {
-    if (this.reloading) return failure("busy", "The conversation is already changing its mode; try again in a moment.");
     if (this.switching) {
       if (this.switchQueue.length >= MODEL_SWITCH_QUEUE_MAX) {
         return failure("busy", "The conversation is already changing its model; try again in a moment.");
@@ -1350,7 +1237,7 @@ export class Conversation {
   }
 
   private get label(): string {
-    return AGENT_ADAPTERS[this.agent].label;
+    return describeAgent(this.agent).label;
   }
 
   /**
@@ -1361,7 +1248,7 @@ export class Conversation {
    */
   private checkBrowserTools(): void {
     if (this.browserNoticeSent || this.deps.browser === undefined) return;
-    const description = AGENT_ADAPTERS[this.agent];
+    const description = describeAgent(this.agent);
     if (!description.takesBrowserTools) {
       this.sayBrowserToolsMissing();
       return;
@@ -1381,7 +1268,7 @@ export class Conversation {
    * into Hallpass, and nothing of it goes to the broker log. Gives the variable's name when it said so.
    */
   private sayKeyOnlyInUserSettings(): Promise<string | undefined> {
-    if (this.keyNameChecked || (AGENT_ADAPTERS[this.agent] as AgentDescription).keyNameSource !== "hermes-config") return Promise.resolve(undefined);
+    if (this.keyNameChecked || describeAgent(this.agent).keyNameSource !== "hermes-config") return Promise.resolve(undefined);
     this.keyNameChecked = true;
     this.keyNameCheck = (async () => {
       const variable = await keyNameOnlyInUserSettings(this.runEnv(), this.deps.userEnvironment ?? defaultUserEnvironmentPorts).catch(
@@ -1405,7 +1292,7 @@ export class Conversation {
   private sayBrowserToolsMissing(): void {
     if (this.browserNoticeSent) return;
     this.browserNoticeSent = true;
-    this.enqueue({ type: "notice", code: "browser-tools-missing", agent: this.agent, text: BROWSER_TOOLS_MISSING[this.agent] });
+    this.enqueue({ type: "notice", code: "browser-tools-missing", agent: this.agent, text: agentHooks(this.agent).browserToolsMissing ?? `${describeAgent(this.agent).label} did not take Hallpass's browser tools.` });
   }
 
   private cancelBrowserCheck(): void {
@@ -1495,7 +1382,7 @@ export class Conversation {
   private scrubbed(text: string): string {
     return withoutEnvironmentValues(
       text,
-      withSecrets(this.runEnv(), { browserToken: this.browserToken ?? this.inertToken, servers: this.extraServersValue }),
+      withSecrets(this.runEnv(), { browserToken: this.browserToken ?? this.inertToken }),
     );
   }
 
@@ -1504,7 +1391,7 @@ export class Conversation {
     const browser = this.deps.browser;
     const token = this.browserToken ?? this.inertToken;
     const own = browser === undefined || token === undefined ? [] : browser.servers(this.conversationId, token, this.serverName);
-    return [...own, ...this.extraServersValue];
+    return own;
   }
 
   /** The run's token, handed to the worker again (a new relay's worker holds none); a revoked run has none. */
@@ -1560,7 +1447,7 @@ export class Conversation {
   private startCancelled(): StartOutcome {
     this.cancelRequested = false;
     this.setState("stopped", "start-cancelled");
-    return failure("start-cancelled", `You stopped ${AGENT_ADAPTERS[this.agent].label} while it was starting.`);
+    return failure("start-cancelled", `You stopped ${describeAgent(this.agent).label} while it was starting.`);
   }
 
   /** A request that fails as soon as the agent exits, rather than whenever the stream notices. */
@@ -1577,7 +1464,7 @@ export class Conversation {
     if (this.connection === undefined || this.sessionId === undefined || !this.live) {
       return failure("agent-exited", "The agent is not running.");
     }
-    if (this.stateValue !== "idle" || this.turn !== undefined || this.reloading || this.switching) {
+    if (this.stateValue !== "idle" || this.turn !== undefined || this.switching) {
       // T547 (G3): its own code, so the panel can say "wait or stop" rather than "the helper is gone".
       return failure("busy", "The agent is still answering; stop it or wait for the end of its turn.");
     }
@@ -1609,12 +1496,9 @@ export class Conversation {
     this.turn = turn;
     this.setState("running");
     const sessionId = this.sessionId!;
-    const blocks = promptBlocks(text, attachments);
+    const blocks = promptBlocks(text, attachments, this.acceptsValue !== undefined && !this.acceptsValue.context);
     const prompt = () => connection.agent.request("session/prompt", { sessionId, prompt: blocks });
-    // R-322: a new session's title first - the list's own title for it (data-model) - then the message.
-    const rename = this.renamePending ? `/rename ${titleOf(text) ?? NEW_TITLE}` : undefined;
-    this.renamePending = false;
-    (rename === undefined ? Promise.resolve() : this.renameFirst(connection, sessionId, rename))
+    Promise.resolve()
       .then((): Promise<acp.PromptResponse> => (turn.cancelled ? Promise.resolve({ stopReason: "cancelled" }) : prompt()))
       .then(
         async (response) => {
@@ -1658,224 +1542,11 @@ export class Conversation {
     return { ok: true };
   }
 
-  /**
-   * R-322 (T566): the broker's own `/rename <title>` as the session's first input, before the
-   * owner's first message, so the adapter starts no title thread with the owner's own servers. What
-   * the agent says to it is not shown. A refusal is logged and the message still goes (the
-   * conversation works; a title thread may then start the owner's servers, which pair on their own);
-   * an agent that is leaving fails the turn as any prompt would.
-   */
-  private async renameFirst(connection: acp.ClientConnection, sessionId: string, command: string): Promise<void> {
-    this.muted = true;
-    try {
-      await connection.agent.request("session/prompt", { sessionId, prompt: [{ type: "text", text: command }] });
-      await settle();
-    } catch (error) {
-      if (connection.signal.aborted) throw error;
-      this.deps.log?.("conversation.rename-failed", this.conversationId);
-    } finally {
-      this.muted = false;
-    }
-  }
-
   /** Stop the current turn: `session/cancel`, open cards closed as cancelled (FR-285). */
   stop(): CommandOutcome {
     if (this.turn === undefined) return { ok: true };
     this.turn.stopped = true;
     this.cancelTurn();
-    return { ok: true };
-  }
-
-  /**
-   * `answered`; `not-open` when the card was not open (already answered elsewhere, FR-288);
-   * `reject-only` when an allow answers a card whose action nobody described (R-353) - it stays open.
-   */
-  answer(requestId: string, answer: OwnerAnswer): AnswerResult {
-    const card = this.cards.get(requestId);
-    if (card === undefined) return "not-open";
-    if (card.rejectOnly && answer !== "reject") return "reject-only";
-    const wanted = answer === "reject" ? "reject_once" : "allow_once";
-    // R-317: only *once* options are ever sent. An adapter without an allow-once option is declined.
-    const once = card.options.find((option) => option.kind === wanted) ?? card.options.find((option) => option.kind === "reject_once");
-    if (once === undefined || once.kind !== wanted) {
-      this.enqueue({
-        type: "notice",
-        code: "no-once-option",
-        text: "The agent offered no one-time answer for this; Hallpass declined rather than answer for always.",
-      });
-    }
-    const allowed = once?.kind === "allow_once";
-    if (answer === "allow-conversation" && allowed && card.ruleKey !== undefined) this.rules.add(card.ruleKey);
-    if (!allowed) this.turn?.rejected.add(card.toolCallId);
-    this.closeCard(
-      card,
-      answer,
-      once === undefined ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId: once.optionId } },
-    );
-    return "answered";
-  }
-
-  /**
-   * R-351 (T664): whether a restart for a launch-time mode may begin now - only between turns: a
-   * running agent, idle, no turn, no card, no mode switch under way (refused `busy` as a reload is).
-   */
-  canRestart(): CommandOutcome {
-    if (this.reloading || this.switching) return failure("busy", "The conversation is already switching its mode; try again in a moment.");
-    if (this.connection === undefined || this.sessionId === undefined || !this.live || !this.watchingMode) {
-      return failure("agent-exited", "The agent is not running; it starts in strict mode when the conversation continues.");
-    }
-    if (this.stateValue !== "idle" || this.turn !== undefined || this.ownerWaits > 0 || this.modeReset !== undefined) {
-      return failure("busy", "The agent is still answering; stop it or wait for the end of its turn, then switch the mode.");
-    }
-    return { ok: true };
-  }
-
-  /**
-   * R-351 (T664): a mode fixed when Hermes starts (its tool set) changes by closing the agent and
-   * starting it again with the new launch settings, then continuing the same session with
-   * `session/load` (its replay is not shown again). The owner's "for this conversation" rules stay.
-   * A failed start leaves the conversation stopped; the next message resumes it strict (FR-289).
-   * DeepSeek is never restarted for a mode (D-021-16, FR-360): its resumed session keeps the mode of
-   * its `session/new`, so a change is refused `mode-fixed` here as well as in the pool.
-   */
-  async restart(
-    mode: ConversationMode,
-    launch: { spec: AdapterLaunchSpec; versions: StartFailureVersions; mayHandOut?: () => boolean },
-  ): Promise<CommandOutcome> {
-    if (this.modeFixedAgainst(mode)) return modeFixed(this.agent);
-    const ready = this.canRestart();
-    if (!ready.ok) return ready;
-    const sessionId = this.sessionId!;
-    const cwd = this.cwd!;
-    // Nothing else is sent meanwhile (`canSend` refuses `busy`).
-    this.reloading = true;
-    this.watchingMode = false;
-    await this.end("starting");
-    const started = await this.start({
-      cwd,
-      spec: launch.spec,
-      versions: launch.versions,
-      resume: sessionId,
-      mode,
-      restart: true,
-      // 025 R-403: the new run ends on the model this one had.
-      ...(this.modelChoice === undefined ? {} : { model: this.modelChoice }),
-      ...(launch.mayHandOut === undefined ? {} : { mayHandOut: launch.mayHandOut }),
-    });
-    return started.ok ? { ok: true } : { ok: false, error: started.error };
-  }
-
-  /**
-   * D-021-16 (FR-360): an agent that keeps its session's first mode (DeepSeek) refuses another one
-   * once it has a session or is starting - whoever asks, not only through the pool's own check.
-   */
-  private modeFixedAgainst(mode: ConversationMode): boolean {
-    return modeFixedOnceStarted(this.agent) && mode !== this.modeValue && (this.sessionId !== undefined || this.live);
-  }
-
-  async setMode(mode: ConversationMode): Promise<CommandOutcome> {
-    if (this.modeFixedAgainst(mode)) return modeFixed(this.agent);
-    const connection = this.connection;
-    if (this.reloading || this.switching) return failure("busy", "The conversation is already switching its mode or model; try again in a moment.");
-    if (connection === undefined || this.sessionId === undefined || !this.live || !this.watchingMode) {
-      return failure("agent-exited", "The agent is not running; it starts in strict mode when the conversation continues.");
-    }
-    // D-019-12: Claude's strict rules ride on the session itself, so changing its mode reloads it.
-    const hasRules = (which: ConversationMode) => sessionMeta(this.agent, which) !== undefined;
-    if (mode !== this.modeValue && hasRules(mode) !== hasRules(this.modeValue)) {
-      return this.reload(connection, this.sessionId, mode);
-    }
-    const targetId = agentModeId(this.agent, mode);
-    if (targetId === undefined) return failure("agent-version", "The agent has no mode Hallpass could set.");
-    const previous = { mode: this.modeValue, id: this.ownerModeId };
-    // Owner-caused: set before the request, so the agent's own echo of it is not drift.
-    this.modeValue = mode;
-    // S20: strict says edits and commands ask first; a rule from the review mode must not answer them.
-    if (mode === "strict") this.rules.clear();
-    this.ownerModeId = targetId;
-    try {
-      await this.request(() => connection.agent.request("session/set_mode", { sessionId: this.sessionId!, modeId: targetId }));
-    } catch (error) {
-      this.modeValue = previous.mode;
-      this.ownerModeId = previous.id;
-      return failure(
-        error instanceof AgentExited ? "agent-exited" : "agent-version",
-        `The agent did not change its mode: ${this.scrubbed(errorMessage(error))}`,
-      );
-    }
-    this.enqueue({ type: "mode", mode });
-    this.touch();
-    return { ok: true };
-  }
-
-  /**
-   * T542a / D-019-12: switch a Claude conversation's mode by loading its session again with (strict)
-   * or without (agent-review) the ask rules, then setting and confirming the mode before anything of
-   * the owner's goes out (R-316). Refused `busy` while a turn runs or a card is open: the reload
-   * replaces the agent's query under the turn, and a switch queued for the turn's end would change
-   * the mode at a moment the owner did not pick, with the panel showing the old one meanwhile. A
-   * failed reload leaves the agent's rules unknown, so it is stopped; the next message resumes it
-   * strict (FR-289).
-   */
-  private async reload(connection: acp.ClientConnection, sessionId: string, mode: ConversationMode): Promise<CommandOutcome> {
-    if (this.stateValue !== "idle" || this.turn !== undefined || this.ownerWaits > 0 || this.modeReset !== undefined) {
-      return failure("busy", "The agent is still answering; stop it or wait for the end of its turn, then switch the mode.");
-    }
-    const targetId = agentModeId(this.agent, mode);
-    if (targetId === undefined) return failure("agent-version", "The agent has no mode Hallpass could set.");
-    this.reloading = true;
-    this.cancelIdle();
-    this.watchingMode = false;
-    // 025 R-403: the reloaded session ends on the model it had.
-    const keep = this.modelChoice;
-    let modelNotices: ConversationEvent[] = [];
-    try {
-      // The agent replays the conversation on load; this broker already shows it.
-      this.replay = "drop";
-      const loaded = await this.request(() =>
-        connection.agent.request("session/load", {
-          sessionId,
-          cwd: this.cwd!,
-          // The same agent run: the same token (R-321).
-          mcpServers: this.mcpServers(),
-          ...sessionMeta(this.agent, mode),
-        }),
-      );
-      await settle();
-      this.replay = "off";
-      this.reportedModeId = undefined;
-      await this.request(() => connection.agent.request("session/set_mode", { sessionId, modeId: targetId }));
-      await settle();
-      if (this.reportedModeId !== undefined && this.reportedModeId !== targetId) {
-        throw new Error(`the agent reported "${this.reportedModeId}" after being set to "${targetId}"`);
-      }
-      modelNotices = await this.openModels(connection, sessionId, loaded, keep);
-    } catch (error) {
-      this.replay = "off";
-      this.reloading = false;
-      if (this.live && this.closing === undefined) {
-        this.enqueue({
-          type: "notice",
-          code: "mode-reload-failed",
-          text: shown(`Hallpass could not reload the conversation in the new mode (${this.scrubbed(errorMessage(error))}); the agent was stopped.`, 2048),
-        });
-        await this.close("stopped");
-      }
-      return failure(
-        error instanceof AgentExited ? "agent-exited" : "agent-version",
-        `The agent did not change its mode: ${this.scrubbed(errorMessage(error))}`,
-      );
-    }
-    this.reloading = false;
-    this.modeValue = mode;
-    // S20: strict says edits and commands ask first; a rule from the review mode must not answer them.
-    if (mode === "strict") this.rules.clear();
-    this.ownerModeId = targetId;
-    this.watchingMode = true;
-    this.enqueue({ type: "mode", mode, note: RELOAD_NOTE[mode] });
-    for (const notice of modelNotices) this.enqueue(notice);
-    this.touch();
-    this.armIdle();
     return { ok: true };
   }
 
@@ -1921,23 +1592,21 @@ export class Conversation {
     switch (update.sessionUpdate) {
       case "agent_message_chunk":
       case "user_message_chunk": {
-        if (this.replay === "drop" || this.muted) return;
+        if (this.replay === "drop") return;
         // Outside a replay the owner's words are the broker's own echo (`send`), not the agent's.
         if (update.sessionUpdate === "user_message_chunk" && this.replay !== "show") return;
         if (update.sessionUpdate === "user_message_chunk" && update.content.type === "image") {
           // 022 R-343: a picture of the owner's earlier message, shown as a chip without a thumbnail.
-          if (this.isRenameReplay(update.sessionUpdate, "")) return;
           this.enqueue({ type: "text", role: "owner", text: "", attachments: [REPLAYED_IMAGE] });
           return;
         }
         if (update.content.type !== "text") return;
-        if (this.replay === "show" && this.isRenameReplay(update.sessionUpdate, update.content.text)) return;
         this.enqueue({ type: "text", role: update.sessionUpdate === "agent_message_chunk" ? "agent" : "owner", text: update.content.text });
         return;
       }
       case "tool_call":
       case "tool_call_update": {
-        if (this.replay === "drop" || this.muted) return;
+        if (this.replay === "drop") return;
         // FR-285 / T537: after stop, nothing more of that turn's tools is shown.
         if (this.turn?.cancelled) return;
         this.announce(update);
@@ -1947,7 +1616,7 @@ export class Conversation {
       case "agent_thought_chunk": {
         // 023 R-371: that the agent thinks, once per live turn - never the thought itself.
         const turn = this.turn;
-        if (this.replay !== "off" || this.muted || turn === undefined || turn.cancelled || turn.thinkingSaid) return;
+        if (this.replay !== "off" || turn === undefined || turn.cancelled || turn.thinkingSaid) return;
         turn.thinkingSaid = true;
         this.enqueue({ type: "activity", activity: "thinking" });
         return;
@@ -1970,42 +1639,30 @@ export class Conversation {
     }
   }
 
-  /**
-   * R-322: in a shown replay of a Codex conversation, the broker's own `/rename <title>` - the agent's
-   * record begins with it, hidden while the conversation was live - and what the agent said to it.
-   * Narrow on purpose: only a first owner chunk that starts with `/rename `, and only the agent's text
-   * before the next owner chunk, so no later message of the owner's can be hidden.
-   */
-  private isRenameReplay(update: "agent_message_chunk" | "user_message_chunk", text: string): boolean {
-    if (this.renameReplay === "off") return false;
-    if (update === "user_message_chunk") {
-      if (this.renameReplay === "first" && text.startsWith("/rename ")) {
-        this.renameReplay = "reply";
-        return true;
-      }
-      this.renameReplay = "off";
-      return false;
-    }
-    if (this.renameReplay === "reply") return true;
-    this.renameReplay = "off";
-    return false;
-  }
-
-  private showTool(update: acp.ToolCallUpdate & { kind?: acp.ToolKind | null }, byRule?: true): void {
+  /** `refusedAs`: why the broker itself refused the action (R-555), kept for the row's later updates. */
+  private showTool(update: acp.ToolCallUpdate & { kind?: acp.ToolKind | null }, refusedAs?: ToolReason): void {
     const id = clip(update.toolCallId, 128);
     const known = this.tools.get(id);
     const mapped = update.status ? TOOL_STATUS[update.status] : undefined;
     const status =
       mapped === "failed" && this.turn?.rejected.has(update.toolCallId) ? "refused" : (mapped ?? known?.status ?? "pending");
+    const title = typeof update.title === "string" ? shown(update.title, 200) : (known?.title ?? "");
+    // R-562: a failed call of the session's own browser tools says why, from the tool's answer.
+    const reason =
+      refusedAs ??
+      known?.reason ??
+      (status === "failed" && requestedBrowserTool({ title: known?.title ?? update.title ?? null }, this.serverName) !== undefined
+        ? failedStepReason(update.content)
+        : undefined);
     const view: ToolView = {
       kind: update.kind ? toolKind(update.kind) : (known?.kind ?? "other"),
-      title: typeof update.title === "string" ? shown(update.title, 200) : (known?.title ?? ""),
+      title,
       inputSummary:
         update.rawInput !== undefined || update.locations
           ? shown(summarizeInput(update.rawInput, update.locations), 400)
           : (known?.inputSummary ?? ""),
       status,
-      ...(byRule || known?.byRule ? { byRule: true as const } : {}),
+      ...(reason === undefined ? {} : { reason }),
     };
     this.tools.set(id, view);
     this.enqueue({ type: "tool", toolCallId: id, ...view });
@@ -2027,61 +1684,29 @@ export class Conversation {
     const { toolCall, options } = params;
     // A request outside a live turn, or after the owner (or a drift) cancelled it, is answered cancelled.
     if (this.turn === undefined || this.turn.cancelled) return Promise.resolve({ outcome: { outcome: "cancelled" } });
-    const known = this.tools.get(clip(toolCall.toolCallId, 128));
+    const id = clip(toolCall.toolCallId, 128);
+    const known = this.tools.get(id);
     const announced = this.announced.get(toolCall.toolCallId);
     const kind = toolCall.kind ? toolKind(toolCall.kind) : (announced?.kind ?? known?.kind ?? "other");
     const title = toolCall.title ?? announced?.title ?? known?.title ?? "";
-    // R-353 / FR-353: the card's detail is the request's own, else the action announced with its id
-    // this turn (DeepSeek asks with the id alone). With neither, nobody knows what Allow would allow.
-    const requestDetail = permissionDetail(toolCall);
-    const detail = requestDetail.length > 0 ? requestDetail : (announced?.detail ?? "");
-    const rejectOnly =
-      !(typeof toolCall.title === "string" && toolCall.title.length > 0) &&
-      requestDetail.length === 0 &&
-      announced?.title === undefined &&
-      announced?.detail === undefined;
-    const sandboxGrant = this.agent === "codex" && isCodexSandboxPermissionsRequest(params);
-    if (sandboxGrant && this.modeValue === "strict") {
-      // R-317 / SC-135: a grant for the rest of the turn is not one action; Codex asks for each instead.
-      this.enqueue({ type: "notice", code: SANDBOX_PERMISSIONS_DECLINED, text: shown(permissionDetail(toolCall), 2048) });
-      const reject = options.find((option) => option.kind === "reject_once");
-      return Promise.resolve(
-        reject === undefined ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId: reject.optionId } },
-      );
+    // 042 R-555: a tool of this run's own `hallpass` server runs without a card - the browser's site
+    // gate is its consent, as on every other route. Only a *once* answer is ever sent (R-317).
+    const once = options.find((option) => option.kind === "allow_once");
+    const named = requestedBrowserTool({ title: toolCall.title ?? announced?.title ?? null, _meta: toolCall._meta }, this.serverName);
+    if (named !== undefined && once !== undefined) {
+      if (known === undefined) this.showTool({ ...toolCall, kind, title });
+      return Promise.resolve({ outcome: { outcome: "selected", optionId: once.optionId } });
     }
-    // R-353: a reject-only card is never answered by an "allow for this conversation" rule, nor makes one.
-    const ruleKey = sandboxGrant || rejectOnly ? undefined : permissionRuleKey({ kind, title, _meta: toolCall._meta });
-
-    if (ruleKey !== undefined && this.rules.has(ruleKey)) {
-      const once = options.find((option) => option.kind === "allow_once");
-      if (once !== undefined) {
-        // R-317: answered by the owner's rule, allow-once to the agent, listed as such.
-        this.showTool({ ...toolCall, kind, title }, true);
-        return Promise.resolve({ outcome: { outcome: "selected", optionId: once.optionId } });
-      }
-    }
-
-    const requestId = `perm-${++this.cardCounter}`;
-    return new Promise((resolve) => {
-      this.cards.set(requestId, { requestId, toolCallId: toolCall.toolCallId, ruleKey, options, rejectOnly, resolve });
-      this.enqueue({
-        type: "permission",
-        requestId,
-        toolCallId: clip(toolCall.toolCallId, 128),
-        kind,
-        title: shown(title, 200),
-        detail: shown(detail, 2048),
-        ...(rejectOnly ? { rejectOnly: true as const } : {}),
-      });
-      this.setState("waiting-for-owner");
-    });
-  }
-
-  private closeCard(card: Card, closure: Closure, response: acp.RequestPermissionResponse): void {
-    if (!this.cards.delete(card.requestId)) return;
-    this.enqueue({ type: "permission-closed", requestId: card.requestId, answer: closure });
-    card.resolve(response);
-    if (this.ownerWaits === 0 && this.stateValue === "waiting-for-owner") this.setState("running");
+    // Anything else - which a locked agent cannot ask for - is refused, so the panel stays fail-closed
+    // if a lock ever leaks. The log names the conversation and the kind, never what the action said.
+    this.deps.log?.("permission.non-browser", `${this.conversationId} ${kind}`);
+    this.turn.rejected.add(toolCall.toolCallId);
+    this.showTool({ ...toolCall, kind, title, status: "failed" }, "not-a-browser-tool");
+    // Only a *once* answer: with no reject-once option the request is cancelled, never answered "always".
+    const reject = options.find((option) => option.kind === "reject_once");
+    return Promise.resolve(
+      reject === undefined ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId: reject.optionId } },
+    );
   }
 
   /**
@@ -2158,7 +1783,7 @@ export class Conversation {
 
   /** R-316: the agent changed its own mode. Cancel what is pending, put the owner's mode back, say so. */
   private onDrift(modeId: string): void {
-    const label = this.modeValue === "strict" ? "strict mode" : "the agent's own review";
+    const label = this.modeValue === "strict" ? "strict mode" : "the mode Hallpass chose";
     if (this.turn !== undefined && !this.turn.cancelled) this.cancelTurn();
     this.enqueue({
       type: "mode",
@@ -2193,7 +1818,6 @@ export class Conversation {
     if (turn === undefined) return;
     turn.cancelled = true;
     // ACP: a client that cancels answers its open permission requests `cancelled`.
-    for (const card of [...this.cards.values()]) this.closeCard(card, "cancelled", { outcome: { outcome: "cancelled" } });
     for (const question of [...this.questions.values()]) this.closeQuestion(question, "cancelled", { action: "cancel" });
     const connection = this.connection;
     if (connection !== undefined && this.sessionId !== undefined) {
@@ -2208,7 +1832,6 @@ export class Conversation {
     if (turn.stopped) {
       this.enqueue({ type: "notice", code: "turn-stopped", text: "Stopped. Nothing more from that turn will run." });
     }
-    for (const card of [...this.cards.values()]) this.closeCard(card, "cancelled", { outcome: { outcome: "cancelled" } });
     for (const question of [...this.questions.values()]) this.closeQuestion(question, "cancelled", { action: "cancel" });
     this.touch();
     if (this.live && (this.stateValue === "running" || this.stateValue === "waiting-for-owner")) {
@@ -2235,7 +1858,6 @@ export class Conversation {
     this.dropQueuedSwitches();
     this.turn = undefined;
     this.announced.clear();
-    for (const card of [...this.cards.values()]) this.closeCard(card, "agent-exited", { outcome: { outcome: "cancelled" } });
     for (const question of [...this.questions.values()]) this.closeQuestion(question, "agent-exited", { action: "cancel" });
     const closing = this.closing;
     this.closing = undefined;
@@ -2249,7 +1871,7 @@ export class Conversation {
     this.enqueue({
       type: "notice",
       code: "agent-exited",
-      text: `${AGENT_ADAPTERS[this.agent].label} ended unexpectedly${code === null ? "" : ` (exit ${code})`}. Send a message to continue.`,
+      text: `${describeAgent(this.agent).label} ended unexpectedly${code === null ? "" : ` (exit ${code})`}. Send a message to continue.`,
     });
     this.deps.log?.("conversation.agent-exited", `${this.conversationId} ${code ?? "signal"}`);
     this.setState("crashed");
@@ -2442,16 +2064,11 @@ export function isModelUnreachable(text: string): boolean {
   return MODEL_UNREACHABLE.some((pattern) => pattern.test(text));
 }
 
-/** FR-355: where each agent keeps its model and key - its own configuration, never Hallpass. */
+/** FR-355: where each agent keeps its model and key - its own configuration, never Hallpass; 042: the host hook table says where, an entry with none is named by its label. */
 function modelSetupHint(agent: ConversationAgent): string {
-  const label = AGENT_ADAPTERS[agent].label;
-  const where: Record<ConversationAgent, string> = {
-    "claude-code": "Claude Code's own sign-in and model settings",
-    codex: "Codex's own sign-in and model settings",
-    hermes: "Hermes' own settings (run `hermes model` in a terminal; they live in %LOCALAPPDATA%\\hermes, or HERMES_HOME if set)",
-    deepseek: "DeepSeek's own settings or the environment variable it reads its key from",
-  };
-  return `${label} could not reach its model. Check ${where[agent]}; Hallpass never asks for or keeps a key.`;
+  const label = describeAgent(agent).label;
+  const where = agentHooks(agent).modelSettingsAt ?? `${label}'s own settings`;
+  return `${label} could not reach its model. Check ${where}; Hallpass never asks for or keeps a key.`;
 }
 
 export { withoutEnvironmentValues };
@@ -2486,7 +2103,7 @@ function startFailure(
  * never a value.
  */
 function keyEnvHint(agent: ConversationAgent, variable: string): string {
-  return `${variable} is set in your Windows user settings, but this browser started before it was, so ${AGENT_ADAPTERS[agent].label} did not get it. Quit the browser completely (also when it keeps running in the background), then open it again.`;
+  return `${variable} is set in your Windows user settings, but this browser started before it was, so ${describeAgent(agent).label} did not get it. Quit the browser completely (also when it keeps running in the background), then open it again.`;
 }
 
 /** R-319: a `session/load` refused for an unknown session marks the entry "cannot continue" (FR-304). */
@@ -2507,8 +2124,8 @@ export type ConversationPoolOptions = {
   brokerPid?: number;
   index: ConversationIndex;
   folders: FolderList;
-  /** 021 R-351: the launch for a panel mode (default strict) - a launch-time agent starts differently per mode. */
-  resolveLaunch: (agent: ConversationAgent, mode?: ConversationMode) => Promise<LaunchResolution>;
+  /** 042 R-556: the agent's one launch shape; R-554: a retired agent is refused `agent-retired` before any lookup. */
+  resolveLaunch: (agent: ConversationAgent) => Promise<LaunchResolution>;
   onEvent: (payload: ConversationEventPayload) => void;
   /** Something the overview shows changed (a state, the list). */
   onChange?: () => void;
@@ -2521,8 +2138,6 @@ export type ConversationPoolOptions = {
   spawnAgent?: (spec: AdapterLaunchSpec, cwd: string) => ChildProcess;
   /** S6 (T552): each agent run's browser token and `hallpass` entry (`browser-token.ts`). */
   browser?: ConversationBrowserAccess;
-  /** 027 R-419: the owner's extra MCP servers for an agent's run (`panel-mcp-servers.ts`). */
-  extraServers?: (agent: ConversationAgent) => Promise<acp.McpServer[]>;
   folderExists?: (path: string) => Promise<boolean>;
   newConversationId?: () => string;
   log?: (code: string, detail?: string) => void;
@@ -2616,12 +2231,13 @@ export class ConversationPool {
     model?: ConversationModelWant,
   ): Promise<CommandOutcome<{ conversationId: string }>> {
     if (this.shuttingDown) return failure("broker-unavailable", "Hallpass is shutting down.");
+    if (isRetired(agent)) return retired();
     const mayHandOut = this.noWithdrawalSinceNow();
     if (folder.kind === "project") {
       if (!(await this.options.folders.has(folder.path))) return failure("folder-missing", "That folder is not in your folder list.");
       if (!(await this.folderExists(folder.path))) return failure("folder-missing", `The folder ${folder.path} does not exist any more.`);
     }
-    const launch = await this.options.resolveLaunch(agent, mode);
+    const launch = await this.options.resolveLaunch(agent);
     if (!launch.ok) return launch;
 
     const conversationId = (this.options.newConversationId ?? randomUUID)();
@@ -2743,13 +2359,13 @@ export class ConversationPool {
     if (withAttachments) {
       const accepts = conversation.accepts;
       if (accepts !== undefined && !accepts.image && kinds.includes("image")) {
-        return refuse(failure("attachment-not-accepted", `${AGENT_ADAPTERS[conversation.agent].label} does not take pictures.`));
+        return refuse(failure("attachment-not-accepted", `${describeAgent(conversation.agent).label} does not take pictures.`));
       }
       const can = conversation.canSend();
       if (!can.ok) return refuse(can);
       if (store === undefined) return refuse(unknownAttachment());
-      // 023 R-366 (D-023-3): an agent that takes no page context gets the tab as a text file, not a refusal.
-      const taken = await store.take(attachmentIds, { tabAsFile: accepts !== undefined && !accepts.context });
+      // 042 R-568: an agent that takes no page context gets the tab as text, a file its text - not a refusal, not a path.
+      const taken = await store.take(attachmentIds);
       if (!taken.ok) return taken;
       ready = taken.value;
     }
@@ -2820,16 +2436,16 @@ export class ConversationPool {
     return conversation.stop();
   }
 
-  async answer(conversationId: string, requestId: string, answer: OwnerAnswer): Promise<CommandOutcome> {
+  /**
+   * An old panel's answer to a permission card. 042 R-555: the broker answers every permission request
+   * itself and opens no card, so no card is open - which, as for a card answered in another panel
+   * (FR-288), is no error. Nothing is sent to the agent.
+   */
+  async answer(conversationId: string, _requestId: string, _answer: OwnerAnswer): Promise<CommandOutcome> {
     const conversation = this.conversations.get(conversationId);
     if (conversation === undefined && !(await this.known(conversationId))) return unknown();
     if (conversation === undefined || !conversation.live) {
       return failure("agent-exited", "The agent that asked is no longer running.");
-    }
-    // Not open any more (answered in another panel, FR-288) is not an error: the card is gone either way.
-    if (conversation.answer(requestId, answer) === "reject-only") {
-      // R-353: the panel offered only Reject; an allow here is a command the card never offered.
-      return failure("invalid-command", "Hallpass cannot tell what this action is, so it can only be rejected.");
     }
     return { ok: true };
   }
@@ -2848,41 +2464,14 @@ export class ConversationPool {
   }
 
   /**
-   * `mayRestart`: the consent (FR-299), asked before a launch-time mode change starts a new agent run
-   * (R-351) - that run is minted a browser token like any start or resume.
+   * 042 R-556: a conversation has one mode, the one it started with, for good. An older panel's mode
+   * change is refused `mode-fixed` - running, starting or stopped - and nothing is sent to the agent.
    */
-  async setMode(conversationId: string, mode: ConversationMode, mayRestart?: ResumeGate): Promise<CommandOutcome> {
-    const conversation = this.conversations.get(conversationId);
-    const entry = conversation?.live ? undefined : await this.options.index.get(conversationId);
-    if (conversation === undefined && entry === undefined) return unknown();
-    const agent = conversation?.agent ?? entry!.agent;
-    if (modeFixedOnceStarted(agent)) {
-      // D-021-16: running, starting or stopped - its session has (or is getting) its mode for good;
-      // a first start not spawned yet has no entry, and its mode is the one it carries (FR-361).
-      const current = conversation?.live ? conversation.mode : (entry?.mode ?? this.firstStarts.get(conversationId)?.mode);
-      return mode === current ? { ok: true } : modeFixed(agent);
+  async setMode(conversationId: string, _mode: ConversationMode): Promise<CommandOutcome> {
+    if (!this.conversations.has(conversationId) && !this.firstStarts.has(conversationId) && !(await this.known(conversationId))) {
+      return unknown();
     }
-    if (conversation === undefined || !conversation.live) {
-      return failure("agent-exited", "The agent is not running; it starts in strict mode when the conversation continues.");
-    }
-    if (restartsForMode(conversation.agent, conversation.mode, mode)) {
-      const restarted = await this.restart(conversation, mode, mayRestart);
-      if (restarted.ok) await this.afterModeOpening(conversation, { mode, lastUsedAt: this.iso() });
-      this.options.onChange?.();
-      return restarted;
-    }
-    const changed = await conversation.setMode(mode);
-    if (changed.ok) await this.afterModeOpening(conversation, { mode });
-    return changed;
-  }
-
-  /** 025 R-403 / R-404: a reload or restart for a mode opened the session again - the entry keeps what the agent reports. */
-  private async afterModeOpening(conversation: Conversation, fields: Pick<ConversationEntry, "mode"> & Partial<Pick<ConversationEntry, "lastUsedAt">>): Promise<void> {
-    await this.recordModels(conversation, "continued", false);
-    await this.update(conversation.conversationId, (entry) => {
-      const reported = openedModel(conversation, entry.model);
-      return { ...entry, ...fields, ...(reported === undefined ? {} : { model: reported }) };
-    });
+    return failure("mode-fixed", "Side-panel conversations no longer have modes to choose from; this one keeps the one it has.");
   }
 
   /**
@@ -2909,6 +2498,8 @@ export class ConversationPool {
     }
     const entry = await this.options.index.get(conversationId);
     if (entry === undefined && conversation === undefined) return unknown();
+    // 042 R-554: a retired agent's conversation does not continue, so nothing is kept for when it would.
+    if (entry !== undefined && isRetired(entry.agent)) return retired();
     const model = wanted.model ?? entry?.model?.model;
     if (entry !== undefined && model !== undefined && !this.foreign(entry)) {
       // An effort the agent does not offer with that model is dropped when it continues (R-403).
@@ -3085,25 +2676,6 @@ export class ConversationPool {
     }
   }
 
-  /**
-   * R-351 (T664): checked between turns before anything is asked, then the consent and the mode's
-   * launch (Hermes' managed layer written); the conversation checks again before it closes the agent.
-   */
-  private async restart(conversation: Conversation, mode: ConversationMode, mayRestart?: ResumeGate): Promise<CommandOutcome> {
-    const ready = conversation.canRestart();
-    if (!ready.ok) return ready;
-    const mayHandOut = this.noWithdrawalSinceNow();
-    if (mayRestart !== undefined) {
-      const allowed = await mayRestart();
-      if (!allowed.ok) return allowed;
-    }
-    const launch = await this.options.resolveLaunch(conversation.agent, mode);
-    if (!launch.ok) return launch;
-    const restarted = await conversation.restart(mode, { spec: launch.spec, versions: launch.versions, mayHandOut });
-    if (restarted.ok) this.noteAccepts(conversation);
-    return restarted;
-  }
-
   /** 022 R-344: the agent's answer at this start, remembered as its last seen; the overview follows. */
   private noteAccepts(conversation: Conversation): void {
     if (conversation.accepts !== undefined) this.lastAccepts.set(conversation.agent, conversation.accepts);
@@ -3124,7 +2696,6 @@ export class ConversationPool {
       ...(this.options.modelSetBoundMs === undefined ? {} : { modelSetBoundMs: this.options.modelSetBoundMs }),
       ...(this.options.spawnAgent === undefined ? {} : { spawnAgent: this.options.spawnAgent }),
       ...(this.options.browser === undefined ? {} : { browser: this.options.browser }),
-      ...(this.options.extraServers === undefined ? {} : { extraServers: this.options.extraServers }),
       ...(this.options.log === undefined ? {} : { log: this.options.log }),
       ...(this.options.userEnvironment === undefined ? {} : { userEnvironment: this.options.userEnvironment }),
     });
@@ -3161,6 +2732,8 @@ export class ConversationPool {
     const mayHandOut = this.noWithdrawalSinceNow();
     const entry = await this.options.index.get(conversationId);
     if (entry === undefined) return unknown();
+    // 042 R-554: a retired agent's conversation is read-only - nothing is looked up, asked or launched.
+    if (isRetired(entry.agent)) return retired();
     if (this.foreign(entry)) return inUseElsewhere();
     if (!entry.resumable) return failure("cannot-resume", "The agent can no longer continue this conversation.");
     // A resume starts an agent run and mints it a browser token: the same consent as a start.
@@ -3177,9 +2750,9 @@ export class ConversationPool {
           : `The folder ${cwd} does not exist any more, so this conversation cannot continue.`,
       );
     }
-    // FR-289: every resume starts strict - except (D-021-16) an agent whose session keeps its first mode.
-    const mode: ConversationMode = modeFixedOnceStarted(entry.agent) ? entry.mode : "strict";
-    const launch = await this.options.resolveLaunch(entry.agent, mode);
+    // 042 R-556: the conversation keeps its stored mode label; the launch is the agent's one shape.
+    const mode: ConversationMode = entry.mode;
+    const launch = await this.options.resolveLaunch(entry.agent);
     if (!launch.ok) return launch;
     const existing = this.conversations.get(conversationId);
     const created = existing ?? this.create(conversationId, entry.agent);
@@ -3367,5 +2940,8 @@ const unknown = (): { ok: false; error: ConversationError } =>
   failure("not-found", "This conversation is not in the list any more.");
 const inUseElsewhere = (): { ok: false; error: ConversationError } =>
   failure("in-use-elsewhere", "This conversation is running in another browser.");
+/** 042 R-554: the agent left the side panel; its conversations stay listed and never start again. */
+const retired = (): { ok: false; error: ConversationError } =>
+  failure("agent-retired", "This agent is no longer offered in the side panel; this conversation cannot be continued.");
 const unknownAttachment = (): { ok: false; error: ConversationError } =>
   failure("attachment-unknown", "An attachment of this message is no longer held; add it again.");

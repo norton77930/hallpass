@@ -2,7 +2,7 @@ import { forwardRef, useId, type ReactElement, type Ref } from "react";
 import { AGENT_VERSION_RETRY_BOUND_MS, type ConversationAgent, type ConversationAgentAvailability } from "@hallpass/contracts";
 import {
   AGENT_DOWNLOAD_MINUTES,
-  DOWNLOAD_SIZE,
+  downloadSizeOf,
   agentState,
   agentWarnings,
   canBeDefault,
@@ -13,6 +13,7 @@ import {
   type AgentState,
   type ToolsStatus,
 } from "../agent-model.js";
+import { signInStepOf } from "../../agent-entries.js";
 import { useSettings } from "../context.js";
 import { Avatar, Mark, Switch, type MarkKind } from "../parts.js";
 import { AgentTest } from "./AgentTest.js";
@@ -24,6 +25,8 @@ const STATE_BADGE: Record<AgentState, string> = {
   needsDownload: "action",
   downloading: "busy",
   notInstalled: "off",
+  needsSignIn: "action",
+  checking: "busy",
 };
 
 /** The tools status of the card's check row and of the Browser tools table: one mark and one message each. */
@@ -185,15 +188,15 @@ function Notes(props: {
   warnings: ReturnType<typeof agentWarnings>;
 }): ReactElement | null {
   const { agent, entry, kind } = props;
-  const { t, nameOf } = useSettings();
+  const { t, nameOf, locale } = useSettings();
   const name = nameOf(agent);
   const infos: string[] = [];
   const bad: string[] = [];
   if (kind === "needsDownload" && props.enabled) {
     infos.push(
       downloadKind(agent) === "helper"
-        ? t("settings.note.helperWhy", { agent: name, size: DOWNLOAD_SIZE[agent] ?? "" })
-        : t("settings.note.notInstalled", { size: DOWNLOAD_SIZE[agent] ?? "", estimate: AGENT_DOWNLOAD_MINUTES }),
+        ? t("settings.note.helperWhy", { agent: name, size: downloadSizeOf(agent) ?? "" })
+        : t("settings.note.notInstalled", { size: downloadSizeOf(agent) ?? "", estimate: AGENT_DOWNLOAD_MINUTES }),
     );
   }
   if (kind === "needsDownload") {
@@ -214,6 +217,15 @@ function Notes(props: {
     } else {
       infos.push(t("settings.note.programMissing", { agent: name }));
     }
+  }
+  // 042: still being checked - a slow `--version` says why (the broker asked it again in the background).
+  if (kind === "checking" && props.enabled && entry.versionTimedOut === true) {
+    infos.push(t("settings.warning.versionTimedOut", { agent: name }));
+  }
+  // 042 R-559, FR-593: the entry's own step, the text the side panel's cards give for the same state.
+  if (kind === "needsSignIn") {
+    const step = signInStepOf(agent, locale);
+    if (step !== undefined) infos.push(step);
   }
   if (infos.length === 0 && bad.length === 0 && props.warnings.length === 0) return null;
   return (
@@ -244,13 +256,14 @@ function Notes(props: {
 function Checks(props: { agent: ConversationAgent; entry: ConversationAgentAvailability; kind: AgentState }): ReactElement {
   const { agent, entry, kind } = props;
   const { t } = useSettings();
-  const ready = isReadyState(kind);
+  // A program that needs sign-in is there; only what it is signed in to is missing.
+  const ready = isReadyState(kind) || kind === "needsSignIn";
   const version: { mark: MarkKind; text: string } = entry.version === undefined ? { mark: "muted", text: "—" } : { mark: "ok", text: entry.version };
 
   let prereq: { mark: MarkKind; text: string };
-  if (agent === "deepseek") {
+  if (downloadKind(agent) === "agent") {
     prereq = ready ? { mark: "ok", text: t("settings.check.nothingNeeded") } : { mark: "muted", text: t("settings.check.afterDownload") };
-  } else if (agent === "hermes") {
+  } else if (installedByOwner(agent)) {
     const git = entry.setupSteps?.find((step) => step.step === "git")?.found;
     prereq =
       git === true
@@ -277,8 +290,9 @@ function Checks(props: { agent: ConversationAgent; entry: ConversationAgentAvail
   const tools = TOOLS_STATUS_VIEW[toolsStatus(entry)];
   const chips: Array<[string, boolean | undefined]> = [
     [t("settings.attach.images"), entry.accepts?.image],
-    [t("settings.attach.tab"), entry.accepts?.context],
-    [t("settings.attach.files"), entry.accepts?.context],
+    // 042 R-568: Hallpass puts a tab's text, and a text file's, into the prompt itself, so neither depends on what the agent takes.
+    [t("settings.attach.tab"), true],
+    [t("settings.attach.files"), true],
   ];
 
   return (
@@ -426,13 +440,13 @@ function PrimaryAction(props: {
           {retry
             ? t("settings.action.tryAgain")
             : downloadKind(agent) === "helper"
-              ? t("settings.action.downloadHelper", { size: DOWNLOAD_SIZE[agent] ?? "" })
-              : t("settings.action.downloadAgent", { size: DOWNLOAD_SIZE[agent] ?? "" })}
+              ? t("settings.action.downloadHelper", { size: downloadSizeOf(agent) ?? "" })
+              : t("settings.action.downloadAgent", { size: downloadSizeOf(agent) ?? "" })}
         </button>
         {installedByOwner(agent) ? checkAgain : null}
       </>
     );
   }
-  if (installedByOwner(agent) || kind === "notInstalled") return checkAgain;
+  if (installedByOwner(agent) || kind === "notInstalled" || kind === "needsSignIn") return checkAgain;
   return null;
 }

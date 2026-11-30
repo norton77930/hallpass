@@ -200,6 +200,23 @@ describe("fake ACP agent (T521)", () => {
     expect(answers.map((line) => line.optionKind)).toEqual(["allow_once", "allow_once"]);
   });
 
+  it("mcp-par: announces two different hallpass calls at once, the first one first (042 T1176)", async () => {
+    const log = join(dir, "log.jsonl");
+    const agent = start({ FAKE_ACP_LOG: log });
+    await init(agent);
+    // No hallpass server is handed over, so each call ends as an error: what is pinned is the pair - the
+    // order they were announced in and that each is a call of its own - not what the browser answers.
+    const session = await newSession(agent);
+
+    await say(agent, session.sessionId, 'mcp-par:get_page_text:{"tabId":7};find:{"tabId":7,"query":"Safe"}');
+    expect(agent.updates.flatMap((update) => (update.sessionUpdate === "tool_call" ? [update.title] : []))).toEqual([
+      "hallpass - get_page_text (MCP)",
+      "hallpass - find (MCP)",
+    ]);
+    expect(chunkText(agent.updates).map((text) => text.split(":").slice(0, 3).join(":")).sort()).toEqual(["mcp:find:error", "mcp:get_page_text:error"]);
+    expect(logLines(log).filter((line) => line.event === "mcp-call").map((line) => line.tool).sort()).toEqual(["find", "get_page_text"]);
+  });
+
   it("emits a mode drift of its own mid-turn", async () => {
     const agent = start();
     await init(agent);

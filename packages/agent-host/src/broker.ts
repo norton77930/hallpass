@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, renameSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -10,9 +9,7 @@ import {
   agentLinkFrameSchema,
   type AgentTestResult,
   type ConversationAgent,
-  type PanelMcpServer,
 } from "@hallpass/contracts";
-import type * as acp from "@agentclientprotocol/sdk";
 import { dialRelay, isProcessAlive, type BridgeRecord, type RelayDial } from "./bridge-link.js";
 import { browserRecordPath, inspectBrowserRecord } from "./browser-record.js";
 import { removeOwnBrokerSidecar, removeOwnBrokerSidecarSync } from "./broker-launch.js";
@@ -20,15 +17,6 @@ import { createAgentTestRunner } from "./broker/agent-test.js";
 import { checkAgentReadiness, defaultAgentPorts, type ReadinessAttempt } from "./broker/agents.js";
 import { watchBrowserProcess } from "./broker/browser-process.js";
 import { createBrowserAccess } from "./broker/browser-token.js";
-import { codexConfigPath } from "./broker/codex-config.js";
-import {
-  checkPanelMcpServer,
-  codexSkippedNames,
-  readPanelMcpServers,
-  removePanelMcpServer,
-  savePanelMcpServer,
-  sessionServersFor,
-} from "./broker/panel-mcp-servers.js";
 import { createAgentLauncher, createCommandHandler, fileConsentStore, type CommandHandler, type ReadinessResult } from "./broker/commands.js";
 import { createFolderActions, fileFolderList, folderListPath } from "./broker/folders.js";
 import { conversationIndexPath, fileConversationIndex } from "./broker/index-store.js";
@@ -210,8 +198,7 @@ async function main(): Promise<void> {
   });
   const folders = fileFolderList({ path: folderListPath(dataDir), log });
   const folderActions = createFolderActions({ folders, log });
-  // SC-135: the Codex app-server shim, beside this file in both layouts (`dist/` and the flat `host/`).
-  const ports = defaultAgentPorts(fileURLToPath(new URL("./codex-app-server-shim.js", import.meta.url)));
+  const ports = defaultAgentPorts();
   const testMode = readBrokerTestOverrides(process.env);
   for (const code of testMode.codes) log(code);
   const testAgent = testMode.agent;
@@ -244,16 +231,6 @@ async function main(): Promise<void> {
     return "missing-component";
   };
   let handler: CommandHandler | undefined;
-  const ownerCodexConfig = codexConfigPath(process.env);
-  /** 027 R-420: the owner's Codex config, read-only, for the names Codex is not handed. */
-  const codexSkipped = async (servers: readonly PanelMcpServer[]): Promise<ReadonlySet<string>> =>
-    codexSkippedNames(servers, ownerCodexConfig === undefined ? undefined : await readFile(ownerCodexConfig, "utf8").catch(() => undefined));
-  /** 027 R-419: what a side-panel run of `agent` is handed besides the browser entry; an unreadable list gives none. */
-  const extraServers = async (agent: ConversationAgent): Promise<acp.McpServer[]> => {
-    const list = await readPanelMcpServers(dataDir);
-    if (list.servers.length === 0) return [];
-    return sessionServersFor(agent, list.servers, process.env, agent === "codex" ? await codexSkipped(list.servers) : new Set());
-  };
   const pool = new ConversationPool({
     dataDir,
     browserRunId,
@@ -279,11 +256,7 @@ async function main(): Promise<void> {
       browserId,
       launch: { command: process.execPath, args: [fileURLToPath(new URL("./mcp-server.js", import.meta.url))] },
       send,
-      // T566 (R-322): read-only, for whether the owner's own Codex `hallpass` can be merged over.
-      ...(ownerCodexConfig === undefined ? {} : { codexConfigPath: ownerCodexConfig }),
     }),
-    // 027 R-419: the owner's extra MCP servers, read once per run.
-    extraServers,
     log,
     ...(testMode.idleMs === undefined ? {} : { idleMs: testMode.idleMs }),
     ...(testMode.modelSetBoundMs === undefined ? {} : { modelSetBoundMs: testMode.modelSetBoundMs }),
@@ -291,7 +264,7 @@ async function main(): Promise<void> {
   // 024 R-379 (T767): Tests run beside the pool, never in it - no cap, no index entry, no browser token.
   const tests = createAgentTestRunner({
     dataDir,
-    resolveLaunch: (agent, mode) => launcher.resolveLaunch(agent, mode),
+    resolveLaunch: (agent) => launcher.resolveLaunch(agent),
     browserTools: testBrowserTools,
     spawnAgent: (spec, cwd) => {
       const child = spawnAgentProcess(spec, cwd);
@@ -313,15 +286,6 @@ async function main(): Promise<void> {
     // 024 R-375 / R-377: install state, last test and the install lock, shared with other browsers' brokers.
     shared: { dataDir, browserId, pid: process.pid },
     tests,
-    // 027: the extra MCP servers' list, the environment they read (set / not set only) and the Check.
-    mcpServers: {
-      env: process.env,
-      read: () => readPanelMcpServers(dataDir),
-      save: (server, previousName) => savePanelMcpServer(dataDir, server, previousName),
-      remove: (name) => removePanelMcpServer(dataDir, name),
-      check: (server) => checkPanelMcpServer(server, process.env),
-      codexSkipped,
-    },
     // 026 D-026-2: read for every overview, written only on the settings page's install-skill.
     skills: {
       read: () => readSkillStates(skillEnv),

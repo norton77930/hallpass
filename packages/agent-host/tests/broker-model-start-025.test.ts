@@ -180,23 +180,14 @@ describe("T805 the chosen model before the first message", () => {
     expect((await h.models.read()).hermes?.offer.source).toBe("models");
   });
 
-  it("DeepSeek's grouped values go back byte for byte, with no effort and no mode request", async () => {
-    h = await poolHarness({ env: { FAKE_ACP_MODELS: "config-no-effort" } });
-    const value = JSON.stringify(["zenith", "model-three"]);
-    const id = await startWith(h, "deepseek", { model: value });
-    expect(methods(await h.requests())).toEqual(["initialize", "session/new", "session/set_config_option"]);
-    expect(sets(await h.requests())).toEqual([expect.objectContaining({ configId: "model", value })]);
-    expect((await h.index.get(id))?.model).toEqual({ model: value });
-  });
-
   it("an agent that reports no models: nothing is sent, the view has no models, the store keeps an empty offer", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "none" } });
-    const id = await startWith(h, "codex", { model: "model-alpha" });
+    const id = await startWith(h, "claude-code", { model: "model-alpha" });
     expect(methods(await h.requests())).toEqual(["initialize", "session/new", "session/set_mode"]);
     const view = await viewOf(h, id);
     expect(view.models).toBeUndefined();
     expect((await h.index.get(id))?.model).toBeUndefined();
-    expect((await h.models.read()).codex?.offer).toEqual({ source: "models", models: [], efforts: [] });
+    expect((await h.models.read())["claude-code"]?.offer).toEqual({ source: "models", models: [], efforts: [] });
     expect(h.rec.of(id).some((entry) => entry.event.type === "notice")).toBe(false);
   });
 });

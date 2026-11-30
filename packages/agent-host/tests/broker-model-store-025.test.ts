@@ -149,8 +149,8 @@ describe("T819 what the pool writes to agent-models.json", () => {
   it("an agent that reports none is recorded with an empty offer (no chip)", { timeout: 60_000 }, async () => {
     const harness = await poolHarness({ env: { FAKE_ACP_MODELS: "none" }, models: fileModelStore({ path }) });
     harnesses.push(harness);
-    await start(harness, "codex", { model: "model-alpha" });
-    expect((await onDisk()).agents).toEqual({ codex: { offer: { source: "models", models: [], efforts: [] }, seenAt: expect.any(String) } });
+    await start(harness, "claude-code", { model: "model-alpha" });
+    expect((await onDisk()).agents).toEqual({ "claude-code": { offer: { source: "models", models: [], efforts: [] }, seenAt: expect.any(String) } });
   });
 
   it("two brokers on one file keep both agents", { timeout: 60_000 }, async () => {

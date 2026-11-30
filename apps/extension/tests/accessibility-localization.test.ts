@@ -1,3 +1,4 @@
+import { CONVERSATION_ERROR_CODES } from "@hallpass/contracts";
 import { describe, expect, it } from "vitest";
 import { FALLBACK_LOCALE, lookup, lookupSafety, renderInertText, selectLocale } from "../src/locales/catalog.js";
 import { messages as en } from "../src/locales/en-US.js";
@@ -17,6 +18,16 @@ describe("T079 accessibility localization", () => {
     expect(FALLBACK_LOCALE).toBe("en-US");
     expect(lookup("workspace.title", "xx-XX")).not.toBe("workspace.title");
     expect(lookupSafety("missing.safety.key", "zh-TW").ok).toBe(false);
+  });
+
+  // 042 review: a code without its own key would show the fallback ("Assistant"), so look in each
+  // catalog itself rather than through `lookup`.
+  it.each(CONVERSATION_ERROR_CODES)("words the conversation error code %s in both locales", (code) => {
+    const key = `conversation.error.${code}`;
+    expect(Object.hasOwn(en, key), `en-US ${key}`).toBe(true);
+    expect(Object.hasOwn(zh, key), `zh-TW ${key}`).toBe(true);
+    expect((en as Record<string, string>)[key]?.trim()).toBeTruthy();
+    expect((zh as Record<string, string>)[key]?.trim()).toBeTruthy();
   });
 
   it("renders hostile remote text as inert", () => {

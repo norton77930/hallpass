@@ -4,7 +4,7 @@ import { settingsStateSchema, type SettingsState } from "@hallpass/contracts";
  * 024: the data of prototype A (`.scratch/024/prototype/a.html`, its `S = {...}`) as a settings
  * projection, so the visual gates and the UI tests read the same picture.
  *
- * - Claude Code: ready, 2.1.4. Codex: its program is found, the helper is not (Needs a download).
+ * - Claude Code: ready, 2.1.4. Usher: ready, 0.1.0. Codex: its program is found, the helper is not (Needs a download).
  * - Hermes: ready, installed by the owner, two warnings (no MCP component; the key variable is set in
  *   Windows but this browser started before it was).
  * - DeepSeek: downloading, 42 %.
@@ -53,6 +53,14 @@ export function prototypeAState(now: Date = new Date()): SettingsState {
         checkedAt,
       },
       {
+        agent: "usher",
+        availability: "ready",
+        version: "0.1.0",
+        accepts: { image: false, context: false },
+        browserTools: "available",
+        checkedAt,
+      },
+      {
         agent: "codex",
         availability: "needs-install",
         version: "0.48.0",
@@ -92,7 +100,7 @@ export function prototypeAState(now: Date = new Date()): SettingsState {
       },
     ],
     choices: {
-      enabled: { "claude-code": true, codex: true, hermes: true, deepseek: true },
+      enabled: { "claude-code": true, usher: true, codex: true, hermes: true, deepseek: true },
       default: "claude-code",
     },
   };

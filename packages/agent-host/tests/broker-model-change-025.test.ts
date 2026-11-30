@@ -115,11 +115,11 @@ describe("T811 set-model between turns", () => {
     await h.cleanup();
 
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "none" } });
-    const quiet = await startWith(h, "codex");
+    const quiet = await startWith(h, "claude-code");
     expect(await h.pool.setModel(quiet, { model: "model-alpha" })).toMatchObject({ ok: false, error: { code: "model-unknown" } });
   });
 
-  it("busy while a turn runs and while a card waits; behind a switch in flight four changes queue and a fifth is busy", async () => {
+  it("busy while a turn runs and while a question waits; behind a switch in flight four changes queue and a fifth is busy", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
     const running = await startWith(h, "claude-code");
     expect((await h.pool.send(running, "hang")).ok).toBe(true);
@@ -127,8 +127,8 @@ describe("T811 set-model between turns", () => {
     expect(await h.pool.setModel(running, { model: "model-beta" })).toMatchObject({ ok: false, error: { code: "busy" } });
 
     const waiting = await startWith(h, "claude-code");
-    expect((await h.pool.send(waiting, "tool:edit")).ok).toBe(true);
-    await waitFor(() => h!.pool.state(waiting) === "waiting-for-owner", "the card");
+    expect((await h.pool.send(waiting, "ask:form:kinds")).ok).toBe(true);
+    await waitFor(() => h!.pool.state(waiting) === "waiting-for-owner", "the waiting question");
     expect(await h.pool.setModel(waiting, { model: "model-beta" })).toMatchObject({ ok: false, error: { code: "busy" } });
 
     const idle = await startWith(h, "claude-code");
@@ -191,24 +191,12 @@ describe("T811 set-model between turns", () => {
     expect(events(h, id, "notice").filter((notice) => notice.type === "notice" && notice.code === "model-refused")).toEqual([]);
   });
 
-  it("a message is refused busy while a switch is in flight, and a switch while a mode reload is", async () => {
+  it("a message is refused busy while a switch is in flight", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
     const id = await startWith(h, "claude-code");
     const [switched, sent] = await Promise.all([h.pool.setModel(id, { model: "model-beta" }), h.pool.send(id, "chunks:1")]);
     expect(switched).toEqual({ ok: true });
     expect(sent).toMatchObject({ ok: false, error: { code: "busy" } });
-
-    const [reloaded, during] = await Promise.all([h.pool.setMode(id, "agent-review"), h.pool.setModel(id, { model: "model-gamma" })]);
-    expect(reloaded).toEqual({ ok: true });
-    expect(during).toMatchObject({ ok: false, error: { code: "busy" } });
-  });
-
-  it("DeepSeek's fixed mode does not block a model change", async () => {
-    h = await poolHarness({ env: { FAKE_ACP_MODELS: "config-no-effort" } });
-    const id = await startWith(h, "deepseek");
-    const value = JSON.stringify(["acme", "model-two"]);
-    expect(await h.pool.setModel(id, { model: value })).toEqual({ ok: true });
-    expect(events(h, id, "model")).toEqual([{ type: "model", model: "Model Two" }]);
   });
 
   it("R-406: the agent's own config_option_update moves the live state with no line", async () => {
@@ -264,7 +252,7 @@ describe("T811 set-model between turns", () => {
  * agent answered just before it went away never reports after the agent's exit.
  */
 describe("#23 the model change queue", () => {
-  it("a mode change, a Hermes restart and the idle stop wait while a change is in flight and one queued", async () => {
+  it("the idle stop waits while a change is in flight and one queued", async () => {
     // The jumps past the idle limit must not end the sets on their own bound.
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "models", FAKE_ACP_SET_DELAY_MS: "1500" }, modelSetBoundMs: 10 * CONVERSATION_IDLE_MS });
     const id = await startWith(h, "hermes");
@@ -272,14 +260,12 @@ describe("#23 the model change queue", () => {
     await waitFor(async () => sets(await h!.requests()).length === 1, "the first set in flight");
 
     // One in flight, one queued.
-    expect(await h.pool.setMode(id, "agent-review")).toMatchObject({ ok: false, error: { code: "busy" } });
     h.clock.advance(CONVERSATION_IDLE_MS);
     expect(h.pool.state(id)).toBe("idle");
     expect(h.pool.agentPid(id)).toBeDefined();
 
     // The queued one is in flight now: still nothing else.
     await waitFor(async () => sets(await h!.requests()).length === 2, "the queued set in flight");
-    expect(await h.pool.setMode(id, "agent-review")).toMatchObject({ ok: false, error: { code: "busy" } });
     h.clock.advance(CONVERSATION_IDLE_MS);
     expect(h.pool.state(id)).toBe("idle");
 

@@ -86,7 +86,12 @@ describe("T039 agent tab tool contracts", () => {
   });
 
   it("answers each tab tool with the fact the agent needs next", () => {
-    expectAccepted(contractSchema("agentTabsCreateResultSchema"), { tabId: TAB }, "tabs_create result");
+    // 042 R-563: the created tab is named as well as numbered (agent-tools-042.contract.test.ts).
+    expectAccepted(
+      contractSchema("agentTabsCreateResultSchema"),
+      { tabId: TAB, url: "about:blank", title: "" },
+      "tabs_create result",
+    );
     expectAccepted(contractSchema("agentTabsCloseResultSchema"), { closed: true }, "tabs_close result");
     // `false` is not a result: a close that did not happen is an outcome, not an `ok` carrying a no.
     expectRejected(contractSchema("agentTabsCloseResultSchema"), { closed: false }, "a close that did not close");

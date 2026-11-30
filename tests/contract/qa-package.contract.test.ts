@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -68,25 +68,16 @@ describe("QA package host bundle", () => {
     await rm(outDir, { recursive: true, force: true });
   });
 
-  it("writes exactly the five host files, with no maps or chunks beside them", async () => {
+  it("writes exactly the four host files, with no maps or chunks beside them", async () => {
     expect(bundled.map((file) => file.slice(outDir.length + 1)).sort()).toEqual(
       [...HOST_ENTRIES].map((entry) => entry.output).sort(),
     );
     await expect(readdir(outDir)).resolves.toEqual([
       "broker.js",
-      "codex-app-server-shim.js",
       "install.js",
       "mcp-server.js",
       "native-host.js",
     ]);
-  });
-
-  it("puts the Codex app-server shim beside broker.js, which finds it by its own location (019 SC-135)", async () => {
-    const broker = await readFile(resolve(outDir, "broker.js"), "utf8");
-    expect(broker).toContain("./codex-app-server-shim.js");
-    const shim = await readFile(resolve(outDir, "codex-app-server-shim.js"), "utf8");
-    expect(shim).toContain("turn/start");
-    expect(shim).toContain("readOnly");
   });
 
   it("imports nothing but Node built-ins in any of the files, except koffi in broker.js (US1.2, 019 R-327)", async () => {
@@ -103,7 +94,7 @@ describe("QA package host bundle", () => {
 
   it("keeps koffi as the one external, used by broker.js alone (019 R-327)", async () => {
     expect(importSpecifiers(await readFile(resolve(outDir, "broker.js"), "utf8"))).toContain("koffi");
-    for (const name of ["mcp-server.js", "native-host.js", "install.js", "codex-app-server-shim.js"]) {
+    for (const name of ["mcp-server.js", "native-host.js", "install.js"]) {
       expect(importSpecifiers(await readFile(resolve(outDir, name), "utf8")), name).not.toContain("koffi");
     }
   });
@@ -120,11 +111,8 @@ describe("QA package host bundle", () => {
       [
         "agents/claude-code/package-lock.json",
         "agents/claude-code/package.json",
-        "agents/codex/package-lock.json",
-        "agents/codex/package.json",
-        // 021 R-345: the DeepSeek agent is fetched from its own pinned manifest and lock.
-        "agents/deepseek/package-lock.json",
-        "agents/deepseek/package.json",
+        "agents/usher/package-lock.json",
+        "agents/usher/package.json",
         "node_modules/@koromix/koffi-win32-x64/index.js",
         "node_modules/@koromix/koffi-win32-x64/package.json",
         "node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node",
@@ -154,6 +142,13 @@ describe("QA package host bundle", () => {
   });
 });
 
+/** The agent folders the package carries manifests for - the folders `stageHostRuntime` stages, sorted. */
+const shippedAgentFolders = (): string[] =>
+  readdirSync(resolve(repoRoot, "packages/agent-host/agents"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+
 describe("QA package zip (only when a full run has produced one)", () => {
   // This build's zip, named as `npm run package` names it: `release/` may still hold older ones (T668).
   const zipPath = resolve(repoRoot, "release", `${PACKAGE_NAME}-${AGENT_EXTENSION_VERSION}.zip`);
@@ -166,19 +161,14 @@ describe("QA package zip (only when a full run has produced one)", () => {
     const isRuntime = (entry: string): boolean => entry.startsWith("host/node_modules/") || entry.startsWith("host/agents/");
     expect(hostFiles.filter((entry) => !isRuntime(entry)).sort()).toEqual([
       "host/broker.js",
-      "host/codex-app-server-shim.js",
       "host/install.js",
       "host/mcp-server.js",
       "host/native-host.js",
     ]);
-    expect(hostFiles.filter((entry) => entry.startsWith("host/agents/")).sort()).toEqual([
-      "host/agents/claude-code/package-lock.json",
-      "host/agents/claude-code/package.json",
-      "host/agents/codex/package-lock.json",
-      "host/agents/codex/package.json",
-      "host/agents/deepseek/package-lock.json",
-      "host/agents/deepseek/package.json",
-    ]);
+    // 042 SC-271: one pair of manifests per folder under packages/agent-host/agents (Claude Code's and Usher's).
+    expect(hostFiles.filter((entry) => entry.startsWith("host/agents/")).sort()).toEqual(
+      shippedAgentFolders().flatMap((agent) => ["package-lock.json", "package.json"].map((file) => `host/agents/${agent}/${file}`)),
+    );
     // node_modules is koffi and its win32-x64 prebuilt, nothing else (coverage F5).
     const modules = hostFiles.filter((entry) => entry.startsWith("host/node_modules/"));
     expect(modules).toContain("host/node_modules/koffi/index.js");
@@ -210,7 +200,7 @@ describe("QA package 0.2.0 zip (only when a full run has produced one)", () => {
   });
 
   it.skipIf(!built)("stamps one version into the zip name, VERSION and the packed manifest", () => {
-    expect(AGENT_EXTENSION_VERSION).toBe("0.27.1");
+    expect(AGENT_EXTENSION_VERSION).toBe("0.28.0");
     expect(readZipEntry(zipPath, "VERSION").trim()).toBe(AGENT_EXTENSION_VERSION);
     const manifest = JSON.parse(readZipEntry(zipPath, "extension/manifest.json")) as { version?: string };
     expect(manifest.version).toBe(AGENT_EXTENSION_VERSION);
@@ -230,14 +220,20 @@ describe("QA package PowerShell scripts (T204)", () => {
     expect(script).toMatch(/-lt 24/);
     expect(script).toContain("host\\install.js");
     // 019 R-327: the broker, its koffi dependency and the pinned adapter manifests are required files.
-    for (const required of ["broker.js", "codex-app-server-shim.js", "node_modules", "koffi", "agents", "package-lock.json"]) {
+    for (const required of ["broker.js", "node_modules", "koffi", "agents", "package-lock.json"]) {
       expect(script, `install.ps1 does not check ${required}`).toContain(required);
     }
-    // 021 R-345: every shipped agent manifest is a required file, DeepSeek's included.
-    for (const agent of ["claude-code", "codex", "deepseek"]) {
-      for (const file of ["package.json", "package-lock.json"]) {
-        expect(script, `install.ps1 does not check agents\\${agent}\\${file}`).toContain(`agents\\${agent}\\${file}`);
-      }
+    // 021 R-345, 042 R-567 (T1177 F3): the agent folders are enumerated at install time, so a new agent's folder
+    // needs no edit here; each must hold the two manifests, and at least one folder must be there.
+    expect(shippedAgentFolders().length).toBeGreaterThan(1);
+    expect(script, "install.ps1 does not list host\\agents").toMatch(/Get-ChildItem[^\r\n]*\$agentsDir[^\r\n]*-Directory/);
+    expect(script).toMatch(/\$agentsDir\s*=\s*Join-Path \$hostDir "agents"/);
+    for (const file of ["package.json", "package-lock.json"]) {
+      expect(script, `install.ps1 does not require ${file} in each agent folder`).toContain(`"${file}"`);
+    }
+    expect(script, "install.ps1 needs at least one agent folder").toMatch(/\$agentFolders\.Count -eq 0|-not \$agentFolders/);
+    for (const agent of shippedAgentFolders()) {
+      expect(script, `install.ps1 still names agents\\${agent} by hand`).not.toContain(`agents\\${agent}`);
     }
     expect(script).toContain("Set-Clipboard");
     expect(script).toContain("-Register");

@@ -1,8 +1,9 @@
-import { CONVERSATION_AGENTS, type ConversationAgent } from "@hallpass/contracts";
+import { panelAgents, type ConversationAgent } from "@hallpass/contracts";
 
 /**
  * 024 R-372: the page's routes are its hash - `#agents`, `#agents/<agent>`, `#sites`,
- * `#sites?site=<canonical origin>`, `#tools`, `#connection`. Anything else reads as `#agents`.
+ * `#sites?site=<canonical origin>`, `#tools`, `#connection`. Anything else reads as `#agents` - also
+ * `#agents/<id>` of a retired agent (042 R-554), which has no card.
  */
 export const SETTINGS_SECTIONS = ["agents", "sites", "tools", "connection"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
@@ -25,7 +26,7 @@ export function parseRoute(hash: string): SettingsRoute {
   const tail = slashAt < 0 ? "" : path.slice(slashAt + 1);
   const section = (SETTINGS_SECTIONS as readonly string[]).includes(head) ? (head as SettingsSection) : "agents";
   if (section === "agents") {
-    return (CONVERSATION_AGENTS as readonly string[]).includes(tail) ? { section, agent: tail as ConversationAgent } : { section };
+    return panelAgents().some((entry) => entry.id === tail) ? { section, agent: tail as ConversationAgent } : { section };
   }
   if (section === "sites") {
     const site = new URLSearchParams(query).get("site");

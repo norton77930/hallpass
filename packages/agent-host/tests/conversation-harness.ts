@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ConversationAgent, ConversationEventPayload } from "@hallpass/contracts";
-import { launchSettings, writeLaunchFiles } from "../src/broker/agent-launch-settings.js";
-import type { AdapterLaunchSpec } from "../src/broker/agents.js";
+import { writeLaunchFiles } from "../src/broker/agent-launch-settings.js";
+import { launchSettings, type AdapterLaunchSpec } from "../src/broker/agents.js";
 import { ConversationPool, type Clock, type ClockTimer, type ConversationPoolOptions } from "../src/broker/conversation.js";
 import { memoryConversationIndex, memoryFolderList, type ConversationIndex } from "../src/broker/conversation-index.js";
 import { memoryModelStore, type ModelStore } from "../src/broker/model-store.js";
@@ -186,8 +186,6 @@ export type PoolHarnessOptions = {
   models?: ModelStore;
   /** 025: the bound on a model or effort set request (default the product's MODEL_SET_BOUND_MS). */
   modelSetBoundMs?: number;
-  /** 027: the extra MCP servers each agent run is handed (default none). */
-  extraServers?: ConversationPoolOptions["extraServers"];
 };
 
 /**
@@ -217,8 +215,8 @@ export function fakeBrowserAccess() {
   return { access, grants };
 }
 
-/** 021 (T653): the fake agent's scenario for each agent - its modes, capabilities and permission shape. */
-const SCENARIO: Readonly<Record<ConversationAgent, string>> = {
+/** 021 (T653): the fake agent's scenario for each agent - its modes, capabilities and permission shape; an injected entry (042 T1145) runs `claude`. */
+const SCENARIO: Readonly<Partial<Record<string, string>>> = {
   "claude-code": "claude",
   codex: "codex",
   hermes: "hermes",
@@ -251,13 +249,12 @@ export async function poolHarness(options: PoolHarnessOptions = {}) {
     ...(options.log === undefined ? {} : { log: options.log }),
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     ...(options.modelSetBoundMs === undefined ? {} : { modelSetBoundMs: options.modelSetBoundMs }),
-    ...(options.extraServers === undefined ? {} : { extraServers: options.extraServers }),
     userEnvironment: options.userEnvironment ?? NO_USER_ENVIRONMENT,
     onEvent: rec.onEvent,
-    // 021: the mode's launch settings as a real launch applies them (Hermes' managed layer written
+    // 042 R-556: the agent's launch settings as a real launch applies them (Hermes' managed layer written
     // and named, DeepSeek's environment), on top of the fake agent.
-    resolveLaunch: async (agent, mode = "strict") => {
-      const settings = launchSettings(agent, mode, dataDir);
+    resolveLaunch: async (agent) => {
+      const settings = launchSettings(agent, dataDir);
       await writeLaunchFiles(settings.files, {
         readText: (path) => readFile(path, "utf8"),
         writeText: async (path, text) => {
@@ -271,7 +268,7 @@ export async function poolHarness(options: PoolHarnessOptions = {}) {
           FAKE_ACP_LOG: logPath,
           FAKE_ACP_REQUEST_LOG: requestLogPath,
           ...(options.store === false ? {} : { FAKE_ACP_STORE: storePath }),
-          FAKE_ACP_SCENARIO: SCENARIO[agent],
+          FAKE_ACP_SCENARIO: SCENARIO[agent] ?? "claude",
           ...settings.env,
           ...options.env,
         }),

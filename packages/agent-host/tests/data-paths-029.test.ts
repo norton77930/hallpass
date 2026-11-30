@@ -4,7 +4,6 @@ import { isAbsolute, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   adapterDirectory,
-  codexShimCommandPath,
   installedAdapterDirectory,
   installPointerPath,
   defaultAgentPorts,
@@ -43,16 +42,15 @@ const inside = (path: string): void => {
 
 describe("#29 paths under the data folder are this computer's paths", () => {
   it("the shared agent state files", () => {
-    inside(agentStateDirectory(data, "codex"));
-    inside(installStatePath(data, "codex"));
+    inside(agentStateDirectory(data, "hermes"));
+    inside(installStatePath(data, "claude-code"));
     inside(lastTestPath(data, "claude-code"));
-    inside(installLockPath(data, "deepseek"));
+    inside(installLockPath(data, "claude-code"));
   });
 
-  it("the Hermes managed folder, a conversation's scratch folder and the Codex shim", () => {
-    inside(hermesManagedDirectory(data, "strict"));
+  it("the Hermes managed folder, and a conversation's scratch folder", () => {
+    inside(hermesManagedDirectory(data));
     inside(scratchFolderPath(data, "3031de63-e966-4b6c-aac0-be7f5f54d5c5"));
-    inside(codexShimCommandPath(data));
   });
 
   it("an adapter's install folders", async () => {
@@ -63,13 +61,13 @@ describe("#29 paths under the data folder are this computer's paths", () => {
 
   it("a write through the real file port lands in the data folder, not the current folder", async () => {
     const before = new Set(await readdir(process.cwd()));
-    await defaultAgentPorts("unused-shim.js").fs.writeText(lastTestPath(data, "codex"), "{}\n");
-    expect(await readdir(join(data, "agents", "codex"))).toContain("last-test.json");
+    await defaultAgentPorts().fs.writeText(lastTestPath(data, "hermes"), "{}\n");
+    expect(await readdir(join(data, "agents", "hermes"))).toContain("last-test.json");
     expect((await readdir(process.cwd())).filter((name) => !before.has(name) && name.includes("hallpass-paths-029-"))).toEqual([]);
   });
 
   it("a Windows-looking base keeps Windows paths on any computer, as a test standing in for Windows needs", () => {
-    expect(joinUnder("C:\\data\\hallpass", "agents", "codex")).toBe("C:\\data\\hallpass\\agents\\codex");
+    expect(joinUnder("C:\\data\\hallpass", "agents", "hermes")).toBe("C:\\data\\hallpass\\agents\\hermes");
     expect(joinUnder("\\\\server\\share", "agents")).toBe("\\\\server\\share\\agents");
   });
 });

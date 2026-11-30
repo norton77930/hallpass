@@ -11,8 +11,9 @@ import { ConversationTab } from "../src/side-panel/agent/conversation/Conversati
 import { installAgentPort, project, renderShell, ui, uninstallAgentPort, type FakeAgentPort } from "./helpers/agent-shell-harness.js";
 import { CONVERSATION_ID, CONVERSATION_READY, VIEW, commandsSent, emitEvent, installTabStorage, withConversation } from "./helpers/conversation-fixtures.js";
 
+
 /**
- * 021/T671, T675, T677 - what a conversation with Hermes or DeepSeek says while it starts, when
+ * 021/T671, T675, T677, 042 - what a conversation with Claude Code or Hermes says while it starts, when
  * its model cannot be reached, and when its earlier messages cannot be shown (US4, US5, FR-354,
  * FR-355, FR-357). Hallpass never asks for a key: the notice names where the agent's own setting
  * lives and offers no field.
@@ -27,17 +28,15 @@ const expectValidCommands = (port: FakeAgentPort) => {
   for (const command of port.sent) expect(agentPanelCommandSchema.safeParse(command).success).toBe(true);
 };
 
-const FOUR_READY: ConversationPanelState = {
+const BOTH_READY: ConversationPanelState = {
   ...CONVERSATION_READY,
   agents: [
-    { agent: "claude-code", availability: "ready", version: "2.1.0" },
-    { agent: "codex", availability: "ready", version: "0.50.0" },
+    { agent: "claude-code", availability: "ready", version: "2.1.330" },
     { agent: "hermes", availability: "ready", version: "0.22.2" },
-    { agent: "deepseek", availability: "ready", version: "0.2.1-rc.2", notes: ["pre-release"] },
   ],
 };
 const withView = (view: Partial<ConversationView>): ConversationPanelState => ({
-  ...FOUR_READY,
+  ...BOTH_READY,
   conversations: [{ ...VIEW, ...view }],
   active: CONVERSATION_ID,
 });
@@ -62,19 +61,18 @@ describe("021 conversations in the panel", () => {
   }
 
   describe("T671 a conversation that is starting", () => {
-    it("says it is starting DeepSeek, that the first start can take a few minutes, and Cancel stops the start", async () => {
-      await open(withView({ agent: "deepseek", state: "starting" }));
+    it("says it is starting Claude Code with the 30-60 s line (042: one line for every agent), and Cancel stops the start", async () => {
+      await open(withView({ agent: "claude-code", state: "starting" }));
 
-      expect(screen.getByText("Starting DeepSeek…")).toBeTruthy();
-      expect(screen.getByText("The first start can take a few minutes.")).toBeTruthy();
-      const cancel = screen.getByRole("button", { name: "Cancel starting DeepSeek" });
+      expect(screen.getByText("Starting Claude Code… (first start can take 30–60 s)")).toBeTruthy();
+      const cancel = screen.getByRole("button", { name: "Cancel starting Claude Code" });
       expect(cancel.tagName).toBe("BUTTON");
       fireEvent.click(cancel);
       expect(commandsSent(port)).toEqual([{ type: "ui.conversation.stop", payload: { conversationId: CONVERSATION_ID } }]);
       expectValidCommands(port);
     });
 
-    it("says it is starting Hermes with the 30-60 s line (023) and not DeepSeek's slow sentence, and Cancel still stops it", async () => {
+    it("says it is starting Hermes with the 30-60 s line (023), and Cancel still stops it", async () => {
       await open(withView({ agent: "hermes", state: "starting" }));
 
       expect(screen.getByText("Starting Hermes… (first start can take 30–60 s)")).toBeTruthy();
@@ -84,23 +82,23 @@ describe("021 conversations in the panel", () => {
     });
 
     it("says the same in zh-TW and offers Cancel to the keyboard and the screen reader", async () => {
-      await open(withView({ agent: "deepseek", state: "starting" }), "zh-TW");
+      await open(withView({ agent: "hermes", state: "starting" }), "zh-TW");
 
       const line = document.querySelector(".agent-conversation-state")!;
       expect(line.getAttribute("aria-live")).toBe("polite");
-      expect(line.textContent).toContain("DeepSeek");
+      expect(line.textContent).toContain("Hermes");
       expect(line.textContent).not.toContain("Starting");
       expect(document.body.textContent).not.toContain("The first start can take");
       const cancel = document.querySelector<HTMLButtonElement>(".agent-conversation-state button")!;
-      expect(cancel.getAttribute("aria-label")).toContain("DeepSeek");
+      expect(cancel.getAttribute("aria-label")).toContain("Hermes");
       expect(cancel.tabIndex).toBe(0);
     });
 
     it("is not started once the broker reports start-cancelled: stopped for that reason, and Cancel is gone", async () => {
-      await open(withView({ agent: "deepseek", state: "starting" }));
+      await open(withView({ agent: "hermes", state: "starting" }));
       emitEvent(port, 1, { type: "state", state: "stopped", code: "start-cancelled" });
 
-      expect(screen.queryByText("Starting DeepSeek…")).toBeNull();
+      expect(screen.queryByText("Starting Hermes… (first start can take 30–60 s)")).toBeNull();
       expect(screen.queryByRole("button", { name: /^Cancel starting/ })).toBeNull();
       expect(screen.getByText("Start cancelled.")).toBeTruthy();
       expect(screen.queryByText(ui("conversation.state.stopped"))).toBeNull();
@@ -110,7 +108,7 @@ describe("021 conversations in the panel", () => {
       const sent: unknown[] = [];
       const view = (lastError?: ConversationError) => (
         <ConversationTab
-          conversation={FOUR_READY}
+          conversation={BOTH_READY}
           logs={{}}
           locale="en-US"
           send={(command) => sent.push(command)}
@@ -119,17 +117,16 @@ describe("021 conversations in the panel", () => {
       );
       const { rerender } = render(view());
       fireEvent.click(document.querySelector("button[data-chip=agent]")!);
-      fireEvent.click(screen.getByRole("menuitemradio", { name: /^DeepSeek/ }));
+      fireEvent.click(screen.getByRole("menuitemradio", { name: /^Hermes/ }));
       const box = () => document.querySelector<HTMLTextAreaElement>(".agent-conversation-composer textarea")!;
       fireEvent.change(box(), { target: { value: "summarise this" } });
       fireEvent.click(screen.getByRole("button", { name: ui("conversation.composer.send") }));
 
-      expect(sent).toEqual([{ type: "ui.conversation.start", payload: { agent: "deepseek", folder: { kind: "scratch" } } }]);
-      expect(screen.getByText("Starting DeepSeek…")).toBeTruthy();
-      expect(screen.getByText("The first start can take a few minutes.")).toBeTruthy();
+      expect(sent).toEqual([{ type: "ui.conversation.start", payload: { agent: "hermes", folder: { kind: "scratch" } } }]);
+      expect(screen.getByText("Starting Hermes… (first start can take 30–60 s)")).toBeTruthy();
 
       rerender(view({ code: "start-cancelled", detail: "The start was stopped." }));
-      expect(screen.queryByText("Starting DeepSeek…")).toBeNull();
+      expect(screen.queryByText("Starting Hermes… (first start can take 30–60 s)")).toBeNull();
       expect(box().value).toBe("summarise this");
       expect(box().readOnly).toBe(false);
       expect(document.querySelector("[data-notice-code=start-cancelled]")?.textContent).toContain(ui("conversation.error.start-cancelled"));
@@ -148,7 +145,7 @@ describe("021 conversations in the panel", () => {
     const entry = (state: ConversationView["state"]): ConversationView => ({
       ...VIEW,
       conversationId: NEW_ID,
-      agent: "deepseek",
+      agent: "hermes",
       title: "New conversation",
       resumable: false,
       state,
@@ -168,7 +165,7 @@ describe("021 conversations in the panel", () => {
       relay.relayStarted();
       relay.announce(BROKER);
       const overview = (conversations: ConversationView[]) =>
-        relay.receive({ type: "conversation-overview", sessionId: BROKER, conversations, agents: FOUR_READY.agents, folders: [], consent: "granted" });
+        relay.receive({ type: "conversation-overview", sessionId: BROKER, conversations, agents: BOTH_READY.agents, folders: [], consent: "granted" });
       overview([]);
       const view = (logs: Record<string, unknown[]> = {}) => (
         <ConversationTab
@@ -184,7 +181,7 @@ describe("021 conversations in the panel", () => {
       );
       const rendered = render(view());
       fireEvent.click(document.querySelector("button[data-chip=agent]")!);
-      fireEvent.click(screen.getByRole("menuitemradio", { name: /^DeepSeek/ }));
+      fireEvent.click(screen.getByRole("menuitemradio", { name: /^Hermes/ }));
       fireEvent.change(box(), { target: { value: "summarise this" } });
       fireEvent.click(screen.getByRole("button", { name: ui("conversation.composer.send") }));
       const startFrame = frames.at(-1)!;
@@ -206,7 +203,7 @@ describe("021 conversations in the panel", () => {
       overview([entry("starting")]);
       rerender();
       expect(sends(sent)).toEqual([]);
-      expect(screen.getByText("Starting DeepSeek…")).toBeTruthy();
+      expect(screen.getByText("Starting Hermes… (first start can take 30–60 s)")).toBeTruthy();
 
       // The broker indexes it, lists it idle, then answers the start.
       overview([entry("idle")]);
@@ -224,7 +221,7 @@ describe("021 conversations in the panel", () => {
       rerender();
       expect(relay.panelState(true).active, "no start result yet").toBe(NEW_ID);
 
-      fireEvent.click(screen.getByRole("button", { name: "Cancel starting DeepSeek" }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel starting Hermes" }));
       expect(sent.at(-1)).toEqual({ type: "ui.conversation.stop", payload: { conversationId: NEW_ID } });
       expect(frames.at(-1)!.command).toEqual({ type: "ui.conversation.stop", payload: { conversationId: NEW_ID } });
 
@@ -233,7 +230,7 @@ describe("021 conversations in the panel", () => {
       answer({ code: "start-cancelled" });
       rerender();
       expect(relay.panelState(true).active).toBeUndefined();
-      expect(screen.queryByText("Starting DeepSeek…")).toBeNull();
+      expect(screen.queryByText("Starting Hermes… (first start can take 30–60 s)")).toBeNull();
       expect(box().value).toBe("summarise this");
       expect(sends(sent)).toEqual([]);
     });
@@ -247,7 +244,7 @@ describe("021 conversations in the panel", () => {
       rerender({ [NEW_ID]: [{ seq: 0, event: { type: "state", state: "stopped", code: "start-cancelled" } }] });
       expect(sends(sent)).toEqual([]);
       expect(box().value).toBe("summarise this");
-      expect(screen.queryByText("Starting DeepSeek…")).toBeNull();
+      expect(screen.queryByText("Starting Hermes… (first start can take 30–60 s)")).toBeNull();
     });
 
     it("an early Cancel whose agent is killed after `initialize`: `gone` comes before start-cancelled, and the held words are not sent into it", () => {
@@ -256,7 +253,7 @@ describe("021 conversations in the panel", () => {
       const { overview, answer, rerender } = begin(sent);
       overview([entry("starting")]);
       rerender();
-      fireEvent.click(screen.getByRole("button", { name: "Cancel starting DeepSeek" }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel starting Hermes" }));
       const starting = { seq: 0, event: { type: "state", state: "starting" } };
       const gone = { seq: 1, event: { type: "state", state: "gone" } };
 
@@ -270,7 +267,7 @@ describe("021 conversations in the panel", () => {
       expect(sends(sent)).toEqual([]);
       expect(box().value).toBe("summarise this");
       expect(box().readOnly).toBe(false);
-      expect(screen.queryByText("Starting DeepSeek…")).toBeNull();
+      expect(screen.queryByText("Starting Hermes… (first start can take 30–60 s)")).toBeNull();
     });
   });
 
@@ -278,7 +275,7 @@ describe("021 conversations in the panel", () => {
     // 024 D-024-3: the set-up guidance (a terminal, its model) is on Hermes's card on the settings page;
     // in a conversation it is one reason line and the link there.
     it("says it is not installed and links to its card on the settings page, with no set-up steps in the panel", async () => {
-      await open({ ...FOUR_READY, agents: FOUR_READY.agents.map((entry) => (entry.agent === "hermes" ? { agent: "hermes" as const, availability: "missing" as const } : entry)) });
+      await open({ ...BOTH_READY, agents: BOTH_READY.agents.map((entry) => (entry.agent === "hermes" ? { agent: "hermes" as const, availability: "missing" as const } : entry)) });
       fireEvent.click(document.querySelector("button[data-chip=agent]")!);
       const row = document.querySelector<HTMLElement>("li[data-agent=hermes]")!;
       expect(row.querySelector(".agent-conversation-reason")?.textContent).toBe(ui("conversation.agentMenu.notReady.missing").replace("{agent}", "Hermes"));
@@ -290,7 +287,7 @@ describe("021 conversations in the panel", () => {
 
   describe("T675 an agent that cannot reach its model", () => {
     const unreachable = () =>
-      emitEvent(port, 1, { type: "notice", code: "agent-model-unreachable", text: "connection refused (ECONNREFUSED); variable DEEPSEEK_API_KEY is not set" });
+      emitEvent(port, 1, { type: "notice", code: "agent-model-unreachable", text: "connection refused (ECONNREFUSED); variable HERMES_KEY is not set" });
     const notice = () => document.querySelector("[data-notice-code=agent-model-unreachable]")!;
 
     it("tells a Hermes owner where Hermes keeps its settings, and asks for no key", async () => {
@@ -300,24 +297,13 @@ describe("021 conversations in the panel", () => {
       const text = notice().textContent ?? "";
       expect(text).toContain(ui("conversation.error.agent-model-unreachable"));
       expect(text).toContain("%LOCALAPPDATA%\\hermes, or HERMES_HOME if set");
-      expect(text).toContain("never asks for a key");
+      expect(text).toContain("never asks for or stores a key");
       expect(screen.getAllByRole("textbox")).toHaveLength(1); // the message box alone
       expect(screen.queryByLabelText(/key/i)).toBeNull();
     });
 
-    it("tells a DeepSeek owner about its own settings and the key variable its provider names", async () => {
-      await open(withView({ agent: "deepseek" }));
-      unreachable();
-
-      const text = notice().textContent ?? "";
-      expect(text).toContain("DeepSeek reads its model settings from its own settings");
-      expect(text).toContain("environment variable");
-      expect(text).toContain("never asks for a key");
-      expect(screen.getAllByRole("textbox")).toHaveLength(1);
-    });
-
     it("gives the same hint when the command that started the agent was refused", () => {
-      const view = (agent: "hermes" | "deepseek") => (
+      const view = (agent: "hermes") => (
         <ConversationTab
           conversation={withView({ agent })}
           logs={{}}
@@ -326,10 +312,8 @@ describe("021 conversations in the panel", () => {
           lastError={{ code: "agent-model-unreachable", detail: "The model did not answer." }}
         />
       );
-      const { rerender } = render(view("hermes"));
+      render(view("hermes"));
       expect(document.querySelector("[data-notice-code=agent-model-unreachable]")?.textContent).toContain("%LOCALAPPDATA%\\hermes");
-      rerender(view("deepseek"));
-      expect(document.querySelector("[data-notice-code=agent-model-unreachable]")?.textContent).toContain("environment variable");
     });
 
     it("names no place for an agent whose setting Hallpass has no words for, and says it in zh-TW", async () => {
@@ -343,16 +327,16 @@ describe("021 conversations in the panel", () => {
       const zh = notice().textContent ?? "";
       expect(zh).toContain("%LOCALAPPDATA%\\hermes");
       expect(zh).toContain("HERMES_HOME");
-      expect(zh).not.toContain("never asks for a key");
+      expect(zh).not.toContain("never asks for or stores a key");
       expect(zh).not.toContain("could not reach its model");
     });
   });
 
   describe("T677 a conversation whose earlier messages cannot be shown", () => {
     it("says so and lets the owner continue", async () => {
-      await open(withView({ agent: "deepseek", replay: "none" }));
+      await open(withView({ agent: "hermes", replay: "none" }));
 
-      expect(screen.getByText("DeepSeek cannot show the earlier messages of this conversation. You can continue it.")).toBeTruthy();
+      expect(screen.getByText("Hermes cannot show the earlier messages of this conversation. You can continue it.")).toBeTruthy();
       const box = document.querySelector<HTMLTextAreaElement>(".agent-conversation-composer textarea")!;
       expect(box.disabled).toBe(false);
       expect(box.readOnly).toBe(false);
@@ -363,15 +347,15 @@ describe("021 conversations in the panel", () => {
     });
 
     it("is a note, said in zh-TW, and only for a conversation marked replay: none", async () => {
-      await open(withView({ agent: "deepseek", replay: "none" }), "zh-TW");
+      await open(withView({ agent: "hermes", replay: "none" }), "zh-TW");
       const note = document.querySelector(".agent-conversation-replay-note")!;
       expect(note).not.toBeNull();
       expect(note.getAttribute("role")).toBe("note");
-      expect(note.textContent).toContain("DeepSeek");
+      expect(note.textContent).toContain("Hermes");
       expect(note.textContent).not.toContain("cannot show");
       cleanup();
 
-      await open(withView({ agent: "hermes" }));
+      await open(withView({ agent: "claude-code" }));
       expect(document.querySelector(".agent-conversation-replay-note")).toBeNull();
     });
   });

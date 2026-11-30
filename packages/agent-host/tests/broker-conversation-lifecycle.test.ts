@@ -101,28 +101,6 @@ describe("SC-137 history on resume", () => {
     expect(textsOf(other, id)).toEqual(history);
   });
 
-  it("a new broker's open of a Codex conversation leaves out the broker's own /rename and its answer (R-322)", async () => {
-    h = await poolHarness({ browserRunId: "run-a" });
-    const id = await h.start("codex");
-    await h.turn(id, "first");
-    // The owner's own later message that happens to start with /rename is the owner's, and is shown.
-    await h.turn(id, "/rename my title");
-    await h.pool.shutdown();
-    // The agent's record begins with the broker's title prompt, hidden while the conversation was live.
-    expect(requests(await h.log(), "session/prompt").map((line) => line.params?.text)).toEqual([
-      "/rename first",
-      "first",
-      "/rename my title",
-    ]);
-
-    other = await poolHarness({ dir: h.dir, index: h.index, browserRunId: "run-b" });
-    expect((await other.pool.open(id)).ok).toBe(true);
-    const history = ["owner:first", "agent:echo:first", "owner:/rename my title", "agent:renamed:my title"];
-    await waitFor(() => textsOf(other!, id).length >= history.length, "the replayed history");
-    await sleep(200);
-    expect(textsOf(other, id)).toEqual(history);
-  });
-
   it("the broker that streamed the conversation shows it once after an idle stop and an open", async () => {
     h = await poolHarness();
     const id = await h.start();
@@ -145,8 +123,8 @@ describe("T538 at most three agents", () => {
     h.clock.advance(1_000);
 
     expect((await h.pool.send(running, "hang")).ok).toBe(true);
-    expect((await h.pool.send(waiting, "tool:edit")).ok).toBe(true);
-    await waitFor(() => h!.pool.state(waiting) === "waiting-for-owner", "the card");
+    expect((await h.pool.send(waiting, "ask:form:kinds")).ok).toBe(true);
+    await waitFor(() => h!.pool.state(waiting) === "waiting-for-owner", "the waiting question");
     // The running and waiting ones were active more recently, but are idle-longest by no measure.
     h.clock.advance(1_000);
 
@@ -179,8 +157,8 @@ describe("T538 at most three agents", () => {
     const ids = [await h.start(), await h.start(), await h.start()];
     expect((await h.pool.send(ids[0]!, "hang")).ok).toBe(true);
     expect((await h.pool.send(ids[1]!, "hang")).ok).toBe(true);
-    expect((await h.pool.send(ids[2]!, "tool:edit")).ok).toBe(true);
-    await waitFor(() => h!.pool.state(ids[2]!) === "waiting-for-owner", "the card");
+    expect((await h.pool.send(ids[2]!, "ask:form:kinds")).ok).toBe(true);
+    await waitFor(() => h!.pool.state(ids[2]!) === "waiting-for-owner", "the waiting question");
     const startsBefore = (await h.log()).filter((line) => line.event === "start").length;
 
     const refused = await h.pool.start("claude-code", { kind: "scratch" });

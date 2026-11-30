@@ -1,4 +1,4 @@
-import { readFile, rename } from "node:fs/promises";
+import { readdir, readFile, rename } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { CONVERSATION_MAX_ENTRIES, conversationEntrySchema, type ConversationEntry } from "@hallpass/contracts";
@@ -86,6 +86,42 @@ export async function readHostJsonFile<T>(path: string, schema: z.ZodType<T>, no
   return { kind: "kept-aside", keptAs };
 }
 
+/**
+ * 042 R-554 ("Downgrade"): an older Hallpass that meets an agent id it does not know sets the whole
+ * index aside. With no index, the newest `<file>.bad-<time>` beside it (the time sorts as text) is put
+ * back when it parses under the current schema - renamed, never copied, so nothing is left twice - and
+ * `index.restored` is logged. One that does not parse is left alone, as are the older ones. Gives the
+ * restored entries, or undefined when nothing was put back (another broker may have done it first:
+ * the next read finds the file).
+ */
+async function restoreSetAside(path: string, log: (code: string, detail?: string) => void): Promise<ConversationEntry[] | undefined> {
+  const folder = join(path, "..");
+  const prefix = `${basename(path)}.bad-`;
+  let names: string[];
+  try {
+    names = await readdir(folder);
+  } catch {
+    return undefined;
+  }
+  const newest = names.filter((name) => name.startsWith(prefix)).sort().at(-1);
+  if (newest === undefined) return undefined;
+  let entries: ConversationEntry[];
+  try {
+    const parsed = indexFileSchema.safeParse(JSON.parse(await readFile(join(folder, newest), "utf8")));
+    if (!parsed.success) return undefined;
+    entries = parsed.data.entries;
+  } catch {
+    return undefined;
+  }
+  try {
+    await rename(join(folder, newest), path);
+  } catch {
+    return undefined;
+  }
+  log("index.restored", newest);
+  return entries;
+}
+
 export function fileConversationIndex(options: FileConversationIndexOptions): FileConversationIndex {
   const { path } = options;
   const now = options.now ?? Date.now;
@@ -94,13 +130,18 @@ export function fileConversationIndex(options: FileConversationIndexOptions): Fi
   let queue: Promise<unknown> = Promise.resolve();
   let notice: ConversationListNotice | undefined;
 
-  const read = async (): Promise<ConversationEntry[]> => {
+  const read = async (restore = true): Promise<ConversationEntry[]> => {
     const result = await readHostJsonFile(path, indexFileSchema, now());
     switch (result.kind) {
       case "ok":
         return pruneEntries(result.value.entries, now());
-      case "absent":
-        return [];
+      case "absent": {
+        if (!restore) return [];
+        const restored = await restoreSetAside(path, log);
+        // 042 review: nothing put back may mean another reader's rename won - read what it restored,
+        // so a change does not write an empty list over it.
+        return restored === undefined ? read(false) : pruneEntries(restored, now());
+      }
       case "kept-aside":
         log("broker.index-unreadable", result.keptAs);
         notice = "index-unreadable";

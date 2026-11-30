@@ -110,7 +110,7 @@ describe("the test machine (HALLPASS_BROKER_TEST_MACHINE) under the real readine
     await mkdir(join(profile, ".local", "bin"), { recursive: true });
     await writeFile(join(profile, ".local", "bin", "claude.exe"), "", "utf8");
     await writeFile(join(profile, ".local", "bin", "hermes.exe"), "", "utf8");
-    const ports = defaultAgentPorts(join(dir, "codex-app-server-shim.js"), { LOCALAPPDATA: dir, USERPROFILE: profile, ProgramFiles: join(dir, "pf") });
+    const ports = defaultAgentPorts({ LOCALAPPDATA: dir, USERPROFILE: profile, ProgramFiles: join(dir, "pf") });
     return { ...ports, dataDir: data };
   }
 
@@ -135,18 +135,20 @@ describe("the test machine (HALLPASS_BROKER_TEST_MACHINE) under the real readine
     }
   });
 
-  it.runIf(process.platform === "win32")("four agents in four states: ready, needs the helper, ready with Hermes' component missing, not downloaded", async () => {
+  it.runIf(process.platform === "win32")("five agents in five states: ready, not downloaded (Usher), needs the helper, ready with Hermes' component missing, not downloaded", async () => {
     await installPinned("claude-code");
     const machine: TestMachine = {
       gitBash: true,
       agents: {
-        "claude-code": { version: "2.1.302 (Claude Code)" },
+        "claude-code": { version: "2.1.330 (Claude Code)" },
         codex: { version: "codex-cli 0.163.0" },
         hermes: { version: "Hermes Agent v0.22.2", mcpComponent: false },
       },
     };
-    const [claude, codex, hermes, deepseek] = await Promise.all(CONVERSATION_AGENTS.map((agent) => check(agent, machine)));
-    expect(claude).toMatchObject({ availability: "ready", version: "2.1.302", browserTools: "available" });
+    const [claude, usher, codex, hermes, deepseek] = await Promise.all(CONVERSATION_AGENTS.map((agent) => check(agent, machine)));
+    expect(claude).toMatchObject({ availability: "ready", version: "2.1.330", browserTools: "available" });
+    // 042: Usher is a fetched entry whose package is not there yet.
+    expect(usher).toMatchObject({ agent: "usher", availability: "needs-install" });
     expect(codex).toMatchObject({ availability: "needs-install", version: "0.163.0", browserTools: "needs-helper" });
     expect(hermes).toMatchObject({ availability: "ready", version: "0.22.2", browserTools: "missing-component" });
     expect(hermes?.notes).toBeUndefined();
@@ -187,7 +189,7 @@ describe("the test machine (HALLPASS_BROKER_TEST_MACHINE) under the real readine
       await installPinned("claude-code");
       const machine: TestMachine = {
         agents: {
-          "claude-code": { version: "2.1.302" },
+          "claude-code": { version: "2.1.330" },
           codex: { program: [process.execPath, "--experimental-strip-types", FAKE_AGENT], env: { FAKE_ACP_VERSION_HANG: "1" } },
           hermes: { hang: true },
         },
@@ -197,9 +199,10 @@ describe("the test machine (HALLPASS_BROKER_TEST_MACHINE) under the real readine
         const availability = await check(agent, machine);
         return { availability, ms: Date.now() - started };
       });
-      const [claude, codex, hermes, deepseek] = await Promise.all(timed);
+      const [claude, usher, codex, hermes, deepseek] = await Promise.all(timed);
       expect(claude!.availability.availability).toBe("ready");
       expect(claude!.ms).toBeLessThan(READINESS_EXEC_BOUND_MS);
+      expect(usher!.ms).toBeLessThan(READINESS_EXEC_BOUND_MS);
       expect(deepseek!.ms).toBeLessThan(READINESS_EXEC_BOUND_MS);
       for (const hung of [codex!, hermes!]) {
         expect(hung.availability).toMatchObject({ availability: "version-problem" });
@@ -286,7 +289,7 @@ describe("the test install (HALLPASS_BROKER_TEST_INSTALL) in place of npm ci", (
       const percents = estimates.map((estimate) => estimate.percent).filter((percent): percent is number => percent !== null);
       expect(percents.length, "no estimate between the first folder and the end").toBeGreaterThan(1);
       expect(Math.min(...percents)).toBeLessThan(Math.max(...percents));
-      const ports = { ...defaultAgentPorts(join(dir, "shim.js")), dataDir: data };
+      const ports = { ...defaultAgentPorts(), dataDir: data };
       expect(await isAdapterInstalled("codex", ports)).toBe(true);
     },
     20_000,

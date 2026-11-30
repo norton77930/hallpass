@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { AgentAppearance, ConversationAgent, SettingsCommand, SettingsResult, SettingsState } from "@hallpass/contracts";
 import type { AppLocale } from "../locales/catalog.js";
+import type { SettingsRoute } from "./routes.js";
 import type { Translate } from "./settings-text.js";
 
 /** A command as the view builds it: the connector gives it its `commandId` (frames.md). */
@@ -33,6 +34,8 @@ export type SettingsContextValue = {
   /** The newest projection, for an answer that arrives after the render that asked. */
   latest: () => SettingsState;
   nameOf: (agent: ConversationAgent) => string;
+  /** Opens another section of the page (042: the pointers to the MCP route, which is Outside agents). */
+  navigate: (route: SettingsRoute) => void;
   output: Partial<Record<ConversationAgent, AgentOutput>>;
   now: () => Date;
 };

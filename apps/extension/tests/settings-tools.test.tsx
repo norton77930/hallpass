@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { NOW, renderSettings, ui, withAgent } from "./fixtures/settings-harness.js";
 import { prototypeAState } from "./fixtures/settings-prototype-a.js";
 
+
 /** 024 T779 (US6, FR-386, D-024-13): which agents can use the browser tools, and the one switch that is changeable. */
 
 const tools = (): HTMLElement => {
@@ -25,23 +26,34 @@ describe("T779 the table (FR-386)", () => {
       ui("settings.tools.col.tools"),
       ui("settings.tools.col.notes"),
     ]);
-    expect(within(table).getAllByRole("row")).toHaveLength(5); // header + four agents
+    expect(within(table).getAllByRole("row")).toHaveLength(4); // header + the three offered agents (042)
 
     expect(rowOf("claude-code").textContent).toContain(ui("settings.toolStatus.available"));
-    expect(rowOf("claude-code").textContent).toContain(ui("settings.tools.note.claude"));
-    expect(rowOf("codex").textContent).toContain(ui("settings.toolStatus.afterHelper"));
-    expect(rowOf("codex").textContent).toContain(ui("settings.tools.note.codexPending"));
+    expect(rowOf("claude-code").textContent).toContain(ui("settings.tools.note.attached"));
     expect(rowOf("hermes").textContent).toContain(ui("settings.toolStatus.needsComponent"));
-    expect(rowOf("hermes").textContent).toContain(ui("settings.tools.note.hermes"));
-    expect(rowOf("deepseek").textContent).toContain(ui("settings.toolStatus.notSupported"));
-    expect(rowOf("deepseek").textContent).toContain(ui("settings.tools.note.deepseek"));
+    expect(rowOf("hermes").textContent).toContain(ui("settings.tools.note.needsComponent", { agent: "Hermes" }));
+    expect(table.querySelector('tr[data-agent="codex"]')).toBeNull();
+    expect(table.querySelector('tr[data-agent="deepseek"]')).toBeNull();
   });
 
-  it("follows the helper: Codex is available once its helper is there", () => {
-    const state = withAgent(prototypeAState(NOW), "codex", (entry) => ({ ...entry, availability: "ready", version: "0.48.0", browserTools: "available" }));
+  it.each([
+    ["needs-helper", "settings.toolStatus.afterHelper", "settings.tools.note.afterHelper"],
+    ["not-supported", "settings.toolStatus.notSupported", "settings.tools.note.notSupported"],
+  ] as const)("says a %s agent's status and reason from its entry (042: the two states were Codex's and DeepSeek's)", (browserTools, status, note) => {
+    const state = withAgent(prototypeAState(NOW), "claude-code", (entry) => ({ ...entry, browserTools }));
     renderSettings({ route: "tools", state });
-    expect(rowOf("codex").textContent).toContain(ui("settings.toolStatus.available"));
-    expect(rowOf("codex").textContent).toContain(ui("settings.tools.note.codex"));
+    expect(rowOf("claude-code").textContent).toContain(ui(status));
+    expect(rowOf("claude-code").textContent).toContain(ui(note));
+  });
+
+  it("follows the helper: Claude Code is available once its helper is there", () => {
+    const missing = withAgent(prototypeAState(NOW), "claude-code", (entry) => ({ ...entry, availability: "needs-install", browserTools: "needs-helper" }));
+    const first = renderSettings({ route: "tools", state: missing });
+    expect(rowOf("claude-code").textContent).toContain(ui("settings.toolStatus.afterHelper"));
+    first.unmount();
+    renderSettings({ route: "tools", state: withAgent(prototypeAState(NOW), "claude-code", (entry) => ({ ...entry, availability: "ready", browserTools: "available" })) });
+    expect(rowOf("claude-code").textContent).toContain(ui("settings.toolStatus.available"));
+    expect(rowOf("claude-code").textContent).toContain(ui("settings.tools.note.attached"));
   });
 
   it("says plainly that the table is read-only, and has no control in it", () => {

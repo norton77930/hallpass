@@ -184,6 +184,9 @@ describe("022 error codes", () => {
     "attachment-not-accepted",
     "attachment-folder-gone",
     "attachment-write-failed",
+    // 042 R-568 (T1177 F7)
+    "attachment-not-text",
+    "attachment-text-too-large",
   ];
 
   it("are accepted in a conversation-result", () => {
@@ -687,63 +690,21 @@ describe("026 the Hallpass skill (contracts/frames.md)", () => {
   });
 });
 
-describe("027 extra MCP servers for side-panel conversations (contracts/frames.md)", () => {
-  const server = (extra: Record<string, unknown> = {}) => ({
-    name: "github",
-    command: "npx",
-    args: ["-y", "@modelcontextprotocol/server-github"],
-    variables: ["GITHUB_TOKEN"],
-    agents: ["claude-code", "codex", "hermes"],
-    ...extra,
-  });
-  const ok = (value: unknown) => contracts.panelMcpServerSchema.safeParse(value).success;
-
-  it("R-418: a server's name, command, arguments, variable names and agents, within their limits", () => {
-    expect(ok(server())).toBe(true);
-    expect(ok(server({ args: [], variables: [], agents: ["hermes"] }))).toBe(true);
-    // Hallpass's own names: the browser entry is `hallpass`, or `hallpass_panel` beside an owner's Codex `hallpass`.
-    for (const name of ["hallpass", "HallPass", "hallpass_panel", "Hallpass-extra", "", "a b", "x".repeat(41), "naïve"]) expect(ok(server({ name })), name).toBe(false);
-    expect(ok(server({ name: "my-hallpass" }))).toBe(true);
-    expect(ok(server({ command: "" }))).toBe(false);
-    expect(ok(server({ command: "c".repeat(401) }))).toBe(false);
-    expect(ok(server({ args: Array.from({ length: 31 }, () => "a") }))).toBe(false);
-    expect(ok(server({ variables: ["1BAD"] }))).toBe(false);
-    expect(ok(server({ variables: Array.from({ length: 11 }, (_, at) => `V${at}`) }))).toBe(false);
-    expect(ok(server({ agents: [] }))).toBe(false);
-    expect(ok(server({ agents: ["deepseek"] }))).toBe(false);
-    expect(ok(server({ env: { GITHUB_TOKEN: "secret" } }))).toBe(false);
-    expect([...contracts.PANEL_MCP_AGENTS]).toEqual(["claude-code", "codex", "hermes"]);
-  });
-
-  it("R-422: the view says set / not set for each variable, never a value, with the last check", () => {
-    const view = (extra: Record<string, unknown>) =>
-      contracts.panelMcpServerViewSchema.safeParse({ ...server(), variables: [{ name: "GITHUB_TOKEN", set: true }], ...extra }).success;
-    expect(view({})).toBe(true);
-    expect(view({ check: { outcome: "works", tools: ["create_issue"], toolCount: 26, at: "2026-10-28T00:00:00.000Z" } })).toBe(true);
-    expect(view({ check: { outcome: "failed", detail: "spawn npx ENOENT", at: "2026-10-28T00:00:00.000Z" } })).toBe(true);
-    expect(view({ checking: true, codexSkipped: true })).toBe(true);
-    expect(view({ variables: [{ name: "GITHUB_TOKEN", set: true, value: "secret" }] })).toBe(false);
-    expect(view({ check: { outcome: "works", tools: Array.from({ length: 51 }, (_, at) => `t${at}`), toolCount: 51, at: "2026-10-28T00:00:00.000Z" } })).toBe(false);
-  });
-
-  it("the overview, the panel state and the settings state may carry the list, or say it is unreadable", () => {
-    const base = { type: "conversation-overview", sessionId: "s", conversations: [], agents: [], folders: [] };
-    const list = { servers: [{ ...server(), variables: [{ name: "GITHUB_TOKEN", set: false }] }] };
-    expect(contracts.conversationOverviewFrameSchema.safeParse({ ...base, mcpServers: list }).success).toBe(true);
-    expect(contracts.conversationOverviewFrameSchema.safeParse({ ...base, mcpServers: { servers: [], unreadable: true } }).success).toBe(true);
-    const panel = { available: true, consent: "granted", conversations: [], agents: [], folders: [] };
-    expect(contracts.conversationPanelStateSchema.safeParse({ ...panel, mcpServers: list }).success).toBe(true);
-  });
-
-  it("save, remove and check commands", () => {
+describe("042 FR-609 the spec 027 extra MCP servers are gone from the frames", () => {
+  it("the save, remove and check commands are not commands any more, and the error code stays for old logs", () => {
     const parse = (type: string, payload: unknown) => conversationCommandSchema.safeParse({ type, payload }).success;
-    expect(parse("ui.conversation.mcp-server-save", { server: server() })).toBe(true);
-    expect(parse("ui.conversation.mcp-server-save", { server: server({ name: "gh" }), previousName: "github" })).toBe(true);
-    expect(parse("ui.conversation.mcp-server-save", { server: server({ name: "hallpass" }) })).toBe(false);
-    expect(parse("ui.conversation.mcp-server-remove", { name: "github" })).toBe(true);
-    expect(parse("ui.conversation.mcp-server-check", { name: "github" })).toBe(true);
-    expect(parse("ui.conversation.mcp-server-check", { name: "github", agent: "codex" })).toBe(false);
+    expect(parse("ui.conversation.mcp-server-save", { server: { name: "gh", command: "npx", args: [], variables: [], agents: ["hermes"] } })).toBe(false);
+    expect(parse("ui.conversation.mcp-server-remove", { name: "github" })).toBe(false);
+    expect(parse("ui.conversation.mcp-server-check", { name: "github" })).toBe(false);
     expect(CONVERSATION_ERROR_CODES).toContain("mcp-server-refused");
+  });
+
+  it("the overview and the panel state carry no list of servers", () => {
+    const base = { type: "conversation-overview", sessionId: "s", conversations: [], agents: [], folders: [] };
+    expect(contracts.conversationOverviewFrameSchema.safeParse(base).success).toBe(true);
+    expect(contracts.conversationOverviewFrameSchema.safeParse({ ...base, mcpServers: { servers: [] } }).success).toBe(false);
+    const panel = { available: true, consent: "granted", conversations: [], agents: [], folders: [] };
+    expect(contracts.conversationPanelStateSchema.safeParse({ ...panel, mcpServers: { servers: [] } }).success).toBe(false);
   });
 });
 

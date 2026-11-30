@@ -1,3 +1,4 @@
+
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +42,7 @@ const UNREADABLE: ConversationPanelState = {
   ...CONVERSATION_READY,
   agents: [
     { agent: "claude-code", availability: "version-problem", detail: BROKER_UNREADABLE },
-    { agent: "codex", availability: "ready", version: "0.50.0" },
+    { agent: "hermes", availability: "ready", version: "0.22.2" },
   ],
 };
 
@@ -69,10 +70,11 @@ describe("T608 the Conversation tab", () => {
     // worker's own sentence (and the unreadable-version words) are on the settings page now.
     it.each(["en-US", "zh-TW"] as const)("in %s says so in the panel's words in the menu row, without the broker's English", async (locale) => {
       await open(UNREADABLE, locale);
-      const said = lookup("conversation.agentMenu.notReady.version", locale).replace("{agent}", lookup("conversation.agent.claude-code", locale));
+      const said = lookup("conversation.agentMenu.notReady.version", locale).replace("{agent}", "Claude Code");
 
       fireEvent.click(chipOf("agent"));
-      const row = document.querySelector<HTMLElement>("li[data-agent=claude-code]")!;
+      // The menu's row: the setup card (042 FR-599) lists the agent in an `li[data-agent]` of its own.
+      const row = screen.getByRole("menu").querySelector<HTMLElement>("li[data-agent=claude-code]")!;
       expect(row.querySelector(".agent-conversation-reason")?.textContent).toBe(said);
       expect(row.textContent).not.toContain("--version");
       expect(row.querySelector("[role=menuitemradio]")?.hasAttribute("disabled")).toBe(true);

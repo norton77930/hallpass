@@ -7,9 +7,9 @@ import { CONVERSATION_OPEN, CONVERSATION_READY, VIEW, installTabStorage, withCon
 /**
  * 022 T626, US2 + US3 (panel side; FR-329, FR-330, FR-334; R-342, R-344): the "+" menu's two tab
  * entries. Each asks the worker for the tab the owner is looking at with `ui.tab.capture` and adds
- * what comes back: a picture, the page (a tab chip, marked when its text was cut), or a PDF as a
- * file. A refusal is said; the entries are disabled, with the reason, when there is no tab or the
- * agent does not take pictures / page context (a PDF tab still goes, as a file).
+ * what comes back: a picture or the page (a tab chip, marked when its text was cut). A refusal is
+ * said - a PDF tab's too (042 R-568: only text can be attached) - and the entries are disabled, with
+ * the reason, when there is no tab or the agent does not take pictures / page context.
  */
 
 const TAB_ID = 7;
@@ -126,15 +126,16 @@ describe("022 US2/US3 the tab entries of the + menu", () => {
     expect(new TextDecoder().decode(Uint8Array.from(atob(piece.payload.data as string), (c) => c.charCodeAt(0)))).toBe("Hello, 世界");
   });
 
-  it("a PDF tab comes back as a file and becomes a file chip", async () => {
+  it("042 R-568: a PDF tab is refused at capture with its own sentence and no chip", async () => {
     installActiveTab({ id: TAB_ID, url: "https://example.test/report.pdf" });
     await open(port);
     fireEvent.click(plus());
     fireEvent.click(entry("conversation.attach.tab"));
-    reply(port, { ok: true, kind: "file", name: "report.pdf", mimeType: "application/pdf", data: btoa("%PDF-1.7"), size: 8 });
+    reply(port, { ok: false, code: "pdf", message: "This tab is a PDF." });
     await settle();
-    expect(chips()[0]!.getAttribute("data-attachment-kind")).toBe("file");
-    expect(chips()[0]!.textContent).toContain("report.pdf");
+    expect(chips()).toHaveLength(0);
+    expect(refusal()).toContain(ui("conversation.attach.capture.pdf"));
+    expect(ui("conversation.attach.capture.pdf")).not.toBe("conversation.attach.capture.pdf");
   });
 
   it("a restricted page is refused with the reason and nothing is attached (US2 scenario 2)", async () => {
@@ -178,7 +179,7 @@ describe("022 US2/US3 the tab entries of the + menu", () => {
     expect(refusal()).toContain(ui("conversation.attach.noImages").replace("{agent}", "Claude Code"));
   });
 
-  it("023 FR-365: an agent that takes no page context still offers 'Attach this tab' - a page goes as a tab chip, a PDF as a file", async () => {
+  it("023 FR-365: an agent that takes no page context still offers 'Attach this tab' - a page goes as a tab chip, a PDF is refused", async () => {
     installActiveTab({ id: TAB_ID, url: "https://example.test/" });
     const noContext = {
       ...CONVERSATION_READY,
@@ -204,9 +205,10 @@ describe("022 US2/US3 the tab entries of the + menu", () => {
     await open(port, noContext);
     fireEvent.click(plus());
     fireEvent.click(entry("conversation.attach.tab"));
-    reply(port, { ok: true, kind: "file", name: "report.pdf", mimeType: "application/pdf", data: btoa("%PDF-1.7"), size: 8 });
+    reply(port, { ok: false, code: "pdf", message: "This tab is a PDF." });
     await settle();
-    expect(chips().map((chip) => chip.getAttribute("data-attachment-kind"))).toEqual(["file"]);
+    expect(chips()).toHaveLength(0);
+    expect(refusal()).toContain(ui("conversation.attach.capture.pdf"));
   });
 
   it("023: for an agent without page context a page the worker cannot read is still refused when captured", async () => {

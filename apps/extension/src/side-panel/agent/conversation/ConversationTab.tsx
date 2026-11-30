@@ -1,20 +1,18 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import {
   CONVERSATION_ERROR_CODES,
-  CONVERSATION_MODE_FIXED_AGENTS,
   type ConversationAccepts,
   type ConversationAttachmentSummary,
   type ConversationAgent,
   type ConversationError,
   type ConversationFolder,
-  type ConversationMode,
   type ConversationModelWant,
   type ConversationPanelState,
   type ConversationView,
 } from "@hallpass/contracts";
+import { agentNameOf, agentNotesOf, firstOpenAgents, isRetiredAgent, offeredAgents, signInStepOf } from "../../../agent-entries.js";
 import { lookup } from "../../../locales/catalog.js";
 import type { CaptureTab, RequestCommand, SendCommand } from "../AgentShell.js";
-import { actionWords } from "./action-words.js";
 import { AgentMenu } from "./AgentMenu.js";
 import { AttachMenu } from "./attachments/AttachMenu.js";
 import { AttachRefusal, ComposerAttachments, SentAttachments } from "./attachments/AttachmentChips.js";
@@ -47,11 +45,10 @@ import { folderName } from "./folder-name.js";
 import { PassIcon } from "./icons.js";
 import { enabledAgents, startingAgent } from "./agent-choice.js";
 import { MessageList } from "./MessageList.js";
-import { ModeMenu } from "./ModeMenu.js";
 import { ModelMenu } from "./ModelMenu.js";
 import { modelChipText, type ModelOfferView } from "./model-words.js";
-import { PermissionCard } from "./PermissionCard.js";
 import { QuestionCard } from "./QuestionCard.js";
+import { SetupCard } from "./SetupCard.js";
 
 type T = (key: string) => string;
 
@@ -72,13 +69,6 @@ type ModelChipState = {
 type ModelPick = { model?: string; effort?: string };
 
 /**
- * 021 D-021-16: the agent keeps the mode its conversation started with (DeepSeek), so the chosen mode
- * goes with the start and the open conversation's chip offers no switch.
- */
-const modeFixedOnceStarted = (agent: ConversationAgent): boolean =>
-  (CONVERSATION_MODE_FIXED_AGENTS as readonly ConversationAgent[]).includes(agent);
-
-/**
  * The owner's first message for a conversation that is not open yet (020 FR-314). It is held - the
  * words stay in the box - until the conversation opens, then sent once. `known` is the list of
  * conversations at the moment the start left, so the one that opens afterwards is recognised as the
@@ -86,7 +76,6 @@ const modeFixedOnceStarted = (agent: ConversationAgent): boolean =>
  */
 type HeldMessage = {
   text: string;
-  mode: ConversationMode;
   known?: ReadonlySet<string>;
   /**
    * T606 (A2): held for a first use (the card, a download, the consent): the words leave the box and
@@ -271,7 +260,6 @@ export function ConversationTab(props: {
   const [composing, setComposing] = useState(false);
   /** The folder a new conversation would start in, as the owner last picked it (FR-303). */
   const [pickedFolder, setPickedFolder] = useState<ConversationFolder>(SCRATCH);
-  const [newMode, setNewMode] = useState<ConversationMode>("strict");
   /** 025 FR-401: the model and effort the owner picked on the chip, per agent; view state until Send. */
   const [modelPicks, setModelPicks] = useState<Partial<Record<ConversationAgent, ModelPick>>>({});
   // 022 US5: the empty conversation's words live in the draft store with its attachments.
@@ -288,7 +276,8 @@ export function ConversationTab(props: {
   const [pendingStart, setPendingStart] = useState<{ agent: ConversationAgent; folder: ConversationFolder } | undefined>(undefined);
 
   const availabilityOf = (agent: ConversationAgent) => conversation.agents.find((entry) => entry.agent === agent);
-  const agentName = (agent: ConversationAgent): string => t(`conversation.agent.${agent}`);
+  /** 042 R-553: the name is the agent's entry's, in the panel's locale. */
+  const agentName = (agent: ConversationAgent): string => agentNameOf(agent, props.locale);
   const consented = conversation.consent === "granted";
   const freshError = props.lastError !== undefined && props.lastError !== handledError ? props.lastError : undefined;
 
@@ -307,25 +296,28 @@ export function ConversationTab(props: {
     return { ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) };
   };
 
-  const start = (agent: ConversationAgent, folder: ConversationFolder, mode: ConversationMode): void => {
+  const start = (agent: ConversationAgent, folder: ConversationFolder): void => {
     setHandledError(props.lastError);
     const known = new Set(conversation.conversations.map((entry) => entry.conversationId));
     setHeld((message) => (message === undefined ? undefined : { ...message, known }));
     const model = pickedModel(agent);
-    // 021 FR-361: the chip's mode goes with the start, for every agent - a switch sent beside the first
-    // message raced it (Hermes' restart refused `busy`, Claude's reload refusing the message). 025:
-    // the model chip's choice goes the same way (FR-401).
+    // 042 R-556: there is one mode, so a start carries none. 025: the model chip's choice goes with it (FR-401).
     send({
       type: "ui.conversation.start",
-      payload: { agent, folder, ...(mode === "strict" ? {} : { mode }), ...(model === undefined ? {} : { model }) },
+      payload: { agent, folder, ...(model === undefined ? {} : { model }) },
     });
   };
+
+  // 042 FR-599: once the owner's default is the agent kept on the chip, the default carries it.
+  useEffect(() => {
+    if (ownerAgent !== undefined && conversation.choices?.default === ownerAgent) setOwnerAgent(undefined);
+  }, [ownerAgent, conversation.choices?.default]);
 
   const startable = pendingStart !== undefined && availabilityOf(pendingStart.agent)?.availability === "ready" && consented;
   useEffect(() => {
     if (!startable || pendingStart === undefined) return;
     setPendingStart(undefined);
-    start(pendingStart.agent, pendingStart.folder, held?.mode ?? "strict");
+    start(pendingStart.agent, pendingStart.folder);
     // `start` reads this render's projection, which is the one that made the start possible.
   }, [startable, pendingStart]);
 
@@ -351,13 +343,11 @@ export function ConversationTab(props: {
     }
     setHeld(undefined);
     setDraft("");
-    // FR-361: the mode went with the start; nothing is switched beside the first message.
-    // T701: the choice was that conversation's - the next new one starts strict (D-019 default).
-    setNewMode("strict");
     // 025: the model chip's pick was that conversation's too; the next one shows the remembered choice.
     setModelPicks({});
-    // 024: likewise the agent - the next new conversation starts on the owner's default again.
-    setOwnerAgent(undefined);
+    // 024: likewise the agent - the next new conversation starts on the owner's default again. 042 FR-599:
+    // with no default stored, the pick is the owner's choice and is kept (the worker stores it as the default).
+    if (conversation.choices?.default != null) setOwnerAgent(undefined);
     if (held.attachments !== undefined && held.attachments.length > 0 && attachSupport !== undefined) {
       // 022 FR-337, R-338: the attachments leave now that the conversation exists, then the words.
       drafts.update(NEW_DRAFT_KEY, (current) => ({ ...current, attachments: [] }));
@@ -485,6 +475,8 @@ export function ConversationTab(props: {
     if (drawerOpen) closeDrawer("box");
   }, [conversation.active]);
 
+  /** 042 US3: the settings page at the outside agents - the MCP route, which needs no panel agent. */
+  const openMcpRoute = (): void => send({ type: "ui.agent.open-settings", payload: { route: "#sites" } });
   const goConnections: NoticeAction | undefined =
     props.onGoConnections === undefined ? undefined : { label: t("conversation.error.goConnections"), onPress: props.onGoConnections };
 
@@ -560,6 +552,10 @@ export function ConversationTab(props: {
         header={{ ...header, onNew: () => setComposing(true) }}
         logs={props.logs}
         agentName={agentName(view.agent)}
+        agentNotes={agentNotesOf(view.agent, props.locale)}
+        retired={isRetiredAgent(view.agent)}
+        signInStep={signInStepOf(view.agent, props.locale)}
+        onOpenMcpRoute={openMcpRoute}
         {...(availabilityOf(view.agent)?.models === undefined ? {} : { rememberedOffer: availabilityOf(view.agent)!.models!.offer })}
         t={t}
         send={send}
@@ -617,10 +613,11 @@ export function ConversationTab(props: {
       agent={agent}
       agentName={agentName}
       agents={conversation.agents}
+      defaultStored={conversation.choices?.default != null}
       enabled={enabled}
       folder={folder}
       folders={conversation.folders}
-      mode={newMode}
+      locale={props.locale}
       {...(modelChip === undefined ? {} : { modelChip })}
       draft={draft}
       composerDraft={newDraft}
@@ -634,7 +631,7 @@ export function ConversationTab(props: {
       onAgent={setOwnerAgent}
       onOpenSettings={openSettings}
       onFolder={setPickedFolder}
-      onMode={setNewMode}
+      onOpenMcpRoute={openMcpRoute}
       onDraft={setDraft}
       onSend={() => {
         setHandledError(props.lastError);
@@ -642,11 +639,11 @@ export function ConversationTab(props: {
         const attachments = readyAttachments(newDraft);
         const withAttachments = attachments.length === 0 ? {} : { attachments };
         if (availabilityOf(agent)?.availability === "ready" && consented) {
-          setHeld({ text: draft, mode: newMode, ...withAttachments });
-          start(agent, folder, newMode);
+          setHeld({ text: draft, ...withAttachments });
+          start(agent, folder);
         } else {
           // FR-314: the first-use card first. T606 (A2): the words wait as a faded bubble, the box empty.
-          setHeld({ text: draft, mode: newMode, bubble: true, ...withAttachments });
+          setHeld({ text: draft, bubble: true, ...withAttachments });
           drafts.update(NEW_DRAFT_KEY, (current) => ({
             ...current,
             text: "",
@@ -688,11 +685,13 @@ function NewConversation(props: {
   agent: ConversationAgent;
   agentName: (agent: ConversationAgent) => string;
   agents: ConversationPanelState["agents"];
+  /** 042 FR-599: the owner has a stored default agent (from the projection's `choices.default`). */
+  defaultStored: boolean;
   /** 024 R-380: the agents the owner switched on - the picker lists these. */
   enabled: readonly ConversationAgent[];
   folder: ConversationFolder;
   folders: ConversationPanelState["folders"];
-  mode: ConversationMode;
+  locale: string;
   /** 025: the model chip's state; absent when the agent is known to report no models. */
   modelChip?: ModelChipState;
   draft: string;
@@ -714,19 +713,19 @@ function NewConversation(props: {
   /** 024 FR-384: the settings page at an agent's card (`undefined`: at the agents section). */
   onOpenSettings: (agent: ConversationAgent | undefined) => void;
   onFolder: (folder: ConversationFolder) => void;
-  onMode: (mode: ConversationMode) => void;
+  /** 042 US3: the settings page at the outside agents (the MCP route). */
+  onOpenMcpRoute: () => void;
   onDraft: (text: string) => void;
   onSend: () => void;
   onAccept: () => void;
   onCancel: () => void;
 }): ReactElement {
   const { t, agent } = props;
-  const [opened, setOpened] = useState<"agent" | "folder" | "mode" | "model" | undefined>(undefined);
+  const [opened, setOpened] = useState<"agent" | "folder" | "model" | undefined>(undefined);
   const section = useRef<HTMLElement>(null);
   const agentChip = useRef<HTMLButtonElement>(null);
-  const modeChip = useRef<HTMLButtonElement>(null);
   const modelChipRef = useRef<HTMLButtonElement>(null);
-  const ids = { agent: useId(), folder: useId(), mode: useId(), model: useId() };
+  const ids = { agent: useId(), folder: useId(), model: useId() };
   const modelState = props.modelChip;
   const modelText = modelState === undefined ? "" : modelChipText(modelState.offer, modelState, t);
   const name = props.agentName(agent);
@@ -735,9 +734,21 @@ function NewConversation(props: {
   // not fit, not reported yet - or that the owner switched off cannot be sent to (FR-301, FR-313).
   const reachable = entry?.availability === "ready" && props.enabled.includes(agent);
   const holding = props.held || props.asking;
+  // 042 FR-599, R-560: the worker has reported, and no first-open candidate (locked Claude Code, then Usher)
+  // is ready - the setup card says what to do. Another ready agent (Hermes) stays in the picker; once the
+  // owner picks it (or it is the stored default) the agent is reachable and the card goes. A stored
+  // default is the owner's choice and is kept: while some agent is ready it keeps its own not-ready line,
+  // and the card shows only when nothing offered is ready.
+  const isReady = (id: ConversationAgent): boolean => props.agents.find((candidate) => candidate.agent === id)?.availability === "ready";
+  // Any offered agent (a first-open candidate, the chosen agent, or another one) still being checked is not
+  // reported yet: no card while it is - its not-ready line says why until the overview with its answer comes.
+  const isChecking = (id: ConversationAgent): boolean => props.agents.find((candidate) => candidate.agent === id)?.availability === "checking";
+  const reported = props.agents.length > 0 && !offeredAgents().some(isChecking) && !isChecking(agent);
+  const noFirstOpenReady = reported && !firstOpenAgents().some(isReady);
+  const setupNeeded = noFirstOpenReady && (!props.defaultStored || !offeredAgents().some(isReady));
   // 022 FR-336: words or a ready attachment, and nothing still being prepared.
   const sendable = draftSendable(props.composerDraft) && reachable;
-  const toggle = (which: "agent" | "folder" | "mode" | "model") => setOpened((current) => (current === which ? undefined : which));
+  const toggle = (which: "agent" | "folder" | "model") => setOpened((current) => (current === which ? undefined : which));
   const closeAgentMenu = (): void => {
     setOpened(undefined);
     agentChip.current?.focus();
@@ -751,11 +762,26 @@ function NewConversation(props: {
     above = (
       <FirstUseCard
         agentName={name}
-        agent={agent}
+        entryNotes={agentNotesOf(agent, props.locale)}
         {...(entry?.notes === undefined ? {} : { notes: entry.notes })}
         t={t}
         onAccept={props.onAccept}
         onCancel={props.onCancel}
+      />
+    );
+  } else if (!reachable && !props.held && setupNeeded) {
+    // 042 US3, FR-599: no panel agent can start - one card with both routes (panel agent with its next step; MCP).
+    above = (
+      <SetupCard
+        agents={offeredAgents().map((id) => ({
+          agent: id,
+          name: props.agentName(id),
+          entry: props.agents.find((candidate) => candidate.agent === id),
+          signInStep: signInStepOf(id, props.locale),
+        }))}
+        t={t}
+        onOpenSettings={() => props.onOpenSettings(undefined)}
+        onOpenMcpRoute={props.onOpenMcpRoute}
       />
     );
   } else if (!reachable) {
@@ -764,6 +790,7 @@ function NewConversation(props: {
       <NotReadyCard
         entry={entry}
         agentName={name}
+        signInStep={signInStepOf(agent, props.locale)}
         t={t}
         onOpenSettings={() => props.onOpenSettings(props.enabled.includes(agent) ? agent : undefined)}
       />
@@ -771,7 +798,7 @@ function NewConversation(props: {
   } else if (props.held) {
     // 021 FR-354: which agent is starting, and for DeepSeek that the first start is slow. Cancel comes
     // with the open conversation once the broker lists it (it does from the start); Stop names a conversation.
-    above = <StartingLine agent={agent} agentName={name} t={t} />;
+    above = <StartingLine agentName={name} t={t} />;
   }
 
   const suggest = (text: string): void => {
@@ -788,7 +815,7 @@ function NewConversation(props: {
       />
       {props.notice}
       {props.error === undefined ? null : (
-        <ErrorNotice error={props.error} t={t} agent={agent} {...(props.errorAction === undefined ? {} : { action: props.errorAction })} />
+        <ErrorNotice error={props.error} t={t} notes={agentNotesOf(agent, props.locale)} signInStep={signInStepOf(agent, props.locale)} {...(props.errorAction === undefined ? {} : { action: props.errorAction })} />
       )}
       {props.heldWords === undefined ? (
         <Welcome t={t} {...(holding ? {} : { onSuggest: suggest })} />
@@ -847,18 +874,6 @@ function NewConversation(props: {
               disabled={holding}
               onToggle={() => toggle("folder")}
             />
-            <Chip
-              kind="mode"
-              ref={modeChip}
-              label={t("conversation.chip.mode").replace("{mode}", () => t(`conversation.mode.${props.mode}`))}
-              text={t(`conversation.mode.${props.mode}`)}
-              short={t(`conversation.mode.short.${props.mode}`)}
-              expanded={opened === "mode"}
-              controls={ids.mode}
-              warn={props.mode !== "strict"}
-              disabled={holding}
-              onToggle={() => toggle("mode")}
-            />
             {modelState === undefined ? null : (
               <Chip
                 kind="model"
@@ -903,20 +918,6 @@ function NewConversation(props: {
               send={props.send}
               onSelect={props.onFolder}
             />
-          ) : opened === "mode" && !holding ? (
-            <ModeMenu
-              id={ids.mode}
-              agent={agent}
-              agentName={name}
-              mode={props.mode}
-              t={t}
-              onChange={props.onMode}
-              onClose={() => {
-                setOpened(undefined);
-                modeChip.current?.focus();
-              }}
-              onDismiss={() => setOpened(undefined)}
-            />
           ) : opened === "model" && !holding && modelState !== undefined ? (
             <ModelMenu
               id={ids.model}
@@ -946,7 +947,7 @@ function NewConversation(props: {
 function Welcome(props: { t: T; onSuggest?: (text: string) => void }): ReactElement {
   const { t, onSuggest } = props;
   const titleId = useId();
-  const suggestions = [t("conversation.suggest.summarise"), t("conversation.suggest.csv")];
+  const suggestions = [t("conversation.suggest.summarise"), t("conversation.suggest.table")];
   return (
     <section className="agent-conversation-welcome" aria-labelledby={titleId}>
       <span className="agent-conversation-welcome-mark">
@@ -971,7 +972,7 @@ function Welcome(props: { t: T; onSuggest?: (text: string) => void }): ReactElem
  * A command's failure, in the panel's words, with the broker's redacted detail (R-326), and the one
  * press that helps, when one does (T606 P2, P3).
  */
-function ErrorNotice(props: { error: ConversationError; t: T; action?: NoticeAction; agent?: ConversationAgent }): ReactElement {
+function ErrorNotice(props: { error: ConversationError; t: T; action?: NoticeAction; notes?: readonly string[]; signInStep?: string | undefined }): ReactElement {
   const known = (CONVERSATION_ERROR_CODES as readonly string[]).includes(props.error.code);
   const { code, detail } = props.error;
   // T608 (J5, J6): two refusals of the folder chooser are said whole in the panel's words. The
@@ -982,8 +983,12 @@ function ErrorNotice(props: { error: ConversationError; t: T; action?: NoticeAct
   // 023 FR-373: a failed first start's key hint is said in the panel's words, apart from the rest.
   const keyHint = code === "agent-model-unreachable" ? keyEnvHintIn(detail, props.t) : undefined;
   const rest = keyHint?.rest ?? detail;
-  const said = code === "path-entry" || rest === "" ? undefined : errorDetailWords(rest, props.t);
-  const hint = code === "agent-model-unreachable" ? modelUnreachableHint(props.agent, props.t) : undefined;
+  // 042 SC-273: `agent-retired` is said once, by the retired view; its broker sentence only repeats the title in English.
+  // `sign-in-needed`'s detail is that kind of sentence plus the entry's next step: the step is said from the entry,
+  // in the locale, and the English detail is left out whenever the entry has one.
+  const signIn = code === "sign-in-needed" ? props.signInStep : undefined;
+  const said = code === "path-entry" || code === "agent-retired" || signIn !== undefined || rest === "" ? undefined : errorDetailWords(rest, props.t);
+  const hint = code === "agent-model-unreachable" ? modelUnreachableHint(props.notes ?? []) : undefined;
   return (
     <div className="agent-conversation-notice" role="status" data-notice-code={code}>
       {typed !== undefined ? (
@@ -992,6 +997,7 @@ function ErrorNotice(props: { error: ConversationError; t: T; action?: NoticeAct
         <>
           {known ? <p>{props.t(`conversation.error.${code}`)}</p> : null}
           {said === undefined ? null : <p className="agent-conversation-detail">{said}</p>}
+          {signIn === undefined ? null : <p className="agent-conversation-detail">{signIn}</p>}
           {keyHint === undefined ? null : <p className="agent-conversation-detail">{keyHint.words}</p>}
           {/* 021 FR-355: where the agent's own setting lives - never a key field. */}
           {hint === undefined ? null : <p className="agent-conversation-detail">{hint}</p>}
@@ -1027,15 +1033,14 @@ const QUIET_STATES = new Set(["running", "waiting-for-owner"]);
  * 021 FR-354, R-354: a conversation whose agent is starting says which one, adds that the first
  * start of DeepSeek can take a few minutes, and - where the conversation is known to the broker -
  * offers Cancel, which sends the same stop a running turn gets and ends the start.
+ * 042: one sentence for every agent - DeepSeek, the one with a longer first start, left the panel.
  */
-function StartingLine(props: { agent: ConversationAgent; agentName: string; t: T; onCancel?: () => void }): ReactElement {
+function StartingLine(props: { agentName: string; t: T; onCancel?: () => void }): ReactElement {
   const { t } = props;
   const fill = (key: string): string => t(key).replace("{agent}", () => props.agentName);
   return (
     <div className="agent-conversation-state agent-conversation-starting" aria-live="polite">
-      {/* 023 D-023-5, R-370: DeepSeek keeps its longer sentence; every other agent says its 30-60 s in the line itself. */}
-      <p>{fill(props.agent === "deepseek" ? "conversation.state.starting" : "conversation.state.startingTimed")}</p>
-      {props.agent === "deepseek" ? <p>{t("conversation.state.startingSlow")}</p> : null}
+      <p>{fill("conversation.state.startingTimed")}</p>
       {props.onCancel === undefined ? null : (
         <button type="button" aria-label={fill("conversation.state.cancelStartLabel")} onClick={props.onCancel}>
           {t("conversation.state.cancelStart")}
@@ -1049,6 +1054,14 @@ function OpenConversation(props: {
   view: ConversationView;
   logs: ConversationLogs;
   agentName: string;
+  /** 042 R-553: the agent's own notes in the locale (said with a model it could not reach). */
+  agentNotes: readonly string[];
+  /** 042 US4: the agent left the panel - the conversation is read-only and says where its agents went. */
+  retired: boolean;
+  /** 042 R-559: the agent's sign-in step in the locale, for a `sign-in-needed` refusal. */
+  signInStep?: string | undefined;
+  /** 042 US4: the settings page at the outside agents (the MCP route). */
+  onOpenMcpRoute: () => void;
   /** 025 R-407: the agent's remembered offer, for the names of a stopped conversation's model. */
   rememberedOffer?: ModelOfferView;
   t: T;
@@ -1074,22 +1087,15 @@ function OpenConversation(props: {
   const conversationId = view.conversationId;
   const draft = props.draft.text;
   const setDraft = props.onDraft;
-  const [modeOpen, setModeOpen] = useState(false);
-  const modeChip = useRef<HTMLButtonElement>(null);
-  const modeMenuId = useId();
-  const modeFixedId = useId();
   const [modelOpen, setModelOpen] = useState(false);
   const modelChip = useRef<HTMLButtonElement>(null);
   const modelMenuId = useId();
   const modelBusyId = useId();
-  // 021 D-021-16: DeepSeek keeps the mode its conversation started with; the chip shows it, offers nothing.
-  const modeFixed = modeFixedOnceStarted(view.agent);
   const picture = pictureOf(props.logs[conversationId] ?? []);
-  const mode = picture.mode ?? view.mode;
   const state = picture.state ?? view.state;
   const busy = BUSY_STATES.has(state);
-  // 029 FR-442: a question card holds the box as a permission card does.
-  const waiting = picture.permissions.length > 0 || picture.questions.length > 0;
+  // 029 FR-442: a question card holds the box.
+  const waiting = picture.questions.length > 0;
   // 025 FR-403, FR-398: the running agent's offer and what it reports now, while it runs; a conversation
   // that is not running shows the model it was left on (the entry's), by the names the agent last offered.
   const liveModels = view.models !== undefined && view.models.models.length > 0 ? view.models : undefined;
@@ -1101,13 +1107,12 @@ function OpenConversation(props: {
         ? undefined
         : modelChipText(props.rememberedOffer, view.model, t);
   // The command's refusal of a change is the log's notice (FR-405): it is not said a second time here.
-  const shownError = props.error?.code === "model-refused" ? undefined : props.error;
-  // The live line names what waits: the card's title, or (blank title) its detail's first line.
-  const first = picture.permissions[0];
-  const waitingWords = first === undefined ? undefined : actionWords(first.title, t, first.detail);
+  // 042 SC-273: a retired view's refusal (`agent-retired`) is the retired section below, not a second explanation.
+  const shownError = props.error?.code === "model-refused" || (props.retired && props.error?.code === "agent-retired") ? undefined : props.error;
   // T606 (P1): the agent cleared its record of this conversation; it can be looked at, not continued.
   // T692: a first start under way is listed not resumable too (it has no session yet) - it has not ended.
-  const ended = !view.resumable && view.state !== "starting";
+  // 042: a retired agent's conversation is its own view (`props.retired`), not this end.
+  const ended = !props.retired && !view.resumable && view.state !== "starting";
   // T607 (K1): the crash notice in the log already says it; the line under the log does not repeat it.
   const crashSaid = picture.timeline.some((item) => item.kind === "notice" && item.notice.code === "agent-exited");
   // 022 FR-336: words or a ready attachment, nothing still being prepared, nothing on its way.
@@ -1159,7 +1164,7 @@ function OpenConversation(props: {
       {/* The broker's own words about the mode it set, if it had any (inert text). */}
       {picture.modeNote === undefined ? null : <p className="agent-conversation-detail">{picture.modeNote}</p>}
       {shownError === undefined ? null : (
-        <ErrorNotice error={shownError} t={t} agent={view.agent} {...(props.errorAction === undefined ? {} : { action: props.errorAction })} />
+        <ErrorNotice error={shownError} t={t} notes={props.agentNotes} signInStep={props.signInStep} {...(props.errorAction === undefined ? {} : { action: props.errorAction })} />
       )}
       {/* 021 FR-357: the agent continues this conversation without replaying it. */}
       {view.replay === "none" && !ended ? (
@@ -1167,20 +1172,38 @@ function OpenConversation(props: {
           {t("conversation.noReplay").replace("{agent}", () => props.agentName)}
         </p>
       ) : null}
-      {/* Keyed by conversation: another one opened shows its own end (T602). */}
-      {ended && picture.timeline.length === 0 ? null : (
+      {/* Keyed by conversation: another one opened shows its own end (T602). A retired one with nothing
+          to show (owner ruling A: no transcript kept) is its explanation alone, not an empty log. */}
+      {(ended || props.retired) && picture.timeline.length === 0 ? null : (
         <MessageList
           key={conversationId}
           timeline={picture.timeline}
           agentName={props.agentName}
-          agent={view.agent}
+          agentNotes={props.agentNotes}
           t={t}
           state={state}
-          // T606 (C3): the live line says what waits for the owner.
-          waitingFor={waitingWords}
         />
       )}
-      {ended ? (
+      {props.retired ? (
+        // 042 US4, FR-600, FR-601: the agent left the panel - nothing more goes to it; what this broker
+        // still holds of it shows read-only, and usually that is nothing (owner ruling A).
+        <section className="agent-conversation-ended" aria-labelledby={endedId} data-retired="" data-alone={picture.timeline.length === 0 ? "" : undefined}>
+          <p id={endedId}>{t("conversation.retired.body").replace(/\{agent\}/gu, () => props.agentName)}</p>
+          <div className="agent-prompt-actions">
+            <button type="button" className="agent-primary" onClick={props.onOpenMcpRoute}>
+              {t("conversation.mcpRoute.link")}
+            </button>
+            {props.header.onNew === undefined ? null : (
+              <button type="button" onClick={props.header.onNew}>
+                {t("conversation.new")}
+              </button>
+            )}
+            <button type="button" onClick={props.onRemove}>
+              {t("conversation.cannotResume.remove")}
+            </button>
+          </div>
+        </section>
+      ) : ended ? (
         <section className="agent-conversation-ended" aria-labelledby={endedId} data-alone={picture.timeline.length === 0 ? "" : undefined}>
           <p id={endedId}>{t("conversation.cannotResume.body")}</p>
           <div className="agent-prompt-actions">
@@ -1195,10 +1218,9 @@ function OpenConversation(props: {
           </div>
         </section>
       ) : null}
-      {state === "starting" && !ended ? (
-        // 021 FR-354: which agent, the slow first start, and Cancel - it stops the start.
+      {props.retired ? null : state === "starting" && !ended ? (
+        // 021 FR-354: which agent, the first start's time, and Cancel - it stops the start.
         <StartingLine
-          agent={view.agent}
           agentName={props.agentName}
           t={t}
           onCancel={() => send({ type: "ui.conversation.stop", payload: { conversationId } })}
@@ -1208,6 +1230,7 @@ function OpenConversation(props: {
           {t(state === "stopped" && picture.stateCode === "start-cancelled" ? "conversation.state.start-cancelled" : `conversation.state.${state}`)}
         </p>
       ) : null}
+      {props.retired ? null : (
       <Composer
         t={t}
         label={t("conversation.composer.label").replace("{agent}", () => props.agentName)}
@@ -1233,17 +1256,6 @@ function OpenConversation(props: {
         // the log scrolls; while one waits the box sends nothing and offers Stop only.
         waiting={waiting}
         above={[
-          ...picture.permissions.map((permission) => (
-            <PermissionCard
-              key={permission.requestId}
-              permission={permission}
-              agentName={props.agentName}
-              t={t}
-              onAnswer={(answer) =>
-                send({ type: "ui.conversation.answer", payload: { conversationId, requestId: permission.requestId, answer } })
-              }
-            />
-          )),
           ...picture.questions.map((question) => (
             <QuestionCard
               key={question.requestId}
@@ -1268,23 +1280,6 @@ function OpenConversation(props: {
               {...(view.folder.kind === "project" ? { full: view.folder.path } : {})}
               note={fixedNote}
             />
-            {/* FR-292, FR-320: the mode stays switchable, from its chip - except D-021-16's. */}
-            <Chip
-              kind="mode"
-              ref={modeChip}
-              label={t("conversation.chip.mode").replace("{mode}", () => t(`conversation.mode.${mode}`))}
-              text={t(`conversation.mode.${mode}`)}
-              short={t(`conversation.mode.short.${mode}`)}
-              expanded={modeOpen}
-              controls={modeMenuId}
-              warn={mode !== "strict"}
-              disabled={ended}
-              {...(modeFixed ? { unavailable: { describedBy: modeFixedId } } : {})}
-              onToggle={() => {
-                setModelOpen(false);
-                setModeOpen((open) => !open);
-              }}
-            />
             {/* 025 FR-398, FR-403: the model chip - open between turns, shown but not open while one runs. */}
             {modelText === undefined ? null : (
               <Chip
@@ -1297,16 +1292,13 @@ function OpenConversation(props: {
                 // Not running: what the conversation was left on, not offered until it runs again.
                 disabled={liveModels === undefined || ended}
                 {...(liveModels !== undefined && modelBusy ? { unavailable: { describedBy: modelBusyId } } : {})}
-                onToggle={() => {
-                  setModeOpen(false);
-                  setModelOpen((open) => !open);
-                }}
+                onToggle={() => setModelOpen((open) => !open)}
               />
             )}
           </>
         }
         popup={
-          modelOpen && liveModels !== undefined && !modelBusy && !modeOpen ? (
+          modelOpen && liveModels !== undefined && !modelBusy ? (
             <ModelMenu
               id={modelMenuId}
               t={t}
@@ -1320,32 +1312,10 @@ function OpenConversation(props: {
               }}
               onDismiss={() => setModelOpen(false)}
             />
-          ) : modeOpen && !modeFixed ? (
-            <ModeMenu
-              id={modeMenuId}
-              agent={view.agent}
-              agentName={props.agentName}
-              mode={mode}
-              t={t}
-              onChange={(next) => send({ type: "ui.conversation.set-mode", payload: { conversationId, mode: next } })}
-              onClose={() => {
-                setModeOpen(false);
-                modeChip.current?.focus();
-              }}
-              onDismiss={() => setModeOpen(false)}
-            />
           ) : null
         }
         below={
           <>
-            {modeFixed ? (
-              <p id={modeFixedId} className="agent-conversation-note">
-                {t("conversation.mode.fixedNote").replace("{agent}", () => props.agentName)}
-              </p>
-            ) : !modeOpen && view.agent === "codex" && mode === "strict" ? (
-              // FR-293: a disclosure stays on screen; with the menu open it sits under the strict choice.
-              <p className="agent-conversation-note">{t("conversation.mode.codexStrictNote")}</p>
-            ) : null}
             {/* 025 FR-403: why the model chip is not open, and when it will be (its accessible description). */}
             {liveModels !== undefined && modelBusy ? (
               <p id={modelBusyId} className="agent-conversation-note agent-conversation-model-note">
@@ -1355,6 +1325,7 @@ function OpenConversation(props: {
           </>
         }
       />
+      )}
     </section>
   );
 }

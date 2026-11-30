@@ -4,34 +4,34 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
   agentBrowserIdSchema,
+  panelAgents,
   CONVERSATION_AGENTS,
   CONVERSATION_MAX_ENTRIES,
   conversationCommandFrameSchema,
   type AgentInstallState,
   type AgentSkillLocation,
   type AgentSkillState,
-  type PanelMcpServer,
-  type PanelMcpServerList,
-  type PanelMcpServerView,
   type ConversationAgent,
   type ConversationAgentAvailability,
   type ConversationError,
   type ConversationInstallPhase,
   type ConversationLinkCommand,
   type ConversationEventPayload,
-  type ConversationMode,
 } from "@hallpass/contracts";
-import { launchSettings, writeLaunchFiles } from "./agent-launch-settings.js";
+import { writeLaunchFiles } from "./agent-launch-settings.js";
 import type { ConversationListNotice } from "./index-store.js";
 import { isProcessAlive, writeHostFileAtomically } from "../bridge-link.js";
 import { isWindowsDeviceName } from "../host-paths.js";
 import {
-  AGENT_ADAPTERS,
-  AGENT_DESCRIPTIONS,
+  SIGN_IN_CHECK_BOUND_MS,
   VERSION_RETRY_BOUND_MS,
-  TESTED_AGENT_VERSIONS,
   adapterLaunchSpec,
   agentAvailability,
+  describeAgent,
+  isRetired,
+  launchSettings,
+  hooksUnmet,
+  lockUnmet,
   type AdapterLaunchSpec,
   type AgentPorts,
   type ReadinessAttempt,
@@ -92,6 +92,12 @@ const failure = (code: ConversationError["code"], detail: string): { ok: false; 
   error: { code, detail: redact(detail).slice(0, DETAIL_MAX) },
 });
 
+/** 042 R-553 / R-554: the agents the panel offers - the entries not retired, in entry order. */
+const offeredAgents = (): ConversationAgent[] => panelAgents().map((entry) => entry.id as ConversationAgent);
+
+const retiredAgent = () =>
+  failure("agent-retired", "This agent is no longer offered in the side panel; this conversation cannot be continued.");
+
 /* ------------------------------------------------------------------------------------------- */
 /* Consent                                                                                      */
 /* ------------------------------------------------------------------------------------------- */
@@ -135,19 +141,19 @@ export function fileConsentStore(dataDir: string, browserId: string): ConsentSto
 /* ------------------------------------------------------------------------------------------- */
 
 export type AgentLauncher = {
-  /** The launch for a panel mode (default strict): launch-time agents start differently per mode (021 R-351). */
-  resolveLaunch: (agent: ConversationAgent, mode?: ConversationMode) => Promise<LaunchResolution>;
+  /** The agent's one launch (042 R-556); a retired agent is refused `agent-retired` before any lookup (R-554). */
+  resolveLaunch: (agent: ConversationAgent) => Promise<LaunchResolution>;
   availability: (agent: ConversationAgent) => Promise<ConversationAgentAvailability>;
 };
 
 /**
  * Discovery (R-315) turned into a launch: the installed adapter with the owner's CLI, Hermes' own
- * program, or DeepSeek's fetched package, each in the panel mode asked for - or the reason there is
- * none: `agent-missing`, `agent-version` (a version Hallpass cannot use), `install-needed`.
- * `testAgent` replaces discovery with one fixed command for every agent; the broker passes it only
- * under `HALLPASS_TEST_MODE=1` (`broker.ts`). The mode's launch settings still apply on top of it
- * (021: Hermes' managed layer is written and named, DeepSeek's environment is set), so a test sees
- * what a real launch would hand the agent.
+ * program, or a fetched package, each in its one launch shape - or the reason there is none:
+ * `agent-retired` (R-554, before anything is looked up), `agent-missing`, `agent-version` (a version
+ * Hallpass cannot use), `install-needed`, `sign-in-needed` (R-559). `testAgent` replaces discovery
+ * with one fixed command for every agent; the broker passes it only under `HALLPASS_TEST_MODE=1`
+ * (`broker.ts`). The agent's launch settings still apply on top of it (Hermes' managed layer is
+ * written and named), so a test sees what a real launch would hand the agent.
  */
 export function createAgentLauncher(options: { ports: AgentPorts; testAgent?: AdapterLaunchSpec }): AgentLauncher {
   const { ports, testAgent } = options;
@@ -156,11 +162,21 @@ export function createAgentLauncher(options: { ports: AgentPorts; testAgent?: Ad
       if (testAgent !== undefined) return { agent, availability: "ready", version: "0.0.0-test" };
       return (await agentAvailability(agent, ports)).availability;
     },
-    async resolveLaunch(agent, mode = "strict") {
-      const label = AGENT_ADAPTERS[agent].label;
-      const tested = TESTED_AGENT_VERSIONS[agent];
+    async resolveLaunch(agent) {
+      if (isRetired(agent)) {
+        return retiredAgent();
+      }
+      // 042 R-558: a lock the host cannot apply refuses the launch - for the test agent too.
+      const unlocked = lockUnmet(agent);
+      if (unlocked !== undefined) return failure("broker-unavailable", unlocked);
+      // T1177 F4: an installed entry without its host hooks is not started with Hermes' rules.
+      const unhooked = hooksUnmet(agent);
+      if (unhooked !== undefined) return failure("broker-unavailable", unhooked);
+      const description = describeAgent(agent);
+      const label = description.label;
+      const tested = description.tested;
       if (testAgent !== undefined) {
-        const settings = launchSettings(agent, mode, ports.dataDir);
+        const settings = launchSettings(agent, ports.dataDir);
         try {
           await writeLaunchFiles(settings.files, ports.fs);
         } catch (error) {
@@ -179,20 +195,23 @@ export function createAgentLauncher(options: { ports: AgentPorts; testAgent?: Ad
         case "needs-install":
           return failure(
             "install-needed",
-            AGENT_DESCRIPTIONS[agent].kind === "fetched"
-              ? `${label} has not been downloaded yet.`
-              : `The ${label} connector has not been downloaded yet.`,
+            description.kind === "fetched" ? `${label} has not been downloaded yet.` : `The ${label} connector has not been downloaded yet.`,
           );
+        case "needs-sign-in":
+          return failure("sign-in-needed", detail ?? description.signIn.nextStep["en-US"]);
+        case "checking":
+          // Only the settings page's check says it; a launch's own check is never started on it.
+          return failure("broker-unavailable", `Hallpass is still checking ${label}; try again in a moment.`);
         case "ready":
           break;
       }
       try {
-        const spec = await adapterLaunchSpec(agent, status.cliPath, ports, mode);
+        const spec = await adapterLaunchSpec(agent, status.cliPath, ports);
         return { ok: true, spec, versions: { agent, tested, ...(version === undefined ? {} : { found: version }) } };
       } catch (error) {
         const reason = error instanceof Error ? error.message : "";
         // Hermes downloads nothing: what can fail here is writing its managed settings layer.
-        if (AGENT_DESCRIPTIONS[agent].kind === "installed") {
+        if (description.kind === "installed") {
           return failure("broker-unavailable", `Hallpass could not prepare ${label}'s settings: ${reason}`);
         }
         return failure("install-needed", `The ${label} connector needs to be downloaded again: ${reason}`);
@@ -268,11 +287,6 @@ export type CommandHandlerOptions = {
    */
   skills?: AgentSkillPort;
   /**
-   * 027: the owner's extra MCP servers for side-panel conversations (`panel-mcp-servers.ts`) - read for
-   * every overview, changed and checked from the settings page. Absent: no `mcpServers`, commands refused.
-   */
-  mcpServers?: PanelMcpPort;
-  /**
    * T563: what the list could not keep (`index-store.ts`), read for every overview. A code only, so
    * neither the broker's text nor the kept file's name reaches the panel.
    */
@@ -289,20 +303,8 @@ export type AgentSkillPort = {
   ) => Promise<{ ok: true; written: boolean } | { ok: false; code: "skill-changed" | "skill-write-failed"; detail: string }>;
 };
 
-/** 027: the list file, the broker's environment (set / not set only) and the Check. */
-export type PanelMcpPort = {
-  env: Readonly<Record<string, string | undefined>>;
-  read: () => Promise<{ servers: PanelMcpServer[]; unreadable?: true }>;
-  save: (server: PanelMcpServer, previousName?: string) => Promise<PanelMcpPortOutcome>;
-  remove: (name: string) => Promise<PanelMcpPortOutcome>;
-  check: (server: PanelMcpServer) => Promise<{ outcome: "works"; tools: string[]; toolCount: number } | { outcome: "failed"; detail: string }>;
-  /** R-420: the names Codex is not handed. */
-  codexSkipped: (servers: readonly PanelMcpServer[]) => Promise<ReadonlySet<string>>;
-};
-type PanelMcpPortOutcome = { ok: true } | { ok: false; code: "mcp-server-refused" | "not-found"; detail: string };
-
-/** 024 R-374: one agent's readiness, and whether its found program's `--version` timed out. */
-export type ReadinessResult = { availability: ConversationAgentAvailability; versionTimedOut?: boolean };
+/** 024 R-374: one agent's readiness, and whether its found program's `--version` (or, 042, its sign-in check) timed out. */
+export type ReadinessResult = { availability: ConversationAgentAvailability; versionTimedOut?: boolean; signInTimedOut?: boolean };
 
 export type SharedStateOptions = {
   /** `%LOCALAPPDATA%\hallpass`. */
@@ -361,7 +363,7 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
     },
   };
   const log = options.log ?? (() => undefined);
-  let agents: ConversationAgentAvailability[] = CONVERSATION_AGENTS.map((agent) => ({ agent, availability: "missing" }));
+  let agents: ConversationAgentAvailability[] = offeredAgents().map((agent) => ({ agent, availability: "missing" }));
   let agentsKnown = false;
   /** One install per agent at a time; a second request joins the one in flight (S3 follow-up). */
   const installs = new Map<ConversationAgent, Promise<InstallResult>>();
@@ -382,8 +384,11 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
    */
   const startedChecks = new Map<ConversationAgent, number>();
   const heldChecks = new Map<ConversationAgent, number>();
-  /** The background retry of each agent whose found program did not answer `--version` in time. */
-  const retries = new Map<ConversationAgent, AbortController>();
+  /**
+   * The background retry of each agent whose found program did not answer `--version` in time, or
+   * whose sign-in check did not (042): its stop, its check, and the first check's answer.
+   */
+  const retries = new Map<ConversationAgent, { controller: AbortController; generation: number; settled: ConversationAgentAvailability }>();
   let checksStopped = false;
   /** 024 R-377: the cancel of each install this broker runs itself (not one it follows). */
   const cancels = new Map<ConversationAgent, AbortController>();
@@ -407,12 +412,12 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
    * all are known. The settings page asks on connect and on Check again; an install's end asks too.
    */
   const refreshAgents = async (only?: ConversationAgent): Promise<void> => {
-    const targets = only === undefined || !agentsKnown ? CONVERSATION_AGENTS : [only];
+    const targets = only === undefined || !agentsKnown ? offeredAgents() : [only];
     const generations = targets.map((agent) => {
       const generation = (startedChecks.get(agent) ?? 0) + 1;
       startedChecks.set(agent, generation);
       // An older check's retry is superseded: its program's tree ends, and its answer is not kept.
-      retries.get(agent)?.abort();
+      retries.get(agent)?.controller.abort();
       retries.delete(agent);
       return generation;
     });
@@ -424,8 +429,18 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
       const result = fresh[at];
       if (result === undefined || generation <= (heldChecks.get(agent) ?? 0)) return;
       // The overview names a timed-out answer, so the page does not read it as "no version number".
-      hold(agent, generation, result.versionTimedOut === true ? { ...result.availability, versionTimedOut: true } : result.availability);
-      if (result.versionTimedOut === true && generation === startedChecks.get(agent)) retryVersion(agent, generation);
+      const settled = result.versionTimedOut === true ? { ...result.availability, versionTimedOut: true } : result.availability;
+      const timedOut = result.versionTimedOut === true || result.signInTimedOut === true;
+      if (timedOut && !checksStopped) {
+        // A command that ran out of time is no answer yet: `checking` until the retry has one - or,
+        // when a newer check is already under way, until that check answers (it retries if it must).
+        hold(agent, generation, checking(settled));
+        if (generation === startedChecks.get(agent)) {
+          retryCheck(agent, generation, result.signInTimedOut === true ? SIGN_IN_CHECK_BOUND_MS : VERSION_RETRY_BOUND_MS, settled);
+        }
+      } else {
+        hold(agent, generation, settled);
+      }
     });
     agentsKnown = true;
   };
@@ -435,45 +450,59 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
     agents = agents.map((entry) => (entry.agent === agent ? availability : entry));
   };
 
+  /** A check's timed-out answer as the overview holds it while the retry runs: no negative reason with it. */
+  const checking = (settled: ConversationAgentAvailability): ConversationAgentAvailability => {
+    const shown: ConversationAgentAvailability = { ...settled, availability: "checking" };
+    delete shown.detail;
+    return shown;
+  };
+
   /**
    * 024 R-374: a found program whose `--version` did not answer within 5 s (a slow `hermes --version`
    * takes 6-11 s, T794) is checked once more, in the background, at VERSION_RETRY_BOUND_MS (#25: 30 s;
-   * a busy machine's outlived the launch bound). The first check's answer - Not installed, with the
-   * timed-out reason - is already in the overview; this one replaces it only while its check is still
-   * the agent's newest: with an answer, or (#25) timed out again, marked `versionRetried` with the
-   * retry's bound in its reason, so the page says the computer may be busy and to check again. Still no
-   * version, the first answer stands. Nothing retries after it: Check again starts a new check. A newer
-   * check or `stopChecks` aborts it, which ends its tree.
+   * a busy machine's outlived the launch bound); 042 R-559: likewise a sign-in check that did not
+   * answer within 5 s (Usher 0.1.0's `status --json` took 10.4 s cold), at SIGN_IN_CHECK_BOUND_MS. Until
+   * it ends the overview holds the agent as `checking`; its answer replaces that only while its check is
+   * still the agent's newest: with an answer, or (#25) timed out again - a `--version` marked
+   * `versionRetried` with the retry's bound in its reason, so the page says the computer may be busy and
+   * to check again; a sign-in check, Needs sign-in "could not check". Still no version, or the retry
+   * failed or was stopped, the first answer (`settled`) stands. Nothing retries after it: Check again
+   * starts a new check. A newer check or `stopChecks` aborts it, which ends its tree.
    */
-  const retryVersion = (agent: ConversationAgent, generation: number): void => {
-    if (checksStopped) return;
+  const retryCheck = (agent: ConversationAgent, generation: number, boundMs: number, settled: ConversationAgentAvailability): void => {
     const controller = new AbortController();
-    retries.set(agent, controller);
+    retries.set(agent, { controller, generation, settled });
     const current = () => !controller.signal.aborted && startedChecks.get(agent) === generation && heldChecks.get(agent) === generation;
-    void check(agent, { boundMs: VERSION_RETRY_BOUND_MS, signal: controller.signal })
+    const answer = (availability: ConversationAgentAvailability): void => {
+      hold(agent, generation, availability);
+      scheduleOverview();
+    };
+    void check(agent, { boundMs, signal: controller.signal })
       .then(
         (result) => {
           const next = result.availability;
           if (!current()) return;
-          if (result.versionTimedOut === true) {
-            hold(agent, generation, { ...next, versionTimedOut: true, versionRetried: true });
-            scheduleOverview();
-            return;
-          }
-          if (next.availability === "version-problem" && next.version === undefined) return;
-          hold(agent, generation, next);
-          scheduleOverview();
+          if (result.versionTimedOut === true) return answer({ ...next, versionTimedOut: true, versionRetried: true });
+          if (next.availability === "version-problem" && next.version === undefined) return answer(settled);
+          answer(next);
         },
-        () => log("broker.agent-recheck-failed", agent),
+        () => {
+          log("broker.agent-recheck-failed", agent);
+          if (current()) answer(settled);
+        },
       )
       .finally(() => {
-        if (retries.get(agent) === controller) retries.delete(agent);
+        if (retries.get(agent)?.controller === controller) retries.delete(agent);
       });
   };
 
   const stopChecks = (): void => {
     checksStopped = true;
-    for (const controller of retries.values()) controller.abort();
+    for (const [agent, retry] of retries) {
+      retry.controller.abort();
+      // No answer will come: the agent is held as its first check said, not as still being checked.
+      if (heldChecks.get(agent) === retry.generation) hold(agent, retry.generation, retry.settled);
+    }
     retries.clear();
   };
 
@@ -525,7 +554,6 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
       };
     });
     const skills = await readSkills();
-    const mcpServers = await readMcpServers();
     options.send({
       type: "conversation-overview",
       sessionId,
@@ -536,7 +564,6 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
       consent: await consent.read(),
       ...(notice === undefined ? {} : { notice }),
       ...(skills === undefined ? {} : { skills }),
-      ...(mcpServers === undefined ? {} : { mcpServers }),
     });
   };
 
@@ -556,51 +583,6 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
       log("broker.skills-read-failed");
       return undefined;
     }
-  };
-
-  /** 027 R-421: each server's last Check, by its name in lower case, and the checks running now. */
-  const mcpChecks = new Map<string, NonNullable<PanelMcpServerView["check"]>>();
-  const mcpChecking = new Set<string>();
-  const mcpKey = (name: string): string => name.toLowerCase();
-
-  /** 027 R-422: the list as the page sees it - each variable set or not, never its value. */
-  const readMcpServers = async (): Promise<PanelMcpServerList | undefined> => {
-    const port = options.mcpServers;
-    if (port === undefined) return undefined;
-    try {
-      const list = await port.read();
-      const skipped = await port.codexSkipped(list.servers).catch(() => new Set<string>());
-      const servers = list.servers.map((server): PanelMcpServerView => {
-        const check = mcpChecks.get(mcpKey(server.name));
-        return {
-          ...server,
-          variables: server.variables.map((name) => ({ name, set: port.env[name] !== undefined && port.env[name] !== "" })),
-          ...(check === undefined ? {} : { check }),
-          ...(mcpChecking.has(mcpKey(server.name)) ? { checking: true as const } : {}),
-          ...(skipped.has(server.name) && server.agents.includes("codex") ? { codexSkipped: true as const } : {}),
-        };
-      });
-      return { servers, ...(list.unreadable === true ? { unreadable: true as const } : {}) };
-    } catch {
-      log("broker.mcp-servers-read-failed");
-      return undefined;
-    }
-  };
-
-  /** 027 R-421: one Check in the background; the overview says `checking`, then the result. */
-  const startMcpCheck = (server: PanelMcpServer): void => {
-    const port = options.mcpServers!;
-    const key = mcpKey(server.name);
-    mcpChecking.add(key);
-    mcpChecks.delete(key);
-    void port
-      .check(server)
-      .catch((error: unknown) => ({ outcome: "failed" as const, detail: redact(error instanceof Error ? error.message : "The check failed.").slice(0, 300) }))
-      .then((result) => {
-        mcpChecking.delete(key);
-        mcpChecks.set(key, { ...result, at: new Date().toISOString() });
-        scheduleOverview();
-      });
   };
 
   const scheduleOverview = (): void => {
@@ -790,6 +772,7 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
       }
       case "ui.conversation.install": {
         const { agent } = command.payload;
+        if (isRetired(agent)) return { outcome: retiredAgent() };
         // A second click while this agent's download runs joins it before any read: the first request
         // already checked consent and availability, and reads first would let it start another.
         const inFlight = installs.get(agent);
@@ -800,7 +783,7 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
         if ((await consent.read()) !== "granted") return { outcome: needsConsent() };
         const availability = await options.availability(agent);
         if (availability.availability === "missing") {
-          return { outcome: failure("agent-missing", `${AGENT_ADAPTERS[agent].label} was not found on this computer; install it first.`) };
+          return { outcome: failure("agent-missing", `${describeAgent(agent).label} was not found on this computer; install it first.`) };
         }
         const result = await install(agent);
         await refreshAgents();
@@ -809,7 +792,7 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
       case "ui.conversation.start": {
         if ((await consent.read()) !== "granted") return { outcome: needsConsent() };
         // T572: asked again by the pool after discovery, right before the agent is launched.
-        // 021 FR-361: the mode chosen before the first message goes with the start (D-021-16: for good).
+        // 042 R-556: the mode an older panel sends is only the label the conversation keeps.
         // 025 R-403: and the chip's model choice, applied before the first prompt.
         const started = await pool.start(command.payload.agent, command.payload.folder, consentGate, command.payload.mode, command.payload.model);
         if (!started.ok && (started.error.code === "agent-missing" || started.error.code === "agent-version" || started.error.code === "install-needed")) {
@@ -845,8 +828,8 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
         // 029 R-434: a question card's Send or Skip.
         return { outcome: await pool.questionReply(command.payload.conversationId, command.payload.requestId, command.payload.reply) };
       case "ui.conversation.set-mode":
-        // 021 R-351: a launch-time mode change starts a new agent run, so it needs the consent as a start does.
-        return { outcome: await pool.setMode(command.payload.conversationId, command.payload.mode, consentGate) };
+        // 042 R-556: one mode - an older panel's change is refused `mode-fixed`.
+        return { outcome: await pool.setMode(command.payload.conversationId, command.payload.mode) };
       case "ui.conversation.set-model": {
         // 025 R-402: between turns; the `model` line and the views follow an accepted change.
         const { conversationId, ...wanted } = command.payload;
@@ -855,7 +838,9 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
       case "ui.conversation.open": {
         const { conversationId } = command.payload;
         const opened = await pool.open(conversationId, consentGate);
-        return { outcome: opened, ...(opened.ok ? { after: () => sendPages(conversationId) } : {}) };
+        // 042 R-554: a retired agent's conversation is refused `agent-retired` but still read: its pages follow.
+        const readable = opened.ok || opened.error.code === "agent-retired";
+        return { outcome: opened, ...(readable ? { after: () => sendPages(conversationId) } : {}) };
       }
       case "ui.conversation.remove":
         return { outcome: await pool.remove(command.payload.conversationId), after: scheduleOverview };
@@ -898,31 +883,6 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
         if (options.skills === undefined) return { outcome: failure("broker-unavailable", "Hallpass cannot install its skill here.") };
         const installed = await options.skills.install(command.payload.location, command.payload.replaceChanged);
         if (!installed.ok) return { outcome: failure(installed.code, shownPath(installed.detail)) };
-        return { outcome: { ok: true }, after: scheduleOverview };
-      }
-      case "ui.conversation.mcp-server-save": {
-        // 027 R-418: the settings page's add or edit; a changed server's old Check no longer says anything.
-        if (options.mcpServers === undefined) return { outcome: failure("broker-unavailable", "Hallpass cannot keep extra servers here.") };
-        const { server, previousName } = command.payload;
-        const saved = await options.mcpServers.save(server, previousName);
-        if (!saved.ok) return { outcome: failure(saved.code, saved.detail) };
-        for (const name of [server.name, ...(previousName === undefined ? [] : [previousName])]) mcpChecks.delete(mcpKey(name));
-        return { outcome: { ok: true }, after: scheduleOverview };
-      }
-      case "ui.conversation.mcp-server-remove": {
-        if (options.mcpServers === undefined) return { outcome: failure("broker-unavailable", "Hallpass cannot keep extra servers here.") };
-        const removed = await options.mcpServers.remove(command.payload.name);
-        if (!removed.ok) return { outcome: failure(removed.code, removed.detail) };
-        mcpChecks.delete(mcpKey(command.payload.name));
-        return { outcome: { ok: true }, after: scheduleOverview };
-      }
-      case "ui.conversation.mcp-server-check": {
-        // 027 D-027-2: ok at once; `checking` and then the result reach the page in the overview.
-        if (options.mcpServers === undefined) return { outcome: failure("broker-unavailable", "Hallpass cannot check extra servers here.") };
-        const list = await options.mcpServers.read();
-        const server = list.servers.find((entry) => mcpKey(entry.name) === mcpKey(command.payload.name));
-        if (server === undefined) return { outcome: failure("not-found", `There is no extra server named ${command.payload.name}.`) };
-        if (!mcpChecking.has(mcpKey(server.name))) startMcpCheck(server);
         return { outcome: { ok: true }, after: scheduleOverview };
       }
       case "ui.conversation.install-cancel": {

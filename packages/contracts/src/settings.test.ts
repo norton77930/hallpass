@@ -16,7 +16,7 @@ import {
  */
 
 const CONVERSATION = "c0a8f3d2-6b1e-4d7a-9c2f-0d4e5b6a7c81";
-const enabled = { "claude-code": true, codex: true, hermes: false, deepseek: true };
+const enabled = { "claude-code": true, usher: true, codex: true, hermes: false, deepseek: true };
 const command = (type: string, payload: Record<string, unknown>) => ({ type, payload, commandId: "cmd-1" });
 
 describe("024 settings port", () => {
@@ -78,10 +78,6 @@ describe("024 settingsCommandSchema", () => {
     // 026: the Hallpass skill's install or update.
     command("ui.conversation.install-skill", { location: "claude-code" }),
     command("ui.conversation.install-skill", { location: "agents", replaceChanged: true }),
-    // 027: the extra MCP servers for side-panel conversations.
-    command("ui.conversation.mcp-server-save", { server: { name: "gh", command: "npx", args: [], variables: [], agents: ["codex"] } }),
-    command("ui.conversation.mcp-server-remove", { name: "gh" }),
-    command("ui.conversation.mcp-server-check", { name: "gh" }),
   ];
 
   it("accepts each command frames.md lists, with its commandId", () => {

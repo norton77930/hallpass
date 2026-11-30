@@ -4,6 +4,7 @@ import type { ConversationAgentAvailability } from "@hallpass/contracts";
 import { NOW, refusedSend, renderSettings, ui, withAgent } from "./fixtures/settings-harness.js";
 import { prototypeAState } from "./fixtures/settings-prototype-a.js";
 
+
 /** 024 T768 (US3, FR-381, D-024-10, R-379): Test says what it costs, shows it is running, and keeps its result. */
 
 const card = (container: HTMLElement, agent: string): HTMLElement => {
@@ -138,9 +139,10 @@ describe("T769 the result line (FR-381, R-379)", () => {
 
 describe("T768 Test when it cannot run (FR-381)", () => {
   it("is greyed with its reason for an agent that is not ready", () => {
-    const { container } = renderSettings();
-    const codex = card(container, "codex");
-    const button = testButton(codex, "Codex");
+    const state = withAgent(prototypeAState(NOW), "claude-code", () => ({ agent: "claude-code", availability: "needs-install" }));
+    const { container } = renderSettings({ state });
+    const claude = card(container, "claude-code");
+    const button = testButton(claude, "Claude Code");
     expect(button.disabled).toBe(true);
     expect(button.getAttribute("title")).toBe(ui("settings.test.unavailable"));
   });

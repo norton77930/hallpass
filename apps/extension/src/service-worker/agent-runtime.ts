@@ -102,6 +102,7 @@ import { createAgentRecordingTools } from "./agent-tools/recording.js";
 import { createActionContext } from "./recording/action-context.js";
 import { describeAction } from "./recording/action-label.js";
 import { captureFrame } from "./recording/frame-capture.js";
+import { createPanelPageGuard } from "./panel-page-guard.js";
 import { createRecorder, sessionRecordingStore, type AgentRecorder } from "./recording/recorder.js";
 import { createWindowRestorer, sessionWindowRestoreStore } from "./window-restore.js";
 import { createViewportEmulation, sessionViewportStore } from "./viewport-emulation.js";
@@ -1399,6 +1400,22 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
   }
 
   /**
+   * 042 FR-610, R-569: the one place a side-panel session is kept off local-file and browser-internal
+   * pages - at the dispatch point (every call and every batch step) and around each recording frame.
+   * Decided by the session record's kind, which only a panel token sets, or by a panel agent id on a
+   * record that lost its kind (review round 1: fail closed, as `admitted` does); an outside session
+   * never reaches it. The guard keeps the answer once it was yes.
+   */
+  const panelPages = createPanelPageGuard({
+    isPanelSession: (sessionId) => {
+      const session = sessions.get(sessionId);
+      return session !== undefined && (session.kind === "panel" || isPanelAgentId(session.agentId));
+    },
+    tabUrl: async (tabId) => (await getTabSnapshot(tabId))?.url,
+    mainTabId: (sessionId) => tabs.mainTabId(sessionId),
+  });
+
+  /**
    * One fabricated binding per session (D-M3-2), kept by session id rather than in a variable the
    * last caller re-points (004/T103a).
    *
@@ -1708,8 +1725,13 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
     options.recorder ??
     createRecorder({
       offscreen: createOffscreenAdapter(),
-      capture: (tabId, lastViewport) =>
-        captureFrame(tabId, { attachments, ...(lastViewport === undefined ? {} : { lastViewport }) }),
+      capture: (tabId, lastViewport, sessionId) => {
+        const take = () => captureFrame(tabId, { attachments, ...(lastViewport === undefined ? {} : { lastViewport }) });
+        // 042 FR-610: a frame is taken after its call answered, so the dispatch check does not cover it.
+        return panelPages.applies(sessionId)
+          ? panelPages.capture(tabId, take, { ok: false, reason: "capture-failed" } as const)
+          : take();
+      },
       downloads: { download: downloadFile, onChanged: watchDownloadChanged },
       store: sessionRecordingStore(),
       clock: { now: () => Date.now(), sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
@@ -2169,6 +2191,20 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
   }
 
   async function dispatchTool(request: AgentToolRequest): Promise<AgentNativeResponse> {
+    /**
+     * 042 FR-610, R-569: a side-panel session's call that would reach, capture, read or act on a
+     * page that is not a web page is refused here, before anything else - the dialog check below
+     * carries a dialog's text, the transition check and the gate can raise a card, and this refusal
+     * is absolute. Every batch step comes through here too, each when it runs. Only for a panel
+     * session, and decided synchronously, so an outside session's call does not wait on one await.
+     */
+    // Decided once, here, and kept for the check after the call (review round 1): a session record
+    // deleted or re-greeted while the call runs cannot turn a panel call into an outside one.
+    const panelPagesApply = panelPages.applies(request.sessionId);
+    if (panelPagesApply) {
+      const refused = await panelPages.before(request);
+      if (refused) return refused;
+    }
     // Before routing, deliberately: a runner reached at all is a runner that has already begun
     // asking the page something, and this is the one state in which nothing on that tab can answer.
     const blocked = blockedByDialog(request);
@@ -2240,10 +2276,23 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
       }
       const running = runTool(watched);
       if (request.tool === "browser_batch") {
+        // 042 FR-610 (review round 1, AR-I1): no check after a batch. Every step came back through
+        // this function and was bracketed on its own; a refusal here would replace the batch's
+        // report of which steps ran (FR-047) with one sentence about none of them.
         return await withTransitionNotice(request, await recordAfter(request, await running));
       }
       const finished = await Promise.race([running, handle.interrupted().then(() => interruption)]);
       if (finished !== interruption) {
+        /**
+         * 042 FR-610: read after the call, so with the check before it the tab's address is known on
+         * both sides of everything the runner did. A call that left its tab off the web (a history
+         * step back to a local file) answers the refusal instead, and nothing of it goes back. Only
+         * for a panel session, so an outside session's answer is not held for an await.
+         */
+        if (panelPagesApply) {
+          const checked = await panelPages.after(request, finished as AgentNativeResponse);
+          if (checked !== finished) return checked;
+        }
         // Before the recording frame and the rest: a navigation's new document should show the pointer
         // as soon as the call ends (033 US2). Not awaited past the lease read; it never fails the call.
         if (shown) await replayRestStep(watched, shown);
@@ -3801,6 +3850,15 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
           // answer before the broker has heard it; a withdrawal tears every panel session down.
           // 024 R-373: the same path whether the panel's switch or the settings page's sent it.
           void answerPanelConsent(command.payload.granted).catch(() => reportTestDiagnostic("agent.panel.consent-failed"));
+        }
+        if (command.type === "ui.conversation.start" && page === undefined) {
+          // 042 FR-599, R-560: a conversation the panel starts while no default is stored keeps its agent as the default.
+          void agentChoices
+            .rememberStart(command.payload.agent, conversations.panelState(bridge.status() === "connected").agents)
+            .then((outcome) => {
+              if (outcome?.ok) notify();
+            })
+            .catch(() => reportTestDiagnostic("agent.choices.unsaved"));
         }
         conversations.command(command, page);
       },

@@ -1,9 +1,8 @@
 import {
-  CONVERSATION_FILE_MAX_BYTES,
-  CONVERSATION_FILES_TOTAL_MAX_BYTES,
   CONVERSATION_MAX_FILES,
   CONVERSATION_MAX_IMAGES,
   CONVERSATION_MAX_TABS,
+  CONVERSATION_TEXT_FILE_MAX_BYTES,
   type ConversationAccepts,
   type ConversationAttachmentKind,
 } from "@hallpass/contracts";
@@ -74,12 +73,12 @@ export function admit(
   if (candidate.kind === "tab") {
     return count("tab") >= CONVERSATION_MAX_TABS ? { key: "conversation.attach.refused.oneTab" } : undefined;
   }
-  if (candidate.size > CONVERSATION_FILE_MAX_BYTES) {
+  // 042 R-568 (T1177 G2): a file is attached as text, so a file no text of the bound could fill is refused
+  // here, before any upload - the panel cannot tell a big log from a big binary and need not.
+  if (candidate.size > CONVERSATION_TEXT_FILE_MAX_BYTES) {
     return { key: "conversation.attach.refused.fileTooLarge", vars: { name: candidate.name } };
   }
   if (count("file") >= CONVERSATION_MAX_FILES) return { key: "conversation.attach.refused.tooManyFiles" };
-  const files = counted.filter((attachment) => attachment.kind === "file").reduce((sum, attachment) => sum + attachment.size, 0);
-  if (files + candidate.size > CONVERSATION_FILES_TOTAL_MAX_BYTES) return { key: "conversation.attach.refused.filesTooLarge" };
   return undefined;
 }
 

@@ -83,39 +83,6 @@ describe("T816 the model at every later opening", () => {
     expect(await current(h, id)).toEqual({ model: "model-gamma", effort: "default" });
   });
 
-  it("DeepSeek's session/resume is followed by its model as well", async () => {
-    h = await poolHarness({ env: { FAKE_ACP_MODELS: "config-no-effort" } });
-    const value = JSON.stringify(["zenith", "model-three"]);
-    const id = await startWith(h, "deepseek", { model: value });
-    await idleStop(h, id);
-    await h.turn(id, "chunks:1");
-    expect(methods(sinceOpening(await h.requests()))).toEqual(["session/resume", "session/set_config_option", "session/prompt"]);
-  });
-
-  it("Claude's mode reload (session/load on the same run) re-applies the current model after the new mode", async () => {
-    h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
-    expect(await h.pool.setModel(id, { model: "model-beta" })).toEqual({ ok: true });
-    expect(await h.pool.setMode(id, "agent-review")).toEqual({ ok: true });
-
-    expect(methods(sinceOpening(await h.requests()))).toEqual(["session/load", "session/set_mode", "session/set_config_option"]);
-    expect(sinceOpening(await h.requests()).filter(isSet).map((line) => line.params)).toEqual([expect.objectContaining({ value: "model-beta" })]);
-    // One line: the owner's change; the re-apply adds none.
-    expect(events(h, id, "model")).toHaveLength(1);
-    expect(await current(h, id)).toEqual({ model: "model-beta", effort: "default" });
-    expect((await h.index.get(id))?.model).toEqual({ model: "model-beta", effort: "default" });
-  });
-
-  it("Hermes' mode restart re-applies its model with session/set_model", async () => {
-    h = await poolHarness({ env: { FAKE_ACP_MODELS: "models" } });
-    const id = await startWith(h, "hermes", { model: "zenith:model-three" });
-    expect(await h.pool.setMode(id, "agent-review")).toEqual({ ok: true });
-    expect(methods(sinceOpening(await h.requests()))).toEqual(["session/load", "session/set_mode", "session/set_model"]);
-    expect(await current(h, id)).toEqual({ model: "zenith:model-three" });
-    expect((await h.index.get(id))?.model).toEqual({ model: "zenith:model-three" });
-    expect(events(h, id, "model")).toEqual([]);
-  });
-
   it("a model no longer offered at a resume: nothing sent, model-unavailable, the entry takes the agent's", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
     const id = await startWith(h, "claude-code");
@@ -179,7 +146,6 @@ describe("T816 the model at every later opening", () => {
     await h.models.recordOffer("claude-code", marker, "2026-10-26T00:00:00.000Z");
     await idleStop(h, id);
     await h.turn(id, "chunks:1");
-    expect(await h.pool.setMode(id, "agent-review")).toEqual({ ok: true });
     expect((await h.models.read())["claude-code"]).toMatchObject({ offer: marker, seenAt: "2026-10-26T00:00:00.000Z" });
   });
 });

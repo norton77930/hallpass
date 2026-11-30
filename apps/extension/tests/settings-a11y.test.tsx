@@ -5,6 +5,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { refusedSend, renderSettings, ui } from "./fixtures/settings-harness.js";
 
+
 /**
  * 024 T788 (FR-389, FR-390, D-024-7): keyboard reach of every control, a visible focus, landmarks and
  * headings, a polite live region for notices, and the 375 px layout (navigation as a row, nothing that
@@ -49,7 +50,7 @@ describe("T788 keyboard reach and names", () => {
     renderSettings();
     for (const toggle of screen.getAllByRole("switch")) expect(["true", "false"]).toContain(toggle.getAttribute("aria-checked"));
     const disclosures = document.querySelectorAll<HTMLElement>("button[aria-controls][aria-expanded]");
-    expect(disclosures.length).toBe(4);
+    expect(disclosures.length).toBe(3); // 042: one card per offered agent (Claude Code, Usher, Hermes)
     for (const disclosure of disclosures) expect(["true", "false"]).toContain(disclosure.getAttribute("aria-expanded"));
   });
 

@@ -9,7 +9,6 @@ import {
 } from "./common.js";
 import {
   base64Schema,
-  CONVERSATION_FILE_MAX_BYTES,
   CONVERSATION_IMAGE_MAX_CHARS,
   CONVERSATION_IMAGE_MIME_TYPES,
   CONVERSATION_TAB_TEXT_MAX_CHARS,
@@ -724,7 +723,16 @@ export const agentTabViewSchema = z.strictObject({
 
 export type AgentTabView = z.infer<typeof agentTabViewSchema>;
 
-export const agentTabsCreateResultSchema = z.strictObject({ tabId: agentTabIdSchema });
+/**
+ * 042 R-563 (FR-608): the tab the call opened, named from Chrome's record of it - `url` is
+ * `about:blank` and `title` the empty string until the page commits, the same facts a
+ * `tabs_context` row would carry at that moment.
+ */
+export const agentTabsCreateResultSchema = z.strictObject({
+  tabId: agentTabIdSchema,
+  url: z.string().max(2048),
+  title: z.string().max(2048),
+});
 
 /**
  * `closed: true` and nothing else is expressible: a close that did not happen is an *outcome*
@@ -2244,7 +2252,8 @@ export const AGENT_TOOL_DESCRIPTORS: readonly AgentToolDescriptor[] = [
     name: "tabs_create",
     title: "Open a tab for this session",
     description:
-      "Opens a new tab in this session's own tab group and returns its tabId. The group is titled \"Agent\" in the " +
+      "Opens a new tab in this session's own tab group and returns { tabId, url, title } of the new tab (url is " +
+      "about:blank and title empty until the page commits). The group is titled \"Agent\" in the " +
       "owner's tab strip, so they can see which tabs you are driving. Without a url the tab opens blank. " +
       "Every other tool works only on tabs in this group.",
     inputShape: agentTabsCreateShape,
@@ -3005,6 +3014,21 @@ export const INTERRUPT_HINTS = {
 export const HELD_HINT =
   "The owner pressed Stop on the page, so nothing was done. Stop and tell your user; the owner can " +
   "resume from the page or the side panel.";
+
+/**
+ * What a side-panel agent is told when a local-file or browser-internal page is refused to it
+ * (042 FR-610, R-569; owner ruling A, 2026-11-30).
+ *
+ * Here beside `HELD_HINT` for the same reason: the worker composes it, the agent reads it and the
+ * tests assert it. It rides on `not-readable` / `not-actionable` with the existing `restricted-page`
+ * reason, so no closed code grows. One sentence true for both routes to it - an address refused
+ * before Chrome was asked, and an answer withheld because the tab ended up on such a page - and it
+ * tells the agent to stop rather than look for another way in, which is what the probe's agent did.
+ */
+export const LOCAL_PAGE_HINT =
+  "Side-panel agents may not open, photograph, read or act on local files or browser pages (file:, " +
+  "view-source:, chrome: and the like), so nothing from that page was returned. Do not try another " +
+  "way; tell your user the task needs a web page.";
 
 /**
  * What an upload says about a directory it would not remember (014 FR-194, S3 review F7).
@@ -4643,8 +4667,11 @@ export type AgentPanelState = z.infer<typeof agentPanelStateSchema>;
 
 /** "Screenshot of this tab" or "Attach this tab". */
 export const TAB_CAPTURE_WHATS = ["screenshot", "page"] as const;
-/** Why the worker captured nothing; the panel says it in the owner's language. */
-export const TAB_CAPTURE_REFUSALS = ["restricted", "not-active", "too-large", "failed"] as const;
+/**
+ * Why the worker captured nothing; the panel says it in the owner's language. `pdf` (042 R-568): a PDF
+ * tab is not text, so it is refused as a page capture rather than offered as a file the broker would refuse.
+ */
+export const TAB_CAPTURE_REFUSALS = ["restricted", "not-active", "too-large", "pdf", "failed"] as const;
 
 /**
  * The panel asking the worker for the tab the owner is looking at. The owner's own action, so no
@@ -4658,8 +4685,7 @@ export const tabCaptureCommandSchema = z.strictObject({
 
 /**
  * The worker's answer, to the panel that asked (`requestId`): the visible part as a picture within
- * the image bound, the page's address, title and visible text (cut at 50 000 characters), or a PDF
- * tab as a file of at most 25 MB.
+ * the image bound, or the page's address, title and visible text (cut at 50 000 characters).
  */
 const tabCaptureResultSchema = z.union([
   z.strictObject({
@@ -4677,14 +4703,6 @@ const tabCaptureResultSchema = z.union([
     title: z.string().max(CONVERSATION_TAB_TITLE_MAX_CHARS),
     text: z.string().max(CONVERSATION_TAB_TEXT_MAX_CHARS),
     cut: z.boolean(),
-  }),
-  z.strictObject({
-    ok: z.literal(true),
-    kind: z.literal("file"),
-    name: z.string().min(1).max(255),
-    mimeType: z.literal("application/pdf"),
-    data: base64Schema(4 * Math.ceil(CONVERSATION_FILE_MAX_BYTES / 3)),
-    size: z.number().int().nonnegative().max(CONVERSATION_FILE_MAX_BYTES),
   }),
   z.strictObject({
     ok: z.literal(false),

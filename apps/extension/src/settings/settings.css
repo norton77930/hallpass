@@ -398,16 +398,8 @@ body:has(.agent-shell.settings-page) {
   background: var(--group-orange);
 }
 
-.settings-page .av-codex {
-  background: var(--group-cyan);
-}
-
 .settings-page .av-hermes {
   background: var(--group-purple);
-}
-
-.settings-page .av-deepseek {
-  background: var(--group-green);
 }
 
 /* ---------- progress, spinner ---------- */

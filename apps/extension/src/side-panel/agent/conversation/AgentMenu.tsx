@@ -1,6 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactElement } from "react";
 import type { ConversationAgent, ConversationAgentAvailability } from "@hallpass/contracts";
-import { AGENT_MARK } from "./agent-mark.js";
+import { agentMarkOf } from "../../../agent-entries.js";
 import { notReadyReason } from "./not-ready.js";
 import { useOutsidePress } from "./outside-press.js";
 
@@ -88,7 +88,7 @@ export function AgentMenu(props: {
             >
               {/* T605: the agent's mark as a badge - decoration; the name beside it is the words. */}
               <span className="agent-conversation-agent-badge" aria-hidden="true">
-                {AGENT_MARK[agent]}
+                {agentMarkOf(agent)}
               </span>
               <span className="agent-conversation-menu-text">
                 <span className="agent-conversation-agent-name">{name}</span>

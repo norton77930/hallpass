@@ -1,89 +1,58 @@
-import { CONVERSATION_MODES, type ConversationAgent, type ConversationMode } from "@hallpass/contracts";
 import { joinUnder } from "./data-path.js";
 
 /**
- * 021 launch-time modes (R-347, R-349, R-350, R-351): what Hallpass sets when it starts an agent whose
- * panel mode cannot be changed over ACP alone - Hermes' tool set and DeepSeek's sandbox are fixed when
- * the agent starts. `launchSettings` is pure (mode in, environment, agent mode and files out);
- * `writeLaunchFiles` is the only part that touches the disk.
+ * Launch-time settings (021 R-347, R-349, R-350; 042 R-556, R-558): what Hallpass sets when it starts
+ * an agent whose limits cannot be set over ACP alone - Hermes' tool set is
+ * fixed when the agent starts. The builders here are pure (data folder in, environment and files
+ * out); `writeLaunchFiles` is the only part that touches the disk. Which agent gets which is the
+ * host hook table's (`agents.ts`, `launchSettings`).
  *
- * - Hermes: a Hallpass-owned managed settings layer, `<data>\agents\hermes\managed\<mode>\config.yaml`,
- *   named by `HERMES_MANAGED_DIR`. It has administrator-override meaning in Hermes, so it holds over
- *   the owner's own settings without writing them. Strict switches the command, code-running,
- *   helper-agent and saved-login tools off and uses Hermes' `default` mode (asks before edits);
- *   agent-review keeps only saved logins off and uses `accept_edits`. Never `dont_ask`.
- * - DeepSeek: `DSH_PERMISSION_MODE` read-only (strict) or workspace-write (agent-review), always set
- *   because its `acp` profile alone defaults to workspace-write; never `danger-full-access`.
- *   `DSH_TELEMETRY_MODE=DISABLED` at every launch.
- * - Claude Code, Codex: nothing - their modes are agent modes set over ACP (R-316).
+ * - Hermes (R-558): one Hallpass-owned managed settings layer,
+ *   `<data>\agents\hermes\managed\browser-only\config.yaml`, named by `HERMES_MANAGED_DIR`. It has
+ *   administrator-override meaning in Hermes, so it holds over the owner's own settings without
+ *   writing them. It gives Hermes' ACP platform the `no_mcp` toolset alone: none of Hermes' own
+ *   tools, and MCP servers only as the session hands them (M2: all 22 direct and bridged probes
+ *   refused, the browser tool ran, also over a wide owner config).
  *
  * Hallpass sets no key, endpoint or model for any agent: each reads its own configuration.
  */
 
 export const HERMES_MANAGED_ENV = "HERMES_MANAGED_DIR";
 
-/**
- * R-347: the Hermes toolsets the managed layer switches off, per panel mode. R-363 / D-023-1: the
- * saved-logins tool lives in group `browser` (Hermes has no per-tool switch and silently skips an unknown
- * group name), so the whole group goes; the owner's browser is reached through Hallpass's own tools.
- */
-export const HERMES_DISABLED_TOOLSETS: Readonly<Record<ConversationMode, readonly string[]>> = {
-  strict: ["terminal", "code_execution", "delegation", "browser"],
-  "agent-review": ["browser"],
-};
+/** R-558: the one managed layer's folder name; the 021 `strict` / `agent-review` layers are gone. */
+export const HERMES_MANAGED_LAYER = "browser-only";
 
-/** R-347: Hermes' own mode under each panel mode, set after `session/new`. */
-export const HERMES_AGENT_MODES: Readonly<Record<ConversationMode, string>> = {
-  strict: "default",
-  "agent-review": "accept_edits",
-};
+/** Hermes' own mode in the panel's one launch shape (R-556), set after each session opening. */
+export const HERMES_AGENT_MODE = "default";
 
-/** R-349: DeepSeek's permission mode under each panel mode. */
-export const DSH_PERMISSION_MODES: Readonly<Record<ConversationMode, string>> = {
-  strict: "read-only",
-  "agent-review": "workspace-write",
-};
 
 export type LaunchFile = { path: string; text: string };
 
 export type LaunchSettings = {
   /** Added to the environment the agent starts with. */
   env: Record<string, string>;
-  /** The agent's own mode to set after `session/new`, when it has one for this panel mode. */
-  agentMode?: string;
   /** Files written before the launch, each replaced whole with fixed content. */
   files: LaunchFile[];
 };
 
-/** `<data>\agents\hermes\managed\<mode>`: the folder `HERMES_MANAGED_DIR` names. */
-export function hermesManagedDirectory(dataDir: string, mode: ConversationMode): string {
-  return joinUnder(dataDir, "agents", "hermes", "managed", mode);
+export const NO_LAUNCH_SETTINGS: LaunchSettings = Object.freeze({ env: {}, files: [] }) as LaunchSettings;
+
+/** `<data>\agents\hermes\managed\browser-only`: the folder `HERMES_MANAGED_DIR` names. */
+export function hermesManagedDirectory(dataDir: string): string {
+  return joinUnder(dataDir, "agents", "hermes", "managed", HERMES_MANAGED_LAYER);
 }
 
-/** The managed layer's fixed content for a mode. */
-export function hermesManagedConfig(mode: ConversationMode): string {
-  return `agent:\n  disabled_toolsets: [${HERMES_DISABLED_TOOLSETS[mode].join(", ")}]\n`;
+/** R-558: the managed layer's fixed content - the measured M2 layer, nothing else. */
+export const HERMES_MANAGED_CONFIG = 'platform_toolsets:\n  acp: ["no_mcp"]\n';
+
+export function hermesLaunchSettings(dataDir: string): LaunchSettings {
+  const directory = hermesManagedDirectory(dataDir);
+  return {
+    env: { [HERMES_MANAGED_ENV]: directory },
+    files: [{ path: joinUnder(directory, "config.yaml"), text: HERMES_MANAGED_CONFIG }],
+  };
 }
 
-export function launchSettings(agent: ConversationAgent, mode: ConversationMode, dataDir: string): LaunchSettings {
-  // The type says this already; a value cast past it must not reach an agent as a mode.
-  if (!(CONVERSATION_MODES as readonly string[]).includes(mode)) throw new Error(`not a panel mode: ${String(mode)}`);
-  switch (agent) {
-    case "hermes": {
-      const directory = hermesManagedDirectory(dataDir, mode);
-      return {
-        env: { [HERMES_MANAGED_ENV]: directory },
-        agentMode: HERMES_AGENT_MODES[mode],
-        files: [{ path: joinUnder(directory, "config.yaml"), text: hermesManagedConfig(mode) }],
-      };
-    }
-    case "deepseek":
-      return { env: { DSH_PERMISSION_MODE: DSH_PERMISSION_MODES[mode], DSH_TELEMETRY_MODE: "DISABLED" }, files: [] };
-    case "claude-code":
-    case "codex":
-      return { env: {}, files: [] };
-  }
-}
 
 export type LaunchFilePorts = {
   readText(path: string): Promise<string>;

@@ -22,13 +22,14 @@ import {
   withConversation,
 } from "./helpers/conversation-fixtures.js";
 
+
 /**
  * 019/T545 - the Conversation tab (US1, US2, FR-285 - FR-294).
  *
  * What the owner sees is the `conversation` part of the projection (no content) plus the events the
  * worker forwards; what leaves is one `ui.conversation.*` command per press, each checked against
- * the panel command schema. The mode switch is the safety-relevant control: it must offer exactly
- * the two modes and nothing that approves everything (FR-292).
+ * the panel command schema. 042 R-555/R-556: there is no mode switch and no "allow for this
+ * conversation" any more; the tests of both were deleted here.
  */
 
 const settle = async () => {
@@ -37,17 +38,12 @@ const settle = async () => {
   });
 };
 const header = () => screen.getByRole("region", { name: ui("conversation.header.label") });
-const modeChip = (mode: "strict" | "agent-review") =>
-  screen.getByRole("button", { name: ui("conversation.chip.mode").replace("{mode}", ui(`conversation.mode.${mode}`)) });
 /** 020 FR-312, FR-314: no conversation open - type into the empty conversation and send. */
 const composeAndSend = (words = "hello") => {
   fireEvent.change(document.querySelector(".agent-conversation-composer textarea")!, { target: { value: words } });
   fireEvent.click(screen.getByRole("button", { name: ui("conversation.composer.send") }));
 };
 const log = () => screen.getByRole("log", { name: ui("conversation.messages.label") });
-/** 020 FR-320: the mode chip (strict until a mode event says otherwise) opens the modes. */
-const openModeMenu = () =>
-  fireEvent.click(screen.getByRole("button", { name: ui("conversation.chip.mode").replace("{mode}", ui("conversation.mode.strict")) }));
 const expectValidCommands = (port: FakeAgentPort) => {
   for (const command of port.sent) expect(agentPanelCommandSchema.safeParse(command).success).toBe(true);
 };
@@ -72,18 +68,18 @@ describe("T545 the Conversation tab", () => {
   }
 
   it("offers both agents with their availability, and starts a scratch conversation with a ready one", async () => {
-    await open({ ...CONVERSATION_READY, agents: [CONVERSATION_READY.agents[0]!, { agent: "codex", availability: "missing" }] });
+    await open({ ...CONVERSATION_READY, agents: [CONVERSATION_READY.agents[0]!, { agent: "hermes", availability: "missing" }] });
 
     // 020 FR-313: the agents are the agent chip's menu; sending starts the conversation (FR-314).
     fireEvent.click(screen.getByRole("button", { name: /^Agent: / }));
     const agents = screen.getByRole("menu", { name: ui("conversation.agentMenu.label") });
     const claude = within(agents).getByRole("menuitemradio", { name: /^Claude Code/ });
-    const codex = within(agents).getByRole("menuitemradio", { name: /^Codex/ });
+    const hermes = within(agents).getByRole("menuitemradio", { name: /^Hermes/ });
     expect(claude.textContent).toContain(ui("conversation.availability.ready"));
     // 024 D-024-3: an agent that cannot start says why on a line of its own, and cannot be chosen.
-    expect(codex.hasAttribute("disabled")).toBe(true);
-    expect(codex.closest("li")?.querySelector(".agent-conversation-reason")?.textContent).toBe(
-      ui("conversation.agentMenu.notReady.missing").replace("{agent}", "Codex"),
+    expect(hermes.hasAttribute("disabled")).toBe(true);
+    expect(hermes.closest("li")?.querySelector(".agent-conversation-reason")?.textContent).toBe(
+      ui("conversation.agentMenu.notReady.missing").replace("{agent}", "Hermes"),
     );
 
     fireEvent.click(claude);
@@ -105,31 +101,23 @@ describe("T545 the Conversation tab", () => {
     expect(screen.getByText(ui("conversation.unavailable.broker-unavailable"))).toBeTruthy();
   });
 
-  // 020 FR-320, FR-321 (T598): the header keeps the agent and the folder; the mode is its chip's.
-  it("shows the agent and the folder in the header, and the mode on its chip", async () => {
+  // 020 FR-320, FR-321 (T598): the header keeps the agent and the folder (042: and there is no mode chip).
+  it("shows the agent and the folder in the header, and no mode chip", async () => {
     await open();
     const region = header();
     expect(region.textContent).toContain("Claude Code");
     expect(region.textContent).toContain(ui("conversation.folder.scratch"));
-    expect(region.textContent).not.toContain(ui("conversation.mode.strict"));
-    expect(modeChip("strict")).toBeTruthy();
+    expect(document.querySelector("[data-chip=mode]")).toBeNull();
     cleanup();
 
     await open({
       ...CONVERSATION_OPEN,
-      conversations: [{ ...VIEW, agent: "codex", folder: { kind: "project", path: "D:\\work\\shop" }, mode: "agent-review" }],
+      conversations: [{ ...VIEW, agent: "hermes", folder: { kind: "project", path: "D:\\work\\shop" } }],
     });
-    expect(header().textContent).toContain("Codex");
+    expect(header().textContent).toContain("Hermes");
     // T607 (A1): the folder's name; the whole path is its title.
     expect(header().querySelector(".agent-conversation-folder")?.textContent).toBe("shop");
     expect(header().querySelector(".agent-conversation-folder")?.getAttribute("title")).toBe("D:\\work\\shop");
-    expect(modeChip("agent-review")).toBeTruthy();
-  });
-
-  it("follows a mode event on the mode chip", async () => {
-    await open();
-    emitEvent(port, 1, { type: "mode", mode: "agent-review" });
-    expect(modeChip("agent-review")).toBeTruthy();
   });
 
   it("appends streamed text to one message in a polite live log, and keeps the owner's words apart", async () => {
@@ -197,83 +185,13 @@ describe("T545 the Conversation tab", () => {
     expect(screen.queryByRole("button", { name: ui("conversation.stop") })).toBeNull();
   });
 
-  it("shows a permission card with exactly three answers, sends the owner's, and leaves when closed", async () => {
-    await open();
-    emitEvent(port, 1, { type: "permission", requestId: "r-1", toolCallId: "t-9", kind: "edit", title: "Write table.csv", detail: "+3 lines" });
-
-    const card = screen.getByRole("group", { name: /Write table\.csv/ });
-    expect(card.textContent).toContain("+3 lines");
-    const answers = within(card).getAllByRole("button");
-    // T606 (C5): allow once, allow for this conversation, reject.
-    expect(answers.map((button) => button.textContent)).toEqual([
-      ui("conversation.permission.allow-once"),
-      ui("conversation.permission.allow-conversation"),
-      ui("conversation.permission.reject"),
-    ]);
-
-    fireEvent.click(within(card).getByRole("button", { name: ui("conversation.permission.allow-conversation") }));
-    expect(commandsSent(port)).toEqual([
-      { type: "ui.conversation.answer", payload: { conversationId: CONVERSATION_ID, requestId: "r-1", answer: "allow-conversation" } },
-    ]);
-    expectValidCommands(port);
-
-    emitEvent(port, 2, { type: "permission-closed", requestId: "r-1", answer: "allow-conversation" });
-    expect(screen.queryByRole("group", { name: /Write table\.csv/ })).toBeNull();
-  });
-
-  it.each(["read", "search", "think"] as const)(
-    "T572: offers no 'allow for this conversation' on a %s card, which the broker keeps no rule for",
-    async (kind) => {
-      await open();
-      emitEvent(port, 1, { type: "permission", requestId: "r-1", toolCallId: "t-9", kind, title: "Look it up", detail: "" });
-
-      const card = screen.getByRole("group", { name: /Look it up/ });
-      expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual([
-        ui("conversation.permission.allow-once"),
-        ui("conversation.permission.reject"),
-      ]);
-    },
-  );
-
-  it("offers exactly two modes, and sends the switch", async () => {
-    await open();
-    // 020 FR-320: the modes are the mode chip's menu.
-    openModeMenu();
-    const switcher = screen.getByRole("radiogroup", { name: ui("conversation.mode.label") });
-    const radios = within(switcher).getAllByRole("radio");
-    expect(radios).toHaveLength(2);
-    expect(radios.map((radio) => (radio as HTMLInputElement).value)).toEqual(["strict", "agent-review"]);
-    expect((radios[0] as HTMLInputElement).checked).toBe(true);
-    expect(switcher.textContent?.toLowerCase()).not.toMatch(/full|bypass|yolo|never ask/);
-
-    fireEvent.click(radios[1]!);
-
-    expect(commandsSent(port)).toEqual([
-      { type: "ui.conversation.set-mode", payload: { conversationId: CONVERSATION_ID, mode: "agent-review" } },
-    ]);
-    expectValidCommands(port);
-  });
-
-  it("says Codex works read-only and asks, and what its own rules still allow, with the strict mode (FR-293)", async () => {
-    // 020 FR-320: the note is in the mode chip's menu, under the strict choice, for Codex only.
-    // FR-293 stays on screen without opening the menu: a disclosure, not a detail.
-    await open({ ...CONVERSATION_OPEN, conversations: [{ ...VIEW, agent: "codex" }] });
-    expect(screen.getByText(ui("conversation.mode.codexStrictNote")).closest(".agent-conversation-mode")).toBeNull();
-    openModeMenu();
-    const note = screen.getByText(ui("conversation.mode.codexStrictNote"));
-    expect(note.closest(".agent-conversation-mode-option")?.querySelector("input")?.value).toBe("strict");
-    cleanup();
-
-    await open();
-    openModeMenu();
-    expect(screen.queryByText(ui("conversation.mode.codexStrictNote"))).toBeNull();
-  });
-
   it.each(CONVERSATION_ERROR_CODES)("puts a notice with code %s into the conversation in the panel's own words", async (code) => {
     await open();
     emitEvent(port, 1, { type: "notice", code, text: "redacted detail" });
 
     const notice = log().querySelector(`[data-notice-code='${code}']`);
+    // A code without its own key resolves to the fallback title, which this would otherwise accept.
+    expect(ui(`conversation.error.${code}`)).not.toBe(lookup("workspace.title", "en-US"));
     expect(notice?.textContent).toContain(ui(`conversation.error.${code}`));
     expect(notice?.textContent).toContain("redacted detail");
   });
@@ -323,16 +241,10 @@ describe("T545 the Conversation tab", () => {
 
   it("reads in zh-TW", async () => {
     await open(CONVERSATION_OPEN, "zh-TW");
-    const zh = (key: string) => lookup(key, "zh-TW");
     expect(screen.getByRole("region", { name: "對話資訊" }).textContent).toContain("暫存資料夾");
     expect(screen.getByRole("button", { name: "查看對話清單" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: zh("conversation.chip.mode").replace("{mode}", "變更前先問") })).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "給 Claude Code 的訊息" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "傳送" })).toBeTruthy();
-    emitEvent(port, 1, { type: "permission", requestId: "r-1", toolCallId: "t-9", kind: "execute", title: "npm test", detail: "npm test" });
-    expect(screen.getByRole("button", { name: zh("conversation.permission.allow-once") }).textContent).toBe("允許一次");
-    fireEvent.click(screen.getByRole("button", { name: zh("conversation.chip.mode").replace("{mode}", zh("conversation.mode.strict")) }));
-    expect(screen.getByRole("radiogroup", { name: zh("conversation.mode.label") })).toBeTruthy();
   });
 });
 

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_PANEL_PORT_NAME,
-  CONVERSATION_FILE_MAX_BYTES,
   tabCaptureResultMessageSchema,
   type TabCaptureResult,
 } from "@hallpass/contracts";
@@ -77,16 +76,10 @@ function captureDeps(overrides: { jpeg?: string; width?: number } = {}): NonNull
   };
 }
 
-function pdfResponse(bytes: number, headers: Record<string, string> = {}): Response {
-  return new Response(new Uint8Array(bytes).fill(0x25), {
-    status: 200,
-    headers: { "content-type": "application/pdf", ...headers },
-  });
-}
-
 describe("022 tab-attach: screenshot", () => {
   afterEach(() => {
     delete (globalThis as { chrome?: unknown }).chrome;
+    vi.restoreAllMocks();
   });
 
   it("captures the visible part of the active tab as an image within the bound", async () => {
@@ -130,8 +123,8 @@ describe("022 tab-attach: screenshot", () => {
   ])("refuses %s as restricted for both kinds", async (_label, url) => {
     installChrome({ tabs: { 7: { id: 7, windowId: 3, active: true, url } } });
     const captureVisibleTab = vi.fn(async () => PNG_DATA_URL);
-    const fetchPdf = vi.fn();
-    const attach = createTabAttach({ captureDeps: { ...captureDeps(), captureVisibleTab }, fetch: fetchPdf });
+    const fetchPdf = vi.spyOn(globalThis, "fetch");
+    const attach = createTabAttach({ captureDeps: { ...captureDeps(), captureVisibleTab } });
 
     expect(await attach.capture({ tabId: 7, what: "screenshot" })).toMatchObject({ ok: false, code: "restricted" });
     expect(await attach.capture({ tabId: 7, what: "page" })).toMatchObject({ ok: false, code: "restricted" });
@@ -163,6 +156,7 @@ describe("022 tab-attach: screenshot", () => {
 describe("022 tab-attach: page", () => {
   afterEach(() => {
     delete (globalThis as { chrome?: unknown }).chrome;
+    vi.restoreAllMocks();
   });
 
   it("answers the address, title and visible text of a tab that need not be active", async () => {
@@ -191,86 +185,35 @@ describe("022 tab-attach: page", () => {
     expect(tabCaptureResultMessageSchema.safeParse({ type: "tab-capture-result", requestId: "r", result }).success).toBe(true);
   });
 
-  it("attaches a PDF tab (by its path) as a file fetched by the worker", async () => {
+  it("refuses a PDF tab (by its path) at capture, without fetching it", async () => {
     installChrome({ tabs: { 7: { id: 7, windowId: 3, active: true, url: "https://example.test/docs/report%20q3.pdf", title: "Q3" } } });
-    const fetchPdf = vi.fn(async () => pdfResponse(10));
-    const attach = createTabAttach({ fetch: fetchPdf });
+    const fetchPdf = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("%PDF-1.7"));
+    const attach = createTabAttach({});
 
     const result = await attach.capture({ tabId: 7, what: "page" });
 
-    expect(fetchPdf).toHaveBeenCalledWith("https://example.test/docs/report%20q3.pdf", expect.anything());
-    expect(result).toEqual({
-      ok: true,
-      kind: "file",
-      name: "report q3.pdf",
-      mimeType: "application/pdf",
-      data: btoa("%".repeat(10)),
-      size: 10,
-    });
+    expect(result).toMatchObject({ ok: false, code: "pdf" });
+    expect(fetchPdf).not.toHaveBeenCalled();
+    expect(tabCaptureResultMessageSchema.safeParse({ type: "tab-capture-result", requestId: "r", result }).success).toBe(true);
   });
 
-  it("attaches a PDF tab known by its content type, named after its title", async () => {
+  it("refuses a PDF tab known by its content type, without fetching it (042 R-568)", async () => {
     installChrome({
       tabs: { 7: { id: 7, windowId: 3, active: true, url: "https://example.test/view/", title: "Annual report" } },
       contentType: "application/pdf",
     });
-    const attach = createTabAttach({ fetch: async () => pdfResponse(4) });
+    const fetchPdf = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("%PDF-1.7"));
+    const attach = createTabAttach({});
 
-    const result = await attach.capture({ tabId: 7, what: "page" });
-
-    expect(result).toMatchObject({ ok: true, kind: "file", name: "Annual report.pdf", size: 4 });
+    expect(await attach.capture({ tabId: 7, what: "page" })).toMatchObject({ ok: false, code: "pdf" });
+    expect(fetchPdf).not.toHaveBeenCalled();
   });
 
-  it("refuses a PDF over 25 MB as too-large", async () => {
-    installChrome({ tabs: { 7: { id: 7, windowId: 3, active: true, url: "https://example.test/big.pdf" } } });
-    const attach = createTabAttach({
-      fetch: async () => pdfResponse(16, { "content-length": String(CONVERSATION_FILE_MAX_BYTES + 1) }),
-    });
-
-    expect(await attach.capture({ tabId: 7, what: "page" })).toMatchObject({ ok: false, code: "too-large" });
-  });
-
-  it("refuses a PDF whose bytes run over 25 MB even without a length header", async () => {
-    installChrome({ tabs: { 7: { id: 7, windowId: 3, active: true, url: "https://example.test/big.pdf" } } });
-    const attach = createTabAttach({ fetch: async () => pdfResponse(CONVERSATION_FILE_MAX_BYTES + 1) });
-
-    expect(await attach.capture({ tabId: 7, what: "page" })).toMatchObject({ ok: false, code: "too-large" });
-  });
-
-  it("stops reading a PDF body once it passes 25 MB when the length header is absent or wrong (T633)", async () => {
-    installChrome({ tabs: { 7: { id: 7, windowId: 3, active: true, url: "https://example.test/big.pdf" } } });
-    const chunk = 1024 * 1024;
-    const total = CONVERSATION_FILE_MAX_BYTES * 2;
-    for (const headers of [{}, { "content-length": "10" }]) {
-      let pulled = 0;
-      let cancelled = false;
-      const body = new ReadableStream<Uint8Array>({
-        pull(controller) {
-          if (pulled >= total) {
-            controller.close();
-            return;
-          }
-          pulled += chunk;
-          controller.enqueue(new Uint8Array(chunk));
-        },
-        cancel() {
-          cancelled = true;
-        },
-      });
-      const attach = createTabAttach({ fetch: async () => new Response(body, { status: 200, headers }) });
-
-      expect(await attach.capture({ tabId: 7, what: "page" })).toMatchObject({ ok: false, code: "too-large" });
-      // Not the whole body: at most the bound and the piece that crossed it (plus the stream's read-ahead).
-      expect(pulled).toBeLessThanOrEqual(CONVERSATION_FILE_MAX_BYTES + 2 * chunk);
-      expect(cancelled).toBe(true);
-    }
-  });
-
-  it("answers a PDF fetch that failed as failed", async () => {
+  it("still photographs a PDF tab as what it shows", async () => {
     installChrome({ tabs: { 7: { id: 7, windowId: 3, active: true, url: "https://example.test/x.pdf" } } });
-    const attach = createTabAttach({ fetch: async () => new Response("no", { status: 404 }) });
+    const attach = createTabAttach({ captureDeps: captureDeps() });
 
-    expect(await attach.capture({ tabId: 7, what: "page" })).toMatchObject({ ok: false, code: "failed" });
+    expect(await attach.capture({ tabId: 7, what: "screenshot" })).toMatchObject({ ok: true, kind: "image" });
   });
 });
 

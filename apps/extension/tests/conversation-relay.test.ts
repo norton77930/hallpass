@@ -701,6 +701,24 @@ describe("T547 conversation relay: forwarding (pure)", () => {
     expect(relay.panelState(true).active).toBe(SECOND);
   });
 
+  it("042 R-554: an open refused with agent-retired stays on the chosen conversation, so the panel shows its retired view", () => {
+    const { relay, panels } = harness();
+    opened(relay);
+
+    relay.command({ type: "ui.conversation.open", payload: { conversationId: SECOND }, commandId: "p-1" });
+    relay.receive({
+      type: "conversation-result",
+      sessionId: BROKER,
+      commandId: "p-1",
+      ok: false,
+      error: { code: "agent-retired", detail: "This agent is no longer offered in the side panel." },
+    } as never);
+
+    expect(relay.panelState(true).active).toBe(SECOND);
+    expect(viewOf(relay, SECOND)).toMatchObject({ resumable: false });
+    expect(panels.at(-1)).toMatchObject({ type: "conversation-result", payload: { commandId: "p-1", ok: false } });
+  });
+
   it("T610: any other refused open goes back to the conversation open before it, or to none", () => {
     const { relay } = harness();
     opened(relay);

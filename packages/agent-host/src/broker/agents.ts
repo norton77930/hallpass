@@ -10,11 +10,17 @@ import {
   type ConversationAgentAvailability,
   type ConversationAgentNote,
   type ConversationError,
-  type ConversationMode,
+  panelAgentEntry,
+  type PANEL_AGENT_ENTRIES,
+  type PanelAgentEntry,
 } from "@hallpass/contracts";
 import { hostDataDirectory } from "../host-paths.js";
-import { HERMES_AGENT_MODES, launchSettings, writeLaunchFiles } from "./agent-launch-settings.js";
-import { CODEX_SHIM_COMMAND, CODEX_SHIM_ENV, codexAdapterModesAsMeasured } from "./codex-strict.js";
+import {
+  HERMES_AGENT_MODE,
+  hermesLaunchSettings,
+  writeLaunchFiles,
+  type LaunchSettings,
+} from "./agent-launch-settings.js";
 import { redact, withoutEnvironmentValues } from "./redact.js";
 import { runCommand } from "./run-command.js";
 import { WHERE_EXE } from "./windows-programs.js";
@@ -25,12 +31,12 @@ import { joinUnder, pathFor } from "./data-path.js";
  * Finding the owner's coding agent and what speaks ACP to it (019/T530, T531, T534; R-314, R-315,
  * R-322; 021 R-345, R-348). An agent is obtained one of three ways (`AgentKind`):
  *
- * - `adapter` (Claude Code, Codex): the owner has the CLI; the broker installs the slim ACP adapter
+ * - `adapter` (Claude Code): the owner has the CLI; the broker installs the slim ACP adapter
  *   beside it (install.ts) and starts the adapter with the CLI's absolute path in an environment
  *   variable, so the adapter does not need its own bundled copy;
  * - `installed` (Hermes): the owner installed a program that speaks ACP itself; the broker only finds
  *   it, checks its exact version and starts it;
- * - `fetched` (DeepSeek): an ACP package the broker fetches into the agent folder from the manifest and
+ * - `fetched` (Usher, S6): an ACP package the broker fetches into the agent folder from the manifest and
  *   lockfile Hallpass ships, like an adapter, and starts under its own node.
  *
  * Everything that touches the machine (running a command, reading a file) goes through `AgentPorts`
@@ -39,28 +45,21 @@ import { joinUnder, pathFor } from "./data-path.js";
 
 export type AgentKind = "adapter" | "installed" | "fetched";
 
-/**
- * R-316 / R-351: what a panel mode is for one agent. `agentMode` is the agent's own mode id, set with
- * `session/set_mode` (for a launch-time agent, after `session/new`); absent when the agent has none.
- * `atLaunch` means the mode is fixed when the agent starts (environment and settings layer,
- * agent-launch-settings.ts), so changing it restarts the agent.
- */
-export type AgentModeSetting = { agentMode?: string; atLaunch: boolean };
-
 type DescriptionCommon = {
-  /** What the owner sees in sentences. */
+  /** The entry's id. */
+  id: string;
+  /** What the owner sees in sentences: the entry's English name. */
   label: string;
   /**
    * The version Hallpass was tested with (R-315): the CLI's (adapter; later ones are accepted), the
    * program's (installed; required exactly), or the package's (fetched; pinned exactly).
    */
   tested: string;
-  modes: Readonly<Record<ConversationMode, AgentModeSetting>>;
   /**
-   * D-021-16 (R-359): the agent keeps the mode its session was created with, whatever a later launch
-   * says, so the mode is chosen with the start and never changed (`CONVERSATION_MODE_FIXED_AGENTS`).
+   * 042 R-556: the agent's own mode in the panel's one launch shape, set with `session/set_mode` and
+   * confirmed after every session opening; absent for an agent without ACP modes (nothing is set).
    */
-  modeFixedOnceStarted: boolean;
+  agentMode?: string;
   /** How a stopped conversation continues (R-352): with replay (`session/load`) or without (`session/resume`). */
   continueWith: "session/load" | "session/resume";
   /** 023 R-365: the agent can be given MCP servers - Hallpass's browser tools among them. */
@@ -75,6 +74,12 @@ type DescriptionCommon = {
    * `config.yaml`, `model.key_env` / `model.api_key_env` (user-environment.ts). Absent: not looked for.
    */
   keyNameSource?: "hermes-config";
+  /** 042 R-557..R-559: how the entry keeps the agent to the browser tools. */
+  lock: PanelAgentEntry["lock"];
+  /** 042 R-559: how readiness learns the agent is signed in, and the owner's next step when it is not. */
+  signIn: PanelAgentEntry["signIn"];
+  /** 042 R-554: no longer offered in the panel; never launched. */
+  retired: boolean;
 };
 
 export type AdapterDescription = DescriptionCommon & {
@@ -117,8 +122,6 @@ export type FetchedDescription = DescriptionCommon & {
 
 export type AgentDescription = AdapterDescription | InstalledDescription | FetchedDescription;
 
-const TEN_MINUTES = 10 * 60 * 1000;
-
 /**
  * R-314 / R-315: an adapter's `npm ci` leaves out its optional dependencies - the adapter's bundled CLI,
  * since the owner's own CLI is used. No install script runs either way.
@@ -126,99 +129,201 @@ const TEN_MINUTES = 10 * 60 * 1000;
 export const ADAPTER_NPM_CI_ARGS = ["ci", "--omit=optional", "--ignore-scripts", "--no-audit", "--no-fund"] as const;
 
 /**
- * R-357: a fetched agent keeps its optional dependencies - DeepSeek's platform native bindings are
+ * R-357: a fetched agent keeps its optional dependencies - a package's platform native bindings are
  * optionalDependencies, and without them it cannot boot ("No usable native binding found").
  */
 export const FETCHED_NPM_CI_ARGS = ["ci", "--ignore-scripts", "--no-audit", "--no-fund"] as const;
 
+/** What an adapter's hook adds to its environment, beside the adapter's own `bin` entry (`entry`). */
+export type BeforeLaunchContext = { cliPath: string; entry: string; ports: AgentPorts };
+
 /**
- * The agents (data-model "Agent description"), in contract order. Claude Code and Codex are exactly
- * the 019 pins; every mode maps to something the owner can see in the panel, and no mode maps to an
- * agent's full-access mode (Codex `agent-full-access`, Hermes `dont_ask`, DeepSeek
- * `danger-full-access`).
+ * 042 R-553 (data-model "Host-only hooks"): what the broker does for one agent beyond its entry, keyed
+ * by entry id and absent for most entries - an entry with no hooks launches on its data alone.
  */
-export const AGENT_DESCRIPTIONS = {
+export type AgentHooks = {
+  /** The version tested with; default the entry's pinned package version. An `installed` entry must have one (hooksUnmet). */
+  tested?: string;
+  /**
+   * Which of the host's setup-step readers an `installed` entry uses (Git Bash, the program, its MCP
+   * component, its key variable). Only Hermes' exists; an `installed` entry without it is not Hermes (hooksUnmet).
+   */
+  setupSteps?: "hermes";
+  agentMode?: string;
+  checksBrowserTools?: boolean;
+  keyNameSource?: "hermes-config";
+  notes?: readonly ConversationAgentNote[];
+  /** What the panel says when the agent did not take the browser tools; default names the agent by its label. */
+  browserToolsMissing?: string;
+  /** Where the agent keeps its model and key, said when it could not reach its model; default `<label>'s own settings`. */
+  modelSettingsAt?: string;
+  /** Where the program usually is when it is not on the PATH (R-315, R-345). */
+  knownLocations?: (env: AgentPorts["env"]) => string[];
+  /** The environment and files the launch sets (agent-launch-settings.ts). */
+  launchSettings?: (dataDir: string) => LaunchSettings;
+  /** An adapter's environment: what hands it the owner's CLI. */
+  beforeLaunch?: (context: BeforeLaunchContext) => Promise<Record<string, string>>;
+};
+
+const userBin = (env: AgentPorts["env"], file: string) => (env.USERPROFILE ? [win32.join(env.USERPROFILE, ".local", "bin", file)] : []);
+
+/**
+ * The shipped agents' hooks. Claude Code: R-557's lock was measured on 2.1.330 (the entry's
+ * `minVersion`), so that is the version it was tested with; its adapter gets the CLI's absolute path
+ * in `CLAUDE_CODE_EXECUTABLE` (R-315). Hermes (R-347, R-558): `default` under the one managed layer.
+ * Retired entries (Codex, DeepSeek; R-554) have none: they are never launched.
+ */
+const AGENT_HOOKS: Readonly<Partial<Record<string, AgentHooks>>> = {
   "claude-code": {
-    kind: "adapter",
-    label: "Claude Code",
-    tested: "2.1.302",
-    package: "@agentclientprotocol/claude-agent-acp",
-    version: "0.81.2",
-    cliFile: "claude.exe",
-    installTimeoutMs: TEN_MINUTES,
-    npmCiArgs: ADAPTER_NPM_CI_ARGS,
-    modes: { strict: { agentMode: "default", atLaunch: false }, "agent-review": { agentMode: "auto", atLaunch: false } },
-    modeFixedOnceStarted: false,
-    continueWith: "session/load",
-    takesBrowserTools: true,
-    checksBrowserTools: false,
+    tested: "2.1.330",
+    agentMode: "default",
+    knownLocations: (env) => userBin(env, "claude.exe"),
+    beforeLaunch: async ({ cliPath }) => ({ CLAUDE_CODE_EXECUTABLE: cliPath }),
+    modelSettingsAt: "Claude Code's own sign-in and model settings",
   },
-  // Codex strict mode rests on this exact adapter (codex-strict.ts): a version bump means measuring
-  // T573 again (does `read-only` still ask before every in-folder write through the shim?) and
-  // updating `codexAdapterModesAsMeasured`; until then a launch refuses an adapter whose modes differ.
-  codex: {
-    kind: "adapter",
-    label: "Codex",
-    tested: "0.163.0",
-    package: "@agentclientprotocol/codex-acp",
-    version: "1.13.1",
-    cliFile: "codex.cmd",
-    installTimeoutMs: TEN_MINUTES,
-    npmCiArgs: ADAPTER_NPM_CI_ARGS,
-    modes: { strict: { agentMode: "read-only", atLaunch: false }, "agent-review": { agentMode: "agent", atLaunch: false } },
-    modeFixedOnceStarted: false,
-    continueWith: "session/load",
-    takesBrowserTools: true,
-    checksBrowserTools: false,
-  },
-  // R-347: strict is Hermes' `default` mode under a managed layer that switches its command,
-  // code-running, helper-agent and saved-login tools off; never `dont_ask`.
   hermes: {
-    kind: "installed",
-    label: "Hermes",
     tested: "0.22.2",
-    cliFile: "hermes",
-    launchArgs: ["acp"],
-    modes: {
-      strict: { agentMode: HERMES_AGENT_MODES.strict, atLaunch: true },
-      "agent-review": { agentMode: HERMES_AGENT_MODES["agent-review"], atLaunch: true },
-    },
-    // Restarted into the new mode's launch settings, and its session takes the mode set after the load.
-    modeFixedOnceStarted: false,
-    continueWith: "session/load",
-    expectedAccepts: { image: true, context: false },
-    takesBrowserTools: true,
+    setupSteps: "hermes",
+    agentMode: HERMES_AGENT_MODE,
     checksBrowserTools: true,
     keyNameSource: "hermes-config",
+    browserToolsMissing:
+      "Hermes did not take Hallpass's browser tools, so it cannot use this browser. Hermes needs its optional MCP component for them: add it to your Hermes installation, then start a new conversation.",
+    modelSettingsAt: "Hermes' own settings (run `hermes model` in a terminal; they live in %LOCALAPPDATA%\\hermes, or HERMES_HOME if set)",
+    knownLocations: (env) => userBin(env, "hermes.exe"),
+    launchSettings: hermesLaunchSettings,
   },
-  // R-346, R-349: 611 packages measured at 9-13 minutes, so a longer bound; its permission mode is an
-  // environment variable fixed at start (no ACP modes), never `danger-full-access`.
-  deepseek: {
-    kind: "fetched",
-    label: "DeepSeek",
-    tested: "0.2.1-rc.2",
-    package: "@deepseek-ai/dsh",
-    version: "0.2.1-rc.2",
-    launchArgs: ["--profile", "acp"],
-    installTimeoutMs: 30 * 60 * 1000,
-    npmCiArgs: FETCHED_NPM_CI_ARGS,
-    modes: { strict: { atLaunch: true }, "agent-review": { atLaunch: true } },
-    // D-021-16 (R-359): its session keeps the permission mode of its `session/new`; a resumed session
-    // ignores the launch environment, so a restart cannot change it.
-    modeFixedOnceStarted: true,
-    continueWith: "session/resume",
-    // 023 R-365: it takes no MCP servers, so the browser tools never reach it.
-    takesBrowserTools: false,
-    checksBrowserTools: false,
-    expectedAccepts: { image: true, context: false },
-    notes: ["pre-release"],
-  },
-} as const satisfies Readonly<Record<ConversationAgent, AgentDescription>>;
+};
 
-/** The 019 name of the table, kept for the callers that only need an agent's `label`. */
-export const AGENT_ADAPTERS = AGENT_DESCRIPTIONS;
+/** An entry's description: its data, with its hooks where it has them. */
+function descriptionOf(entry: PanelAgentEntry, hooks: AgentHooks): AgentDescription {
+  const common: DescriptionCommon = {
+    id: entry.id,
+    label: entry.names["en-US"],
+    tested: hooks.tested ?? (entry.obtain.kind === "installed" ? "" : entry.obtain.version),
+    ...(hooks.agentMode === undefined ? {} : { agentMode: hooks.agentMode }),
+    continueWith: entry.continueWith === "load" ? "session/load" : "session/resume",
+    takesBrowserTools: entry.takesBrowserTools,
+    checksBrowserTools: hooks.checksBrowserTools ?? false,
+    ...(hooks.keyNameSource === undefined ? {} : { keyNameSource: hooks.keyNameSource }),
+    lock: entry.lock,
+    signIn: entry.signIn,
+    retired: entry.retired !== undefined,
+  };
+  const accepts = entry.start.expectedAccepts ?? { image: false, context: false };
+  const launchArgs = entry.start.launchArgs ?? [];
+  switch (entry.obtain.kind) {
+    case "adapter":
+      return {
+        ...common,
+        kind: "adapter",
+        package: entry.obtain.package,
+        version: entry.obtain.version,
+        cliFile: entry.start.cliFile ?? entry.id,
+        installTimeoutMs: entry.obtain.installTimeoutMs,
+        npmCiArgs: ADAPTER_NPM_CI_ARGS,
+      };
+    case "installed":
+      return { ...common, kind: "installed", cliFile: entry.start.cliFile ?? entry.id, launchArgs, expectedAccepts: accepts };
+    case "fetched":
+      return {
+        ...common,
+        kind: "fetched",
+        package: entry.obtain.package,
+        version: entry.obtain.version,
+        launchArgs,
+        installTimeoutMs: entry.obtain.installTimeoutMs,
+        npmCiArgs: FETCHED_NPM_CI_ARGS,
+        expectedAccepts: accepts,
+        notes: hooks.notes ?? [],
+      };
+  }
+}
 
-const describeAgent = (agent: ConversationAgent): AgentDescription => AGENT_DESCRIPTIONS[agent];
+/** TEST ONLY (T1145): entries a test injected, looked up before the shipped ones. */
+const injectedEntries = new Map<string, { entry: PanelAgentEntry; hooks: AgentHooks }>();
+
+/**
+ * TEST ONLY - the host never calls this (T1145, R-553). Adds `entry` (and its `hooks`) to the lookup
+ * under its id, ahead of the shipped entries, so a test drives the broker's paths for an entry
+ * shape no shipped entry has yet (Usher's: fetched, with the browser tools, `usher-status`
+ * sign-in) through the same lookup every caller uses. The id need not be a shipped one: cast it to
+ * `ConversationAgent` to pass it in. Returns the undo; call it in `afterEach`.
+ */
+export function injectTestAgentEntry(entry: PanelAgentEntry, hooks: AgentHooks = {}): () => void {
+  injectedEntries.set(entry.id, { entry, hooks });
+  return () => {
+    injectedEntries.delete(entry.id);
+  };
+}
+
+/** The entry of `agent`: an injected one (tests), else the shipped one. */
+export function agentEntry(agent: ConversationAgent): PanelAgentEntry {
+  return injectedEntries.get(agent)?.entry ?? panelAgentEntry(agent);
+}
+
+/** The host hooks of `agent`, none when it has none. */
+export function agentHooks(agent: ConversationAgent): AgentHooks {
+  return injectedEntries.get(agent)?.hooks ?? AGENT_HOOKS[agent] ?? {};
+}
+
+/** 042 R-553: the description of `agent` - its entry (contracts `panel-agents.ts`) and its host hooks. */
+export function describeAgent(agent: ConversationAgent): AgentDescription {
+  return descriptionOf(agentEntry(agent), agentHooks(agent));
+}
+
+/** 042 R-554: the entry is retired - its conversations are read-only and it is never launched. */
+export function isRetired(agent: ConversationAgent): boolean {
+  return agentEntry(agent).retired !== undefined;
+}
+
+/**
+ * 042 R-558 (architecture review N2): the one place a lock that needs the host is checked - an entry
+ * locked `hermes-managed` without the hook that writes its managed layer would start unlocked, so it
+ * is not started at all. Answers why, or undefined when the lock can be applied.
+ */
+export function lockUnmet(agent: ConversationAgent): string | undefined {
+  if (agentEntry(agent).lock.kind === "hermes-managed" && agentHooks(agent).launchSettings === undefined) {
+    return `Hallpass cannot keep ${agentEntry(agent).names["en-US"]} to the browser tools, so it was not started.`;
+  }
+  return undefined;
+}
+
+/**
+ * 042 T1177 F4 (architecture review I2): the one place an `installed` entry's host hooks are checked. What
+ * the host does for an installed program - the version it was tested with, the setup steps, the Git Bash
+ * note - is Hermes'; an installed entry without those hooks is never treated as Hermes: it is not ready
+ * and is not started. Answers why, or undefined when the hooks are there (and for every other kind).
+ */
+export function hooksUnmet(agent: ConversationAgent): string | undefined {
+  const entry = agentEntry(agent);
+  if (entry.obtain.kind !== "installed") return undefined;
+  const hooks = agentHooks(agent);
+  if (hooks.tested !== undefined && hooks.setupSteps !== undefined) return undefined;
+  return `Hallpass cannot check ${entry.names["en-US"]} on this computer yet, so it was not started.`;
+}
+
+/** The launch settings of `agent` (agent-launch-settings.ts): none unless its hooks say. */
+export function launchSettings(agent: ConversationAgent, dataDir: string): LaunchSettings {
+  return agentHooks(agent).launchSettings?.(dataDir) ?? { env: {}, files: [] };
+}
+
+/**
+ * The shipped descriptions per id, their kinds read from the entries themselves (042 architecture
+ * review): a new entry needs no table here. The retired entries keep their kinds so a stored
+ * conversation of theirs still names its agent.
+ */
+type ShippedEntry<A extends ConversationAgent> = Extract<(typeof PANEL_AGENT_ENTRIES)[number], { id: A }>;
+type DescriptionOfKind<K> = K extends "adapter" ? AdapterDescription : K extends "installed" ? InstalledDescription : FetchedDescription;
+type ShippedDescriptions = { readonly [A in ConversationAgent]: DescriptionOfKind<ShippedEntry<A>["obtain"]["kind"]> };
+
+/**
+ * The shipped agents' descriptions, in contract order, for tests that read a field of one kind.
+ * Host code asks `describeAgent`, which also sees an entry a test injected.
+ */
+export const AGENT_DESCRIPTIONS: ShippedDescriptions = Object.fromEntries(
+  CONVERSATION_AGENTS.map((agent) => [agent, descriptionOf(panelAgentEntry(agent), AGENT_HOOKS[agent] ?? {})]),
+) as unknown as ShippedDescriptions;
 
 /** The versions each agent was tested with (R-315, R-345); for the messages. */
 export const TESTED_AGENT_VERSIONS: Readonly<Record<ConversationAgent, string>> = Object.fromEntries(
@@ -258,8 +363,6 @@ export type AgentPorts = {
   };
   /** The node that runs the adapter: the broker's own (`process.execPath`). */
   nodePath: string;
-  /** `codex-app-server-shim.js` beside the broker's entry (codex-strict.ts; SC-135). */
-  codexShimEntry: string;
   fs: {
     exists(path: string): Promise<boolean>;
     readText(path: string): Promise<string>;
@@ -273,13 +376,12 @@ export type AgentPorts = {
 /** The bound of an external command a launch runs (`where.exe`, `--version` before a start). */
 export const LAUNCH_EXEC_BOUND_MS = 15_000;
 
-/** The real machine. `codexShimEntry` is resolved by the broker's entry, beside itself in both layouts. */
-export function defaultAgentPorts(codexShimEntry: string, env: NodeJS.ProcessEnv = process.env): AgentPorts {
+/** The real machine. */
+export function defaultAgentPorts(env: NodeJS.ProcessEnv = process.env): AgentPorts {
   return {
     dataDir: hostDataDirectory(env),
     env: { USERPROFILE: env.USERPROFILE, APPDATA: env.APPDATA, ProgramFiles: env.ProgramFiles, ComSpec: env.ComSpec },
     nodePath: process.execPath,
-    codexShimEntry,
     fs: {
       exists: (path) =>
         access(path).then(
@@ -407,7 +509,7 @@ const adapterPackageDirectory = async (agent: ConversationAgent, ports: AgentPor
     ...requirePackage(agent).package.split("/"),
   );
 
-/** The first semver in a CLI's `--version` output (`2.1.302 (Claude Code)`, `codex-cli 0.162.1`). */
+/** The first semver in a CLI's `--version` output (`2.1.302 (Claude Code)`). */
 export function parseVersion(text: string): string | undefined {
   return /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/.exec(text)?.[0];
 }
@@ -417,17 +519,7 @@ const shellSafe = (path: string) => !/["%\r\n\0]/.test(path);
 
 /** Where the program usually is when it is not on the PATH (R-315, R-345). */
 function knownLocations(agent: ConversationAgent, env: AgentPorts["env"]): string[] {
-  const userBin = (file: string) => (env.USERPROFILE ? [win32.join(env.USERPROFILE, ".local", "bin", file)] : []);
-  switch (agent) {
-    case "claude-code":
-      return userBin("claude.exe");
-    case "codex":
-      return env.APPDATA ? [win32.join(env.APPDATA, "npm", "codex.cmd")] : [];
-    case "hermes":
-      return userBin("hermes.exe");
-    case "deepseek":
-      return [];
-  }
+  return agentHooks(agent).knownLocations?.(env) ?? [];
 }
 
 /** `where.exe <name>`, the lines it printed; none when it fails or cannot run. */
@@ -518,38 +610,165 @@ export type AgentStatus = {
   cliPath?: string;
 };
 
+/** -1, 0 or 1 as `a` is below, at or above `b`; a pre-release is below its release. */
+export function compareVersions(a: string, b: string): number {
+  const parts = (version: string) => {
+    const [core = "", pre] = version.split("-", 2);
+    return { numbers: core.split(".").map((part) => Number.parseInt(part, 10) || 0), pre };
+  };
+  const left = parts(a);
+  const right = parts(b);
+  for (let index = 0; index < Math.max(left.numbers.length, right.numbers.length); index++) {
+    const difference = (left.numbers[index] ?? 0) - (right.numbers[index] ?? 0);
+    if (difference !== 0) return Math.sign(difference);
+  }
+  if (left.pre === right.pre) return 0;
+  if (left.pre === undefined) return 1;
+  if (right.pre === undefined) return -1;
+  return left.pre < right.pre ? -1 : 1;
+}
+
+/**
+ * 042 R-559: how long `<cli> status --json` may take before the sign-in is "could not check". Measured
+ * on Usher 0.1.0 (042): the first run after a download took 10.4 s, then 7.3, 6.3 and 4.4 s, so 10 s
+ * made every fresh download read Needs sign-in. 30 s is AGENT_VERSION_RETRY_BOUND_MS, the bound of the
+ * other slow-start command. The settings page's readiness check asks it at READINESS_EXEC_BOUND_MS, so
+ * it holds no overview, and retries a miss in the background at this bound (`signInTimedOut`).
+ */
+export const SIGN_IN_CHECK_BOUND_MS = 30_000;
+
+/** A provider name as the status command may say one; anything else is not taken from its output. */
+const PROVIDER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
+
+/**
+ * 042 R-559 (U1): the providers `<cli> status --json` says have a usable credential - names only, and
+ * nothing else of the output is kept. Read leniently while the command's shape is settled on Usher's
+ * side: `{ "providers": [...] }` or the list itself, each provider a name or an object with `name`
+ * (or `provider` / `id`) and, if it says so, whether it is usable (`usable`, `signedIn`, `ok`,
+ * `available`). Undefined when the output is no such answer.
+ */
+export function usableProviders(stdout: string): string[] | undefined {
+  let answer: unknown;
+  try {
+    answer = JSON.parse(stdout.trim());
+  } catch {
+    return undefined;
+  }
+  const list = Array.isArray(answer)
+    ? answer
+    : answer && typeof answer === "object" && Array.isArray((answer as { providers?: unknown }).providers)
+      ? ((answer as { providers: unknown[] }).providers)
+      : undefined;
+  if (list === undefined) return undefined;
+  const names: string[] = [];
+  for (const item of list) {
+    if (typeof item === "string") {
+      if (PROVIDER_NAME.test(item)) names.push(item);
+      continue;
+    }
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const name = [record.name, record.provider, record.id].find((value): value is string => typeof value === "string");
+    if (name === undefined || !PROVIDER_NAME.test(name)) continue;
+    const said = [record.usable, record.signedIn, record.ok, record.available].find((value): value is boolean => typeof value === "boolean");
+    if (said !== false) names.push(name);
+  }
+  return names.map((name) => redact(name));
+}
+
+/**
+ * 042 R-559: whether a fetched agent with an `usher-status` sign-in has a provider it can use, from
+ * `<node> <bin entry> status --json` bounded at SIGN_IN_CHECK_BOUND_MS. `none` and `unknown` (no
+ * answer in time, a failed command, an answer that is not one) are both needs-sign-in.
+ */
+async function signInState(agent: ConversationAgent, ports: AgentPorts): Promise<"signed-in" | "none" | "unknown"> {
+  try {
+    const entry = await packageBinEntry(agent, ports);
+    const result = await withinBound(
+      ports.exec(ports.nodePath, [entry, "status", "--json"], { timeoutMs: SIGN_IN_CHECK_BOUND_MS }),
+      { code: null, stdout: "", stderr: "", timedOut: true },
+      SIGN_IN_CHECK_BOUND_MS,
+    );
+    if (result.timedOut === true || result.code !== 0) return "unknown";
+    const providers = usableProviders(result.stdout);
+    if (providers === undefined) return "unknown";
+    return providers.length > 0 ? "signed-in" : "none";
+  } catch {
+    return "unknown";
+  }
+}
+
 /**
  * missing (no CLI) | version-problem (found, but `--version` gives nothing usable) | needs-install
- * (the pinned adapter is not there) | ready. A CLI newer than the tested one is still ready: there
- * is no hard range, a start failure is what says "different version" (classifyStartFailure).
+ * (the pinned adapter is not there) | needs-sign-in (042 R-559) | ready. A CLI newer than the tested
+ * one is still ready: there is no hard range, a start failure is what says "different version"
+ * (classifyStartFailure) - except below the floor of a Claude Code lock (R-557: the version the lock
+ * was measured on, the entry's `minVersion`), which is a version problem, as is a version that cannot
+ * be read: the lock is not trusted on a version it was not measured on, so the agent is not started.
  *
  * 021: an installed program (Hermes) must be exactly the tested version - another one is a version
  * problem naming both - and needs nothing downloaded; without Git Bash it stays ready with the
- * `git-missing` note (R-348). A fetched agent (DeepSeek) has no program to find: it needs the
- * download until its pinned package is in the agent folder, and always carries its notes.
+ * `git-missing` note (R-348). A fetched agent has no program to find: it needs the download until its
+ * pinned package is in the agent folder, and always carries its notes; one whose entry checks the
+ * sign-in with `usher-status` is needs-sign-in until its status command names a usable provider.
  */
 export async function agentAvailability(agent: ConversationAgent, ports: AgentPorts): Promise<AgentStatus> {
   const description = describeAgent(agent);
+  const nextStep = description.signIn.nextStep["en-US"];
+  // T1177 F4: an installed entry without its host hooks is not judged by Hermes' rules - it is not ready.
+  const unmet = hooksUnmet(agent);
+  if (unmet !== undefined) return { availability: { agent, availability: "version-problem", detail: unmet } };
   if (description.kind === "fetched") {
     const installed = await isAdapterInstalled(agent, ports);
+    const notes = description.notes.length > 0 ? { notes: [...description.notes] } : {};
+    if (installed && description.signIn.check === "usher-status") {
+      const signIn = await signInState(agent, ports);
+      if (signIn !== "signed-in") {
+        return {
+          availability: {
+            agent,
+            availability: "needs-sign-in",
+            version: description.version,
+            detail:
+              signIn === "none"
+                ? `${description.label} has no provider it can use yet. ${nextStep}`
+                : `Hallpass could not check whether ${description.label} is signed in. ${nextStep}`,
+            ...notes,
+          },
+        };
+      }
+    }
     return {
       availability: {
         agent,
         availability: installed ? "ready" : "needs-install",
         ...(installed ? { version: description.version } : {}),
-        ...(description.notes.length > 0 ? { notes: [...description.notes] } : {}),
+        ...notes,
       },
     };
   }
   const cliPath = await discoverCli(agent, ports);
   if (!cliPath) return { availability: { agent, availability: "missing" } };
   const version = await readCliVersion(cliPath, ports);
+  const floor = description.lock.kind === "claude-tool-list" ? description.lock.minVersion : undefined;
+  const update = `Update ${description.label} to ${floor} or later, then check again.`;
   if (!version) {
     return {
       availability: {
         agent,
         availability: "version-problem",
-        detail: `${description.label} was found, but \`--version\` did not print a version number.`,
+        detail: `${description.label} was found, but \`--version\` did not print a version number.${floor === undefined ? "" : ` ${update}`}`,
+      },
+      cliPath,
+    };
+  }
+  if (floor !== undefined && compareVersions(version, floor) < 0) {
+    return {
+      availability: {
+        agent,
+        availability: "version-problem",
+        version,
+        detail: `Hallpass keeps ${description.label} to the browser tools from ${description.label} ${floor} on; this computer has ${description.label} ${version}. ${update}`,
       },
       cliPath,
     };
@@ -601,6 +820,11 @@ export type ReadinessStatus = AgentStatus & {
    * T794; a busy machine's, more than 15 s - #25).
    */
   versionTimedOut?: true;
+  /**
+   * 042 R-559: the sign-in check (`status --json`) did not answer within the bound - worth one retry
+   * in the background at SIGN_IN_CHECK_BOUND_MS (Usher 0.1.0 took 10.4 s cold, 4-7 s warm).
+   */
+  signInTimedOut?: true;
 };
 
 const boundedUserEnvironment: UserEnvironmentPorts = {
@@ -697,6 +921,7 @@ async function hermesSetupSteps(
  * Not installed with that reason, never with the path. Run per agent in parallel by the caller, so one
  * hung program costs only its own row. A found program whose `--version` timed out says so
  * (`versionTimedOut`): the caller retries it once at VERSION_RETRY_BOUND_MS, in the background (`boundMs`).
+ * Likewise a sign-in check that timed out (`signInTimedOut`, 042 R-559), retried at SIGN_IN_CHECK_BOUND_MS.
  */
 export async function checkAgentReadiness(agent: ConversationAgent, ports: AgentPorts, options: ReadinessOptions = {}): Promise<ReadinessStatus> {
   const description = describeAgent(agent);
@@ -704,10 +929,13 @@ export async function checkAgentReadiness(agent: ConversationAgent, ports: Agent
   const timedOut = new Set<string>();
   const bounded: AgentPorts = {
     ...ports,
+    // Every command, the sign-in check (R-559) too, at this check's bound: one that runs longer is
+    // retried in the background by the caller (`versionTimedOut`, `signInTimedOut`), so it holds no overview.
     exec: async (file, args) => {
+      const callBound = bound;
       const missed: ExecResult = { code: null, stdout: "", stderr: "", timedOut: true };
-      const execOptions: ExecOptions = { timeoutMs: bound, ...(options.signal === undefined ? {} : { signal: options.signal }) };
-      const result = await withinBound(ports.exec(file, args, execOptions), missed, bound);
+      const execOptions: ExecOptions = { timeoutMs: callBound, ...(options.signal === undefined ? {} : { signal: options.signal }) };
+      const result = await withinBound(ports.exec(file, args, execOptions), missed, callBound);
       if (result.timedOut === true) timedOut.add(file);
       return result;
     },
@@ -726,13 +954,22 @@ export async function checkAgentReadiness(agent: ConversationAgent, ports: Agent
       detail: `${description.label} was found, but did not answer \`--version\` within ${bound / 1000} s.`,
     };
   }
+  // 042 R-559: "could not check" because the status command ran out of time is not an answer yet.
+  const signInTimedOut =
+    description.kind === "fetched" &&
+    description.signIn.check === "usher-status" &&
+    availability.availability === "needs-sign-in" &&
+    timedOut.has(ports.nodePath);
   availability.checkedAt = checkedAt;
   if (description.kind === "fetched") {
-    availability.browserTools = "not-supported";
+    // 042 R-559: a fetched agent that takes MCP servers (Usher) gets the browser tools once it is there.
+    if (!description.takesBrowserTools) availability.browserTools = "not-supported";
+    else if (availability.availability === "needs-install") availability.browserTools = "needs-helper";
+    else availability.browserTools = "available";
   } else if (description.kind === "adapter") {
     if (availability.availability === "needs-install") availability.browserTools = "needs-helper";
     if (availability.availability === "ready") availability.browserTools = "available";
-  } else {
+  } else if (agentHooks(agent).setupSteps === "hermes") {
     const { steps, mcp } = await hermesSetupSteps(status, bounded, options);
     availability.setupSteps = steps;
     if (status.cliPath !== undefined) availability.browserTools = mcp ? "available" : "missing-component";
@@ -741,29 +978,8 @@ export async function checkAgentReadiness(agent: ConversationAgent, ports: Agent
     availability,
     ...(status.cliPath === undefined ? {} : { cliPath: status.cliPath }),
     ...(versionTimedOut ? { versionTimedOut: true as const } : {}),
+    ...(signInTimedOut ? { signInTimedOut: true as const } : {}),
   };
-}
-
-/** `<data>\agents\codex\app-server-shim.cmd` - what `CODEX_PATH` names (codex-strict.ts). */
-export function codexShimCommandPath(dataDir: string): string {
-  return joinUnder(dataDir, "agents", "codex", "app-server-shim.cmd");
-}
-
-/**
- * The command file is the same on every machine, so it is written when it is missing or differs and
- * otherwise left alone: another broker may be running it right now. A failed write that leaves the
- * right content (another broker won the same write) is no failure.
- */
-async function ensureCodexShimCommand(ports: AgentPorts): Promise<string> {
-  const path = codexShimCommandPath(ports.dataDir);
-  const current = () => ports.fs.readText(path).catch(() => undefined);
-  if ((await current()) === CODEX_SHIM_COMMAND) return path;
-  try {
-    await ports.fs.writeText(path, CODEX_SHIM_COMMAND);
-  } catch (error) {
-    if ((await current()) !== CODEX_SHIM_COMMAND) throw error;
-  }
-  return path;
 }
 
 export type AdapterLaunchSpec = {
@@ -799,33 +1015,11 @@ function programLaunch(file: string, args: readonly string[], env: Record<string
 }
 
 /**
- * How to start an agent in a panel mode (default strict).
- *
- * - An adapter (Claude Code, Codex): the broker's node on the adapter's `bin` entry, with the CLI's
- *   absolute path in `CLAUDE_CODE_EXECUTABLE` (R-315). Codex also gets
- *   `DISABLE_MCP_CONFIG_FILTERING=true`, so the session's `hallpass` entry wins over the owner's own
- *   (R-322), and its `CODEX_PATH` is Hallpass's app-server shim, never the CLI itself: the shim starts
- *   the CLI and makes strict mode's turns read-only (codex-strict.ts; D-019-12, R-317, SC-135). Their
- *   modes are agent modes, so the mode does not change the spec.
- * - Hermes: `hermes acp` itself, after the mode's managed layer is written, with `HERMES_MANAGED_DIR`
- *   naming it (agent-launch-settings.ts; R-347).
- * - DeepSeek: the broker's node on the fetched package's `bin` entry with `--profile acp`, and the
- *   mode's permission mode and telemetry off in the environment (R-349, R-350).
+ * The absolute path of the pinned package's `bin` entry (an adapter or a fetched agent): the bin named
+ * like the package if there is one, otherwise the first; never one outside the package's folder.
  */
-export async function adapterLaunchSpec(
-  agent: ConversationAgent,
-  cliPath: string | undefined,
-  ports: AgentPorts,
-  mode: ConversationMode = "strict",
-): Promise<AdapterLaunchSpec> {
+async function packageBinEntry(agent: ConversationAgent, ports: AgentPorts): Promise<string> {
   const description = describeAgent(agent);
-  const settings = launchSettings(agent, mode, ports.dataDir);
-  if (description.kind === "installed") {
-    if (cliPath === undefined) throw new Error(`${description.label} was not found`);
-    await writeLaunchFiles(settings.files, ports.fs);
-    return programLaunch(cliPath, description.launchArgs, { ...settings.env }, ports);
-  }
-  if (description.kind === "adapter" && cliPath === undefined) throw new Error(`${description.label} was not found`);
   const read = await readAdapterManifest(agent, ports);
   if (!read) {
     throw new Error(`the ${description.label} ${description.kind === "adapter" ? "adapter" : "package"} is not installed`);
@@ -838,7 +1032,6 @@ export async function adapterLaunchSpec(
       : manifest.bin && typeof manifest.bin === "object"
         ? Object.entries(manifest.bin as Record<string, unknown>)
         : [];
-  // The bin named like the package if there is one, otherwise the first.
   const chosen = entries.find(([name]) => name === unscoped) ?? entries[0];
   const bin = typeof chosen?.[1] === "string" && chosen[1] ? chosen[1] : undefined;
   if (!bin) throw new Error("the adapter's package.json has no bin entry");
@@ -846,33 +1039,37 @@ export async function adapterLaunchSpec(
   if (!entry.toLowerCase().startsWith(`${packageDir.toLowerCase()}${pathFor(packageDir).sep}`)) {
     throw new Error("the adapter's bin entry points outside the adapter folder");
   }
+  return entry;
+}
+
+/**
+ * How to start an agent, in its one launch shape (042 R-556).
+ *
+ * - An adapter: the broker's node on the adapter's `bin` entry, with the environment its hook adds -
+ *   Claude Code's CLI's absolute path in `CLAUDE_CODE_EXECUTABLE` (R-315).
+ * - An installed program (Hermes): the program itself, after its launch files are written, with the
+ *   environment its launch settings add (the managed layer, R-558).
+ * - A fetched agent: the broker's node on the fetched package's `bin` entry with the entry's launch
+ *   arguments and its launch settings.
+ */
+export async function adapterLaunchSpec(agent: ConversationAgent, cliPath: string | undefined, ports: AgentPorts): Promise<AdapterLaunchSpec> {
+  const description = describeAgent(agent);
+  const settings = launchSettings(agent, ports.dataDir);
+  if (description.kind === "installed") {
+    if (cliPath === undefined) throw new Error(`${description.label} was not found`);
+    await writeLaunchFiles(settings.files, ports.fs);
+    return programLaunch(cliPath, description.launchArgs, { ...settings.env }, ports);
+  }
+  if (description.kind === "adapter" && cliPath === undefined) throw new Error(`${description.label} was not found`);
+  const entry = await packageBinEntry(agent, ports);
   if (description.kind === "fetched") {
     await writeLaunchFiles(settings.files, ports.fs);
     return { command: ports.nodePath, args: [entry, ...description.launchArgs], env: { ...settings.env } };
   }
   if (cliPath === undefined) throw new Error(`${description.label} was not found`);
-  if (agent === "claude-code") return { command: ports.nodePath, args: [entry], env: { CLAUDE_CODE_EXECUTABLE: cliPath } };
-  // No shim, no Codex: the CLI behind CODEX_PATH directly would run strict turns with a writable sandbox.
-  if (!(await ports.fs.exists(ports.codexShimEntry))) throw new Error("the Codex app-server shim is missing beside the broker");
-  // The shim spares the agent mode's tuple as measured (T573); an adapter with other modes is refused.
-  const adapterCode = await ports.fs.readText(entry).catch(() => "");
-  if (!codexAdapterModesAsMeasured(adapterCode)) {
-    throw new Error(
-      `the installed Codex connector's modes are not the ones Hallpass's strict mode was measured with ` +
-        `(codex-acp ${AGENT_ADAPTERS.codex.version}); Codex is not started`,
-    );
-  }
-  return {
-    command: ports.nodePath,
-    args: [entry],
-    env: {
-      CODEX_PATH: await ensureCodexShimCommand(ports),
-      DISABLE_MCP_CONFIG_FILTERING: "true",
-      [CODEX_SHIM_ENV.node]: ports.nodePath,
-      [CODEX_SHIM_ENV.shim]: ports.codexShimEntry,
-      [CODEX_SHIM_ENV.cli]: cliPath,
-    },
-  };
+  const hook = agentHooks(agent).beforeLaunch;
+  const env = hook === undefined ? {} : await hook({ cliPath, entry, ports });
+  return { command: ports.nodePath, args: [entry], env: { ...settings.env, ...env } };
 }
 
 export type StartFailureVersions = {
@@ -883,7 +1080,7 @@ export type StartFailureVersions = {
 };
 
 /** What the adapters say when they were not given a usable executable (R-315 evidence). */
-const MISSING_EXECUTABLE = /native binary not found|CLAUDE_CODE_EXECUTABLE|CODEX_PATH|missing optional dependency/i;
+const MISSING_EXECUTABLE = /native binary not found|CLAUDE_CODE_EXECUTABLE|missing optional dependency/i;
 
 const DETAIL_MAX = 600;
 
@@ -930,7 +1127,7 @@ export function classifyStartFailure(
   env: Readonly<Record<string, string | undefined>> = {},
   connectorMismatch = false,
 ): ConversationError {
-  const label = AGENT_ADAPTERS[versions.agent].label;
+  const label = describeAgent(versions.agent).label;
   // Classified by the agent's own words; shown without any value of its environment.
   const raw = errorText(error);
   const said = redact(withoutEnvironmentValues(raw, env)).replace(/\s+/g, " ").trim();

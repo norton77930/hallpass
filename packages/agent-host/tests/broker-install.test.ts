@@ -8,11 +8,12 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ConversationAgent } from "@hallpass/contracts";
+import type { ConversationAgent, PanelAgentEntry } from "@hallpass/contracts";
 import {
-  AGENT_ADAPTERS,
+  packagePin,
   AGENT_DESCRIPTIONS,
   adapterDirectory,
+  injectTestAgentEntry,
   installPointerPath,
   installedAdapterDirectory,
   isAdapterInstalled,
@@ -40,7 +41,7 @@ import { runCommand, type RunResult } from "../src/broker/run-command.js";
 
 const SHIPPED = resolve(dirname(fileURLToPath(import.meta.url)), "..", "agents");
 const AGENT = "claude-code" as const;
-const ADAPTER = AGENT_ADAPTERS[AGENT];
+const ADAPTER = packagePin(AGENT)!;
 
 let root: string;
 let data: string;
@@ -129,7 +130,6 @@ const realAgentPorts = (): AgentPorts => ({
   dataDir: data,
   env: {},
   nodePath: process.execPath,
-  codexShimEntry: join(root, "no-shim.js"),
   fs: {
     exists,
     readText: (path) => readFile(path, "utf8"),
@@ -145,8 +145,8 @@ const installedDir = () => adapterDirectory(data, AGENT);
 /** Where an install of this process with the random suffix `suffix` runs `npm ci`, and stays. */
 const treeDir = (agent: ConversationAgent = AGENT, suffix = "abc123", pid = process.pid) =>
   join(data, "agents", agent, `.install-${pid}-${suffix}`);
-const pointerName = (agent: "claude-code" | "codex" | "deepseek" = AGENT) => `${AGENT_DESCRIPTIONS[agent].version}.installed.json`;
-const readPointer = async (agent: "claude-code" | "codex" | "deepseek" = AGENT) =>
+const pointerName = (agent: "claude-code" = AGENT) => `${AGENT_DESCRIPTIONS[agent].version}.installed.json`;
+const readPointer = async (agent: "claude-code" = AGENT) =>
   JSON.parse(await readFile(installPointerPath(data, agent), "utf8")) as { folder: string };
 
 /** What a real-time file scanner holding a file open makes a read fail with. */
@@ -383,19 +383,6 @@ describe("installAgent with an injected npm (T532, T533, R-314)", () => {
     expect((await list(join(data, "agents", AGENT))).sort()).toEqual([folder, pointerName()].sort());
     expect(await isAdapterInstalled(AGENT, realAgentPorts())).toBe(true);
   });
-
-  it.runIf(process.platform === "win32")("installs the Codex adapter the same way", async () => {
-    const codex = AGENT_ADAPTERS.codex;
-    const { ports: p, calls } = ports(async (cwd) => {
-      const dir = join(cwd, "node_modules", ...codex.package.split("/"));
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, "package.json"), JSON.stringify({ name: codex.package, version: codex.version }));
-      return {};
-    });
-    expect(await installAgent("codex", p)).toEqual({ ok: true, directory: treeDir("codex") });
-    expect(calls[0]!.cwd).toBe(treeDir("codex"));
-    expect(await readPointer("codex")).toEqual({ folder: `.install-${process.pid}-abc123` });
-  });
 });
 
 describe("installAgent when the file system will not let a file be read (021 R-362, L3)", () => {
@@ -478,13 +465,6 @@ describe("installAgent when the file system will not let a file be read (021 R-3
 });
 
 describe("installAgent per agent (021 T646, R-345, R-346)", () => {
-  const DSH = AGENT_DESCRIPTIONS.deepseek;
-  const writeDshTree = async (cwd: string) => {
-    const dir = join(cwd, "node_modules", ...DSH.package.split("/"));
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, "package.json"), JSON.stringify({ name: DSH.package, version: DSH.version, bin: { dsh: "lib/bin.js" } }));
-  };
-
   it.runIf(process.platform === "win32")("bounds an adapter's npm ci at 10 minutes", async () => {
     const { ports: p, calls } = ports(async (cwd) => {
       await writeAdapterTree(cwd);
@@ -492,21 +472,6 @@ describe("installAgent per agent (021 T646, R-345, R-346)", () => {
     });
     await installAgent(AGENT, p);
     expect(calls[0]!.timeoutMs).toBe(10 * 60 * 1000);
-  });
-
-  it.runIf(process.platform === "win32")("fetches DeepSeek from its shipped manifest and lock with its optional platform bindings kept, bounded at 30 minutes", async () => {
-    const { ports: p, calls } = ports(async (cwd) => {
-      await writeDshTree(cwd);
-      return {};
-    });
-    expect(await installAgent("deepseek", p)).toEqual({ ok: true, directory: treeDir("deepseek") });
-    expect(await exists(installPointerPath(data, "deepseek"))).toBe(true);
-    expect(installPointerPath(data, "deepseek")).toBe(join(data, "agents", "deepseek", "0.2.1-rc.2.installed.json"));
-    expect(calls).toHaveLength(1);
-    // R-357: dsh's native bindings are optionalDependencies; `--omit=optional` left it unable to boot.
-    expect(calls[0]!.args).toEqual(["ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
-    expect(calls[0]!.timeoutMs).toBe(30 * 60 * 1000);
-    expect(calls[0]!.lock).toBe(await readFile(join(SHIPPED, "deepseek", "package-lock.json"), "utf8"));
   });
 
   it("downloads nothing for Hermes, which the owner installs with its own installer", async () => {
@@ -518,10 +483,61 @@ describe("installAgent per agent (021 T646, R-345, R-346)", () => {
   });
 });
 
+/**
+ * 042 R-553, R-559: no shipped entry is fetched any more (DeepSeek is retired), so an injected one is
+ * the only thing that reaches the fetched branch of the install - through the same lookup as launch.
+ */
+describe("installAgent for an injected fetched entry (042)", () => {
+  const FETCHED = "fetched-install-test" as ConversationAgent;
+  const PACKAGE = "@example/fetched-install-test";
+  const ENTRY: PanelAgentEntry = {
+    id: FETCHED,
+    names: { "en-US": "Fetched Install Test", "zh-TW": "Fetched Install Test" },
+    notes: { "en-US": [], "zh-TW": [] },
+    mark: "F",
+    obtain: { kind: "fetched", package: PACKAGE, version: "1.2.3", downloadSize: "1 MB", installTimeoutMs: 120_000 },
+    start: { launchArgs: ["acp"] },
+    continueWith: "load",
+    lock: { kind: "browser-only-by-build" },
+    takesBrowserTools: true,
+    signIn: { check: "none", nextStep: { "en-US": "Sign in.", "zh-TW": "Sign in." } },
+  };
+  let undo: (() => void) | undefined;
+  afterEach(() => {
+    undo?.();
+    undo = undefined;
+  });
+
+  it("runs npm ci on its own pinned manifest with its own bound, and points its version at the tree", async () => {
+    undo = injectTestAgentEntry(ENTRY);
+    const manifests = join(root, "manifests");
+    await mkdir(join(manifests, FETCHED), { recursive: true });
+    await writeFile(join(manifests, FETCHED, "package.json"), JSON.stringify({ name: "pinned", dependencies: { [PACKAGE]: "1.2.3" } }));
+    await writeFile(join(manifests, FETCHED, "package-lock.json"), "{}");
+    const { ports: p, calls } = ports(
+      async (cwd) => {
+        const dir = join(cwd, "node_modules", ...PACKAGE.split("/"));
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, "package.json"), JSON.stringify({ name: PACKAGE, version: "1.2.3" }));
+        return {};
+      },
+      { manifestsDir: manifests },
+    );
+
+    const result = await installAgent(FETCHED, p);
+
+    expect(result).toEqual({ ok: true, directory: treeDir(FETCHED) });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.timeoutMs).toBe(120_000);
+    expect(calls[0]!.staged.sort()).toEqual(["package-lock.json", "package.json"]);
+    expect(await readFile(installPointerPath(data, FETCHED), "utf8")).toContain(`.install-${process.pid}-abc123`);
+  });
+});
+
 describe("shippedManifestsDirectory (S9: the package's flat host/ and the dev dist/)", () => {
   it("is the agents folder beside the broker's entry when there is one (host/broker.js + host/agents)", async () => {
     const host = join(root, "host");
-    await mkdir(join(host, "agents", "codex"), { recursive: true });
+    await mkdir(join(host, "agents", "hermes"), { recursive: true });
     expect(shippedManifestsDirectory(host)).toBe(join(host, "agents"));
   });
 
@@ -538,8 +554,8 @@ describe("cleanStaging (T532: at broker start)", () => {
     await mkdir(join(data, "agents", AGENT, ".staging-dead", "node_modules"), { recursive: true });
     await mkdir(join(data, "agents", AGENT, ".staging-beef"), { recursive: true });
     await mkdir(join(data, "agents", AGENT, ADAPTER.version, "node_modules"), { recursive: true });
-    await mkdir(join(data, "agents", "codex", ".staging-1"), { recursive: true });
-    await mkdir(join(data, "agents", "codex", "keep-me"), { recursive: true });
+    await mkdir(join(data, "agents", "hermes", ".staging-1"), { recursive: true });
+    await mkdir(join(data, "agents", "hermes", "keep-me"), { recursive: true });
     await mkdir(join(data, "scratch", ".staging-user-folder"), { recursive: true });
 
     const removed = await cleanStaging(data);
@@ -548,11 +564,11 @@ describe("cleanStaging (T532: at broker start)", () => {
       [
         join(data, "agents", AGENT, ".staging-beef"),
         join(data, "agents", AGENT, ".staging-dead"),
-        join(data, "agents", "codex", ".staging-1"),
+        join(data, "agents", "hermes", ".staging-1"),
       ].sort(),
     );
     expect(await list(join(data, "agents", AGENT))).toEqual([ADAPTER.version]);
-    expect(await list(join(data, "agents", "codex"))).toEqual(["keep-me"]);
+    expect(await list(join(data, "agents", "hermes"))).toEqual(["keep-me"]);
     expect(await exists(join(data, "scratch", ".staging-user-folder"))).toBe(true);
   });
 
@@ -564,12 +580,12 @@ describe("cleanStaging (T532: at broker start)", () => {
     await mkdir(join(data, "agents", AGENT, `.staging-${otherBroker}-aaa`), { recursive: true });
     await mkdir(join(data, "agents", AGENT, `.staging-${deadBroker}-bbb`), { recursive: true });
     // This broker's own pid on a leftover is an earlier process's that had it: nothing of this one's yet.
-    await mkdir(join(data, "agents", "codex", `.staging-${self}-ccc`), { recursive: true });
+    await mkdir(join(data, "agents", "hermes", `.staging-${self}-ccc`), { recursive: true });
 
     const removed = await cleanStaging(data, { isAlive: (pid) => alive.has(pid), selfPid: self });
 
     expect(removed.sort()).toEqual(
-      [join(data, "agents", AGENT, `.staging-${deadBroker}-bbb`), join(data, "agents", "codex", `.staging-${self}-ccc`)].sort(),
+      [join(data, "agents", AGENT, `.staging-${deadBroker}-bbb`), join(data, "agents", "hermes", `.staging-${self}-ccc`)].sort(),
     );
     expect(await list(join(data, "agents", AGENT))).toEqual([`.staging-${otherBroker}-aaa`]);
   });

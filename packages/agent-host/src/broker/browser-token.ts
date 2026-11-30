@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type * as acp from "@agentclientprotocol/sdk";
 import type { ConversationAgent } from "@hallpass/contracts";
-import { cannotMergeOver, readOwnerHallpass } from "./codex-config.js";
 
 /**
  * The panel agent's browser connection, the broker's half (019 T552; R-321, R-322).
@@ -20,8 +19,8 @@ import { cannotMergeOver, readOwnerHallpass } from "./codex-config.js";
 /** R-322: the same name as the owner's own entry, so the session's replaces it for this session. */
 export const PANEL_SERVER_NAME = "hallpass";
 /**
- * R-322's fallback: the name the panel's entry takes when the owner's own Codex `hallpass` cannot be
- * replaced by a merge (`codex-config.ts`). Its server is then told it is the one to use (FR-305).
+ * R-322's fallback: a name the panel's entry may take beside an owner's own `hallpass` that cannot be
+ * replaced. Only the Codex path chose it, and Codex left the panel (042 R-567): nothing picks it now.
  */
 export const PANEL_SERVER_FALLBACK_NAME = "hallpass_panel";
 export type PanelServerName = typeof PANEL_SERVER_NAME | typeof PANEL_SERVER_FALLBACK_NAME;
@@ -40,11 +39,8 @@ export type PanelServerIdentity = { token: string; browserId: string; conversati
 
 /**
  * R-322: every field the entry relies on is set, so nothing of the owner's own `hallpass` entry is
- * merged into it by an agent that merges (Codex); `env` carries all three variables `mcp-server.ts`
- * reads, which refuses to run with only some of them. ACP's stdio entry has no `cwd`, `enabled` or
- * timeouts, and the pinned Codex adapter hands Codex only `command`, `args` and `env` of it (T566):
- * those keys of an owner's same-name entry still merge in, which is why an owner entry switched off
- * makes the panel take the fallback name.
+ * merged into it by an agent that merges; `env` carries all three variables `mcp-server.ts`
+ * reads, which refuses to run with only some of them.
  */
 export function panelMcpServer(
   launch: PanelServerLaunch,
@@ -84,7 +80,7 @@ export type ConversationBrowserAccess = {
   mint(): string;
   /**
    * R-322: the name this agent's entry takes, decided once per agent run before `session/new`:
-   * `hallpass`, unless the owner's own Codex `hallpass` cannot be merged over.
+   * `hallpass` for every offered agent (the session's same-name entry is applied after the owner's and wins).
    */
   serverName(agent: ConversationAgent): Promise<PanelServerName>;
   /** The `mcpServers` of `session/new` and `session/load` for this run's token. */
@@ -101,18 +97,12 @@ export function createBrowserAccess(options: {
   launch: PanelServerLaunch;
   send: (frame: unknown) => boolean;
   mint?: () => string;
-  /** The owner's Codex `config.toml` (`codexConfigPath`), read-only, once per Codex agent run. */
-  codexConfigPath?: string;
-  readText?: (path: string) => Promise<string>;
 }): ConversationBrowserAccess {
   const { sessionId, browserId, launch, send } = options;
   return {
     mint: options.mint ?? mintBrowserToken,
-    async serverName(agent) {
-      // Claude needs nothing more: the session's same-name entry is applied after the owner's and wins.
-      if (agent !== "codex") return PANEL_SERVER_NAME;
-      const owner = await readOwnerHallpass(options.codexConfigPath, options.readText);
-      return cannotMergeOver(owner) ? PANEL_SERVER_FALLBACK_NAME : PANEL_SERVER_NAME;
+    async serverName() {
+      return PANEL_SERVER_NAME;
     },
     servers: (conversationId, token, name) => [panelMcpServer(launch, { token, browserId, conversationId }, name)],
     grant(grant) {

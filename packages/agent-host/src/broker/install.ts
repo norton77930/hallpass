@@ -6,11 +6,11 @@ import { CONVERSATION_AGENTS, type ConversationAgent, type ConversationError } f
 import { isProcessAlive } from "../bridge-link.js";
 import {
   ADAPTER_NPM_CI_ARGS,
-  AGENT_DESCRIPTIONS,
   INSTALL_TREE_PREFIX,
   READ_RETRY,
   UnreadableInstallFileError,
   adapterDirectory,
+  describeAgent,
   installPointerPath,
   installedAdapterDirectory,
   packagePin,
@@ -267,7 +267,7 @@ export async function installAgent(
   onProgress?: (progress: InstallProgress) => void,
   control: InstallControl = {},
 ): Promise<InstallResult> {
-  const description = AGENT_DESCRIPTIONS[agent];
+  const description = describeAgent(agent);
   const { signal } = control;
   const cancelled = (): boolean => signal?.aborted === true;
   // 021 R-345: an installed program (Hermes) comes from its own installer; Hallpass downloads nothing for it.

@@ -93,7 +93,7 @@ describe("#38 the native binary is the one the lockfile named", () => {
         writeFileSync(target, file.endsWith(".node") ? "not the binary" : "// stand-in");
       }
       const agents = join(root, "agents");
-      for (const agent of ["claude-code", "codex", "deepseek"]) {
+      for (const agent of ["claude-code"]) {
         for (const file of AGENT_MANIFEST_FILES) {
           mkdirSync(join(agents, agent), { recursive: true });
           writeFileSync(join(agents, agent, file), "{}");

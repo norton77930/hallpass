@@ -1,7 +1,7 @@
 import { useId, useState, type ReactElement } from "react";
 import type { SettingsState } from "@hallpass/contracts";
 import { normalizeBrowserName } from "../../browser-name.js";
-import { AGENT_ORDER } from "../agent-model.js";
+import { agentOrder } from "../agent-model.js";
 import { useSettings } from "../context.js";
 import { Mark, type MarkKind } from "../parts.js";
 import { AgentOutputs } from "./AgentOutputs.js";
@@ -96,7 +96,7 @@ export function ConnectionSection(): ReactElement {
           </button>
         </div>
       </section>
-      <DiagnosticsSection missing={helperMissing} agents={AGENT_ORDER.filter((agent) => state.agents.some((entry) => entry.agent === agent))} />
+      <DiagnosticsSection missing={helperMissing} agents={agentOrder().filter((agent) => state.agents.some((entry) => entry.agent === agent))} />
     </div>
   );
 }

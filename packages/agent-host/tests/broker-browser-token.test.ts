@@ -91,7 +91,7 @@ function setup(options: { store?: boolean } = {}) {
       spec: fakeAgentSpec({
         FAKE_ACP_LOG: logPath,
         ...(options.store === false ? {} : { FAKE_ACP_STORE: join(dir, "fake-acp-store.json") }),
-        FAKE_ACP_SCENARIO: agent === "codex" ? "codex" : "claude",
+        FAKE_ACP_SCENARIO: "claude",
       }),
       versions: { agent, tested: "1.0.0", found: "1.0.0" },
     }),
@@ -107,7 +107,7 @@ function setup(options: { store?: boolean } = {}) {
     log: (code, detail) => logs.push(detail === undefined ? code : `${code} ${detail}`),
   });
   pools.push(pool);
-  const start = async (agent: "claude-code" | "codex" = "claude-code"): Promise<string> => {
+  const start = async (agent: "claude-code" = "claude-code"): Promise<string> => {
     const started = await pool.start(agent, { kind: "scratch" });
     if (!started.ok) throw new Error(`start failed: ${started.error.code} ${started.error.detail}`);
     return started.value!.conversationId!;
@@ -168,16 +168,13 @@ describe("T552 a run's token", () => {
     expect(servers(created[0])).toEqual([panelEntry(frame.token!, id)]);
   });
 
-  it("is kept by a mode reload, revoked at the idle stop, and a resumed run gets a new one; none is logged", async () => {
+  it("is kept for the run, revoked at the idle stop, and a resumed run gets a new one; none is logged", async () => {
     const h = setup();
     const id = await h.start("claude-code");
     const first = tokenFrames(id)[0]!.frame.token!;
-
-    // D-019-12: Claude's mode switch loads the session again - the same agent, the same token.
-    expect((await h.pool.setMode(id, "agent-review")).ok).toBe(true);
-    let log = await readFakeLog(logPath);
-    expect(servers(requests(log, "session/load")[0])).toEqual([panelEntry(first, id)]);
-    expect(tokenFrames(id).map((each) => each.frame.token)).toEqual([first]);
+    // 042 R-556: no mode reload any more; a message in the same run keeps the same token.
+    await h.turn(id, "hello");
+    expect(tokenFrames(id).every((each) => each.frame.token === first)).toBe(true);
 
     // The idle stop ends the agent: its token goes with it.
     h.clock.advance(CONVERSATION_IDLE_MS);
@@ -193,9 +190,9 @@ describe("T552 a run's token", () => {
     const second = issued.at(-1)!.frame.token!;
     expect(second).not.toBe(first);
     const resumeGrant = issued.find((each) => each.frame.token === second)!;
-    expect(resumeGrant.methodsBefore.filter((method) => method === "session/load")).toHaveLength(1);
-    log = await readFakeLog(logPath);
-    expect(servers(requests(log, "session/load")[1])).toEqual([panelEntry(second, id)]);
+    expect(resumeGrant.methodsBefore.filter((method) => method === "session/load")).toHaveLength(0);
+    const log = await readFakeLog(logPath);
+    expect(servers(requests(log, "session/load")[0])).toEqual([panelEntry(second, id)]);
 
     const everything = logs.join("\n");
     expect(everything).not.toContain(first);
@@ -228,34 +225,11 @@ describe("T552 a run's token", () => {
     expect(tokenFrames(removed).at(-1)!.frame.token).toBeNull();
   });
 
-  it("T558: a mode reload after the withdrawal keeps a `hallpass` entry the worker never admits, so the owner's own stays out", async () => {
-    const h = setup();
-    const id = await h.start("claude-code");
-    const first = tokenFrames(id)[0]!.frame.token!;
-    h.pool.revokeBrowserTokens();
-    sent.length = 0;
-
-    expect((await h.pool.setMode(id, "agent-review")).ok).toBe(true);
-    const loaded = servers(requests(await readFakeLog(logPath), "session/load")[0]) as ReturnType<typeof panelEntry>[];
-    expect(loaded).toHaveLength(1);
-    const reloaded = loaded[0];
-    // Still the session's `hallpass` (the owner's is not loaded), with a token the worker was never handed.
-    const inert = reloaded!.env.find((variable) => variable.name === "HALLPASS_PANEL_TOKEN")!.value;
-    expect(reloaded).toEqual(panelEntry(inert, id));
-    expect(inert).toMatch(TOKEN);
-    expect(inert).not.toBe(first);
-    expect(tokenFrames()).toEqual([]);
-    // Nor later: no message or new relay hands it to the worker.
-    await h.turn(id, "after the switch", 3);
-    h.pool.regrantBrowserTokens();
-    expect(tokenFrames()).toEqual([]);
-    expect(logs.join("\n")).not.toContain(inert);
-  });
 
   it("every live token is handed again on request (a new relay's worker knows none); an ended run's is not", async () => {
     const h = setup({ store: false });
     const a = await h.start();
-    const b = await h.start("codex");
+    const b = await h.start();
     const ended = await h.start();
     await h.pool.remove(ended);
     const tokenA = tokenFrames(a)[0]!.frame.token!;
@@ -315,7 +289,7 @@ describe("T552 through the command handler", () => {
     const h = setup();
     const { run } = await withHandler(h);
     const a = await h.start();
-    const b = await h.start("codex");
+    const b = await h.start();
     const first = tokenFrames(a)[0]!.frame.token!;
     sent.length = 0;
 

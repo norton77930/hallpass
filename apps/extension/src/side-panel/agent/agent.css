@@ -1377,6 +1377,16 @@
   color: var(--warn);
 }
 
+/* 042 FR-607: a failed step's reason takes the row's second line, in the row's own colour. */
+.agent-conversation-actions li[data-reason] {
+  flex-wrap: wrap;
+}
+
+.agent-conversation-actions .agent-conversation-action-reason {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
 /* 020 FR-318 (T595): a turn's actions take one line - the live one, or "N steps" folded. */
 .agent-conversation-turn {
   display: flex;
@@ -1575,17 +1585,6 @@
 .agent-conversation-permission > p {
   color: var(--text-2);
   font-size: var(--fs-2);
-}
-
-.agent-conversation-permission-detail {
-  max-height: 10lh;
-  margin: 0 0 var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
-  overflow: auto;
-  border-radius: var(--r-2);
-  background: var(--code);
-  white-space: pre-wrap;
-  font-size: var(--fs-1);
 }
 
 /*
@@ -2059,47 +2058,9 @@
   gap: 2px;
 }
 
-.agent-conversation-mode-option {
-  padding: var(--sp-2) 10px;
-  border-radius: var(--r-2);
-}
-
-.agent-conversation-mode-option label {
-  font-weight: 600;
-}
-
-.agent-conversation-mode-option p {
-  margin: 0;
-}
-
 .agent-conversation-mode-explain {
   color: var(--text-2);
   font-size: var(--fs-1);
-}
-
-/* D-020-6: the agent's own review wears the warning colour while it is on. */
-.agent-conversation-mode-option[data-warn] {
-  background: var(--warn-soft);
-}
-
-.agent-conversation-mode-option[data-warn] label {
-  color: var(--warn);
-}
-
-/* T606 (C6): the agent's own review is the warning choice, chosen or not - its name and its radio. */
-.agent-conversation-mode-option[data-mode="agent-review"] label {
-  color: var(--warn);
-}
-
-.agent-conversation-mode-option[data-mode="agent-review"] input[type="radio"] {
-  accent-color: var(--warn);
-}
-
-.agent-conversation-mode-option .agent-conversation-note {
-  margin-top: var(--sp-1);
-  padding-top: var(--sp-1);
-  border-top: 1px solid var(--line);
-  color: var(--text-3);
 }
 
 .agent-conversation-menu {

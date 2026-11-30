@@ -13,7 +13,6 @@ import { CONVERSATION_ID, CONVERSATION_OPEN, VIEW, commandsSent, installTabStora
  */
 
 const MB = 1024 * 1024;
-const KIB_512 = 512 * 1024;
 
 const settle = async () => {
   await act(async () => {
@@ -45,11 +44,11 @@ function drop(files: File[]): void {
 function pick(files: File[]): void {
   fireEvent.change(document.querySelector<HTMLInputElement>("input[type=file][data-attach-input]")!, { target: { files } });
 }
-function answer(port: FakeAgentPort, commandId: string, ok = true, code = "attachment-write-failed"): void {
+function answer(port: FakeAgentPort, commandId: string, ok = true, code = "attachment-write-failed", detail = "The file could not be written."): void {
   act(() =>
     port.emit({
       type: "conversation-result",
-      payload: ok ? { commandId, ok: true } : { commandId, ok: false, error: { code, detail: "The file could not be written." } },
+      payload: ok ? { commandId, ok: true } : { commandId, ok: false, error: { code, detail } },
     }),
   );
 }
@@ -81,20 +80,29 @@ describe("022 US4 files in the composer", () => {
     expect(within(chips()[0]!).getByRole("button", { name: ui("conversation.attachment.remove").replace("{name}", "data.csv") })).toBeTruthy();
   });
 
-  it("a 30 MB file is refused when it is added, with the limit, and nothing leaves (US4 scenario 3)", async () => {
+  it("a file over the text bound (150 000 bytes) is refused when it is added, with the file named, and nothing leaves (US4 scenario 3; 042 T1177 G2)", async () => {
+    // A real 200 000-byte file, text or not: the panel cannot tell a big binary from a big log, and neither is attached.
+    pick([file("big.zip", 200_000, "application/zip")]);
+    await settle();
+    expect(chips()).toHaveLength(0);
+    expect(refusal()).toContain(ui("conversation.attach.refused.fileTooLarge").replace("{name}", "big.zip"));
+    expect(commandsSent(port)).toEqual([]);
+    fireEvent.change(box(), { target: { value: "here" } });
+    fireEvent.click(sendButton());
+    await settle();
+    expect(sentOf(port, "ui.conversation.attach")).toHaveLength(0);
+
     pick([bigFile("huge.bin", 30 * MB)]);
     await settle();
     expect(chips()).toHaveLength(0);
     expect(refusal()).toContain(ui("conversation.attach.refused.fileTooLarge").replace("{name}", "huge.bin"));
-    expect(commandsSent(port)).toEqual([]);
   });
 
-  it("refuses a file that would take the message over 25 MB in all", async () => {
-    pick([bigFile("a.bin", 20 * MB)]);
-    pick([bigFile("b.bin", 10 * MB)]);
+  it("a file of exactly 150 000 bytes is still added", async () => {
+    pick([file("edge.log", 150_000, "text/plain")]);
     await settle();
-    expect(chips().map((chip) => chip.textContent)).toEqual([expect.stringContaining("a.bin")]);
-    expect(refusal()).toContain(ui("conversation.attach.refused.filesTooLarge"));
+    expect(chips()).toHaveLength(1);
+    expect(refusal()).toBe("");
   });
 
   it("refuses a sixth file", async () => {
@@ -104,28 +112,22 @@ describe("022 US4 files in the composer", () => {
     expect(refusal()).toContain(ui("conversation.attach.refused.tooManyFiles"));
   });
 
-  it("sends a file in pieces of at most 512 KiB, each awaited, then the send with its id and the words", async () => {
-    const size = Math.round(1.2 * MB);
+  it("sends a file as pieces, each awaited, then the send with its id and the words", async () => {
+    const size = 120_000;
     drop([file("data.csv", size)]);
     fireEvent.change(box(), { target: { value: "chart this" } });
     await settle();
     fireEvent.click(sendButton());
     await settle();
-    for (let index = 0; index < 3; index += 1) {
-      const pieces = sentOf(port, "ui.conversation.attach");
-      expect(pieces).toHaveLength(index + 1);
-      const piece = pieces[index]!;
-      expect(agentPanelCommandSchema.safeParse(piece).success).toBe(true);
-      expect(piece.payload.index).toBe(index);
-      expect(piece.payload.final).toBe(index === 2);
-      const raw = atob(piece.payload.data as string).length;
-      expect(raw).toBe(index < 2 ? KIB_512 : size - 2 * KIB_512);
-      if (index === 0) expect(piece.payload).toMatchObject({ kind: "file", name: "data.csv", size });
-      else expect(piece.payload.kind).toBeUndefined();
-      expect(sentOf(port, "ui.conversation.send")).toHaveLength(0);
-      answer(port, piece.commandId!);
-      await settle();
-    }
+    const pieces = sentOf(port, "ui.conversation.attach");
+    expect(pieces).toHaveLength(1);
+    const piece = pieces[0]!;
+    expect(agentPanelCommandSchema.safeParse(piece).success).toBe(true);
+    expect(piece.payload).toMatchObject({ index: 0, final: true, kind: "file", name: "data.csv", size });
+    expect(atob(piece.payload.data as string).length).toBe(size);
+    expect(sentOf(port, "ui.conversation.send")).toHaveLength(0);
+    answer(port, piece.commandId!);
+    await settle();
     const id = sentOf(port, "ui.conversation.attach")[0]!.payload.attachmentId;
     expect(sentOf(port, "ui.conversation.send").map((message) => message.payload)).toEqual([
       { conversationId: CONVERSATION_ID, text: "chart this", attachments: [id] },
@@ -195,6 +197,28 @@ describe("022 US4 files in the composer", () => {
     answer(port, sentOf(port, "ui.conversation.send")[0]!.commandId!, false, "attachment-not-accepted");
     await settle();
     expect(refusal()).toContain(ui("conversation.error.attachment-not-accepted"));
+    expect(box().value).toBe("go");
+    expect(chips()).toHaveLength(1);
+  });
+
+  it.each([
+    ["attachment-not-text", "conversation.attach.refused.notText"],
+    ["attachment-text-too-large", "conversation.attach.refused.textTooLong"],
+  ])("a send the broker refuses with %s says which file and why, in the panel's words (T1177 F7)", async (code, key) => {
+    drop([file("report.zip", 10)]);
+    fireEvent.change(box(), { target: { value: "go" } });
+    await settle();
+    fireEvent.click(sendButton());
+    await settle();
+    answer(port, sentOf(port, "ui.conversation.attach")[0]!.commandId!);
+    await settle();
+    // The broker's detail is the file's name; the sentence is the panel's own.
+    answer(port, sentOf(port, "ui.conversation.send")[0]!.commandId!, false, code, "report.zip");
+    await settle();
+
+    expect(refusal()).toContain(ui(key).replace("{name}", "report.zip"));
+    expect(refusal()).toContain(ui("conversation.attach.refused.notSent"));
+    expect(refusal()).toContain("report.zip");
     expect(box().value).toBe("go");
     expect(chips()).toHaveLength(1);
   });

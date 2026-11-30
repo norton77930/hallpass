@@ -2,7 +2,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CONVERSATION_AGENTS,
+  panelAgents,
   conversationAgentAvailabilitySchema,
   conversationOverviewFrameSchema,
   type AgentTestResult,
@@ -104,7 +104,6 @@ function machine(where: Record<string, string[]>): { ports: AgentPorts; execs: E
       dataDir: data,
       env: { USERPROFILE: join(dir, "home"), APPDATA: join(dir, "appdata"), ProgramFiles: join(dir, "program-files") },
       nodePath: process.execPath,
-      codexShimEntry: join(dir, "no-shim.js"),
       fs: { exists, readText: (path) => readFile(path, "utf8"), writeText: async () => undefined },
       exec: async (file, args, options) => {
         execs.push({ file, timeoutMs: options?.timeoutMs });
@@ -130,15 +129,14 @@ function userEnvironment(home: string, userNames: string[]): UserEnvironmentPort
   };
 }
 
-async function fourAgents() {
+async function offeredAgents() {
   const claude = await hungShim(join(dir, "bin", "claude.cmd"));
-  const codex = await shim(join(dir, "bin", "codex.cmd"), "codex-cli 0.163.0");
   // A venv layout: the program in `Scripts`, Hermes' optional MCP component in its site-packages.
   const hermes = await shim(join(dir, "hermes-venv", "Scripts", "hermes.cmd"), "Hermes Agent v0.22.2");
   await mkdir(join(dir, "hermes-venv", "Lib", "site-packages", "mcp"), { recursive: true });
   await writeFile(join(dir, "hermes-venv", "Lib", "site-packages", "mcp", "__init__.py"), "", "utf8");
   const home = join(dir, "hermes-home");
-  const m = machine({ "claude.exe": [claude], "codex.cmd": [codex], hermes: [hermes] });
+  const m = machine({ "claude.exe": [claude], hermes: [hermes] });
   const check = (agent: ConversationAgent) =>
     checkAgentReadiness(agent, m.ports, { env: { HERMES_HOME: home }, userEnvironment: userEnvironment(home, ["Path", KEY_NAME]) }).then(
       (status) => status.availability,
@@ -148,16 +146,15 @@ async function fourAgents() {
 
 describe("024 T754 the local readiness check", () => {
   it.runIf(process.platform === "win32")("bounds each command at 5 s: a hung --version costs only its own agent, and nothing calls a model", async () => {
-    const { check, execs } = await fourAgents();
+    const { check, execs } = await offeredAgents();
     const started = Date.now();
-    const results = await Promise.all(CONVERSATION_AGENTS.map(check));
+    const results = await Promise.all(panelAgents().map((entry) => check(entry.id as ConversationAgent)));
     const elapsed = Date.now() - started;
     expect(elapsed).toBeLessThanOrEqual(6_000);
 
     const byAgent = Object.fromEntries(results.map((entry) => [entry.agent, entry])) as Record<ConversationAgent, ConversationAgentAvailability>;
     for (const entry of results) expect(conversationAgentAvailabilitySchema.safeParse(entry).success, entry.agent).toBe(true);
     expect(byAgent["claude-code"]).toMatchObject({ availability: "version-problem", detail: expect.stringMatching(/did not answer/u) });
-    expect(byAgent.codex).toMatchObject({ availability: "needs-install", version: "0.163.0", browserTools: "needs-helper" });
     expect(byAgent.hermes).toMatchObject({ availability: "ready", version: "0.22.2", notes: ["git-missing"], browserTools: "available" });
     expect(byAgent.hermes.setupSteps).toEqual([
       { step: "git", found: false },
@@ -167,7 +164,6 @@ describe("024 T754 the local readiness check", () => {
       // In the user's settings, not in what this browser was started with: a full restart is not done.
       { step: "browser-restart", found: false },
     ]);
-    expect(byAgent.deepseek).toMatchObject({ availability: "needs-install", notes: ["pre-release"], browserTools: "not-supported" });
     for (const entry of results) expect(Date.parse(entry.checkedAt ?? "")).toBeGreaterThanOrEqual(started - 1);
 
     // Every external command went with the readiness bound, none with the 15 s launch bound.
@@ -180,18 +176,21 @@ describe("024 T754 the local readiness check", () => {
   }, 20_000);
 
   it.runIf(process.platform === "win32")("counts a .cmd shim as found and says why a path Hallpass refuses to run is not installed", async () => {
-    const safe = await shim(join(dir, "bin", "codex.cmd"), "codex-cli 0.163.0");
-    const found = await checkAgentReadiness("codex", machine({ "codex.cmd": [safe] }).ports);
-    expect(found.availability).toMatchObject({ availability: "needs-install", version: "0.163.0" });
+    const safe = await shim(join(dir, "bin", "claude.cmd"), "2.1.330 (Claude Code)");
+    const found = await checkAgentReadiness("claude-code", machine({ "claude.exe": [safe] }).ports);
+    expect(found.availability).toMatchObject({ availability: "needs-install", version: "2.1.330" });
     expect(found.cliPath).toBe(safe);
 
-    const refused = await shim(join(dir, "100%", "codex.cmd"), "codex-cli 0.163.0");
-    const status = await checkAgentReadiness("codex", machine({ "codex.cmd": [refused] }).ports);
-    expect(status.availability).toMatchObject({ agent: "codex", availability: "missing", detail: expect.stringMatching(/will not run/u) });
+    const refused = await shim(join(dir, "100%", "claude.cmd"), "2.1.330 (Claude Code)");
+    const status = await checkAgentReadiness("claude-code", machine({ "claude.exe": [refused] }).ports);
+    expect(status.availability).toMatchObject({ agent: "claude-code", availability: "missing", detail: expect.stringMatching(/will not run/u) });
     expect(status.availability.detail).not.toContain(dir);
     expect(status.cliPath).toBeUndefined();
   }, 20_000);
 });
+
+/** 042 R-554: the overview checks the offered agents only (a retired one is never listed). */
+const OFFERED = () => panelAgents().map((entry) => entry.id).sort();
 
 describe("024 T755 check-agents in the broker", () => {
   function handlerWith(check: (agent: ConversationAgent) => Promise<ConversationAgentAvailability>) {
@@ -238,24 +237,24 @@ describe("024 T755 check-agents in the broker", () => {
     const { handler, run, calls, overviews, pool } = handlerWith(async (agent) => ({
       agent,
       availability: "ready",
-      version: agent === "codex" ? version : "1.0.0",
+      version: agent === "claude-code" ? version : "1.0.0",
       checkedAt: new Date().toISOString(),
     }));
     try {
       await handler.sendOverview();
       await handler.sendOverview();
-      expect(calls.sort()).toEqual([...CONVERSATION_AGENTS].sort());
+      expect(calls.sort()).toEqual(OFFERED());
 
       calls.length = 0;
       version = "0.164.0";
       expect(await run({ type: "ui.conversation.check-agents", payload: {} })).toMatchObject({ ok: true });
-      expect(calls.sort()).toEqual([...CONVERSATION_AGENTS].sort());
-      const codexVersion = () =>
-        (overviews().at(-1)?.agents as ConversationAgentAvailability[] | undefined)?.find((entry) => entry.agent === "codex")?.version;
-      await waitFor(() => codexVersion() === "0.164.0", "the overview after the check");
+      expect(calls.sort()).toEqual(OFFERED());
+      const claudeVersion = () =>
+        (overviews().at(-1)?.agents as ConversationAgentAvailability[] | undefined)?.find((entry) => entry.agent === "claude-code")?.version;
+      await waitFor(() => claudeVersion() === "0.164.0", "the overview after the check");
       const latest = overviews().at(-1)!;
       expect(conversationOverviewFrameSchema.safeParse(latest).success).toBe(true);
-      expect((latest.agents as ConversationAgentAvailability[]).find((entry) => entry.agent === "codex")?.version).toBe("0.164.0");
+      expect((latest.agents as ConversationAgentAvailability[]).find((entry) => entry.agent === "claude-code")?.version).toBe("0.164.0");
 
       calls.length = 0;
       expect(await run({ type: "ui.conversation.check-agents", payload: { agent: "hermes" } })).toMatchObject({ ok: true });
@@ -273,8 +272,8 @@ describe("024 T755 check-agents in the broker", () => {
     try {
       await run({ type: "ui.conversation.check-agents", payload: {} });
       calls.length = 0;
-      expect(await run({ type: "ui.conversation.install", payload: { agent: "codex" } })).toMatchObject({ ok: true });
-      expect(calls).toContain("codex");
+      expect(await run({ type: "ui.conversation.install", payload: { agent: "claude-code" } })).toMatchObject({ ok: true });
+      expect(calls).toContain("claude-code");
     } finally {
       await pool.shutdown();
     }
@@ -332,14 +331,14 @@ describe("024 T755 / R-375 how long the shared files are watched", () => {
       await sleep(200);
       // Watched: another broker's test result arrives as an overview.
       let before = overviews().length;
-      await writeLastTest(data, "codex", lastTest("2026-10-24T08:00:00.000Z"));
+      await writeLastTest(data, "claude-code", lastTest("2026-10-24T08:00:00.000Z"));
       await waitFor(() => overviews().length > before, "the other broker's change", 3_000);
 
       // No check-agents for longer than the bound: the next look ends the watch instead.
       vi.setSystemTime(Date.now() + SHARED_STATE_WATCH_IDLE_MS + 1_000);
       await sleep(1_300);
       before = overviews().length;
-      await writeLastTest(data, "codex", lastTest("2026-10-24T08:01:00.000Z"));
+      await writeLastTest(data, "claude-code", lastTest("2026-10-24T08:01:00.000Z"));
       await sleep(1_500);
       expect(overviews().length).toBe(before);
 
@@ -348,7 +347,7 @@ describe("024 T755 / R-375 how long the shared files are watched", () => {
       await waitFor(() => overviews().length > before, "the second check's overview");
       await sleep(200);
       before = overviews().length;
-      await writeLastTest(data, "codex", lastTest("2026-10-24T08:02:00.000Z"));
+      await writeLastTest(data, "claude-code", lastTest("2026-10-24T08:02:00.000Z"));
       await waitFor(() => overviews().length > before, "the change after the second check", 3_000);
     } finally {
       handler.stopWatching();
@@ -360,7 +359,7 @@ describe("024 T755 / R-375 how long the shared files are watched", () => {
     const OTHER_PID = 4_000_001;
     const { handler, run, overviews, pool } = sharedHandler(undefined, (pid) => pid === OTHER_PID || pid === process.pid);
     const other = (phase: "downloading" | "done", percent: number) =>
-      writeInstallState(data, "codex", {
+      writeInstallState(data, "claude-code", {
         phase,
         percent,
         etaSeconds: phase === "done" ? null : 30,
@@ -368,10 +367,10 @@ describe("024 T755 / R-375 how long the shared files are watched", () => {
         browserId: "edge-b1",
         pid: OTHER_PID,
       });
-    const codexInstall = (frame: Record<string, unknown>) =>
-      (frame.agents as { agent: string; install?: { phase: string; percent: number | null } }[]).find((entry) => entry.agent === "codex")?.install;
+    const claudeInstall = (frame: Record<string, unknown>) =>
+      (frame.agents as { agent: string; install?: { phase: string; percent: number | null } }[]).find((entry) => entry.agent === "claude-code")?.install;
     const shown = (phase: string, percent: number) =>
-      overviews().some((frame) => codexInstall(frame)?.phase === phase && codexInstall(frame)?.percent === percent);
+      overviews().some((frame) => claudeInstall(frame)?.phase === phase && claudeInstall(frame)?.percent === percent);
     try {
       await run({ type: "ui.conversation.check-agents", payload: {} });
       await waitFor(() => overviews().length >= 1, "the check's overview");
@@ -391,7 +390,7 @@ describe("024 T755 / R-375 how long the shared files are watched", () => {
       // Nothing runs any more and no check-agents came: the watch ends by itself as before.
       await sleep(1_300);
       const before = overviews().length;
-      await writeLastTest(data, "codex", lastTest("2026-10-24T08:03:00.000Z"));
+      await writeLastTest(data, "claude-code", lastTest("2026-10-24T08:03:00.000Z"));
       await sleep(1_500);
       expect(overviews().length).toBe(before);
     } finally {
@@ -405,12 +404,12 @@ describe("024 T755 / R-375 how long the shared files are watched", () => {
     const { handler, run, overviews, pool } = sharedHandler(() => new Promise<InstallResult>((done) => (release = done)));
     const preparing = () =>
       overviews().filter((frame) =>
-        (frame.agents as { agent: string; install?: { phase: string } }[]).some((entry) => entry.agent === "codex" && entry.install?.phase === "preparing"),
+        (frame.agents as { agent: string; install?: { phase: string } }[]).some((entry) => entry.agent === "claude-code" && entry.install?.phase === "preparing"),
       );
     try {
       await run({ type: "ui.conversation.check-agents", payload: {} });
       await waitFor(() => overviews().length >= 1, "the check's overview");
-      const download = run({ type: "ui.conversation.install", payload: { agent: "codex" } });
+      const download = run({ type: "ui.conversation.install", payload: { agent: "claude-code" } });
       await waitFor(() => preparing().length >= 1, "the overview of the state this broker wrote");
       // The watch reads the same file a moment later: not a change the page has not been sent.
       await sleep(1_500);
@@ -419,7 +418,7 @@ describe("024 T755 / R-375 how long the shared files are watched", () => {
       vi.setSystemTime(Date.now() + SHARED_STATE_WATCH_IDLE_MS + 1_000);
       await sleep(1_300);
       const before = overviews().length;
-      await writeLastTest(data, "deepseek", lastTest("2026-10-24T08:00:00.000Z"));
+      await writeLastTest(data, "hermes", lastTest("2026-10-24T08:00:00.000Z"));
       await waitFor(() => overviews().length > before, "another broker's change during the install", 3_000);
 
       await waitFor(() => release !== undefined, "the install under way");
@@ -454,7 +453,6 @@ describe("024 R-374 a found program whose --version is slower than the readiness
       dataDir: "C:\\Data\\hallpass",
       env: {},
       nodePath: process.execPath,
-      codexShimEntry: "C:\\no-shim.js",
       fs: { exists: async (path) => path === HERMES, readText: async () => "", writeText: async () => undefined },
       exec: async (file, args, options) => {
         if (file === WHERE_EXE) return args[0] === "hermes" ? { code: 0, stdout: `${HERMES}\r\n`, stderr: "" } : { code: 1, stdout: "", stderr: "" };
@@ -512,33 +510,35 @@ describe("024 R-374 a found program whose --version is slower than the readiness
   const TIMED_OUT_5S = "Hermes was found, but did not answer `--version` within 5 s.";
 
   it("the timed-out detail is chosen for a program run through cmd.exe as well (a .cmd shim)", async () => {
-    const codex = "C:\\Users\\owner\\AppData\\Roaming\\npm\\codex.cmd";
+    const claude = "C:\\Users\\owner\\.local\\bin\\claude.cmd";
     const ports: AgentPorts = {
       dataDir: "C:\\Data\\hallpass",
       env: {},
       nodePath: process.execPath,
-      codexShimEntry: "C:\\no-shim.js",
-      fs: { exists: async (path) => path === codex, readText: async () => "", writeText: async () => undefined },
+      fs: { exists: async (path) => path === claude, readText: async () => "", writeText: async () => undefined },
       exec: async (file, args) =>
         file === WHERE_EXE
-          ? { code: 0, stdout: `${codex}\r\n`, stderr: "" }
-          : file === codex && args[0] === "--version"
+          ? { code: 0, stdout: `${claude}\r\n`, stderr: "" }
+          : file === claude && args[0] === "--version"
             ? { code: null, stdout: "", stderr: "", timedOut: true }
             : { code: 1, stdout: "", stderr: "" },
     };
-    const status = await checkAgentReadiness("codex", ports);
-    expect(status.availability).toMatchObject({ availability: "version-problem", detail: "Codex was found, but did not answer `--version` within 5 s." });
+    const status = await checkAgentReadiness("claude-code", ports);
+    expect(status.availability).toMatchObject({ availability: "version-problem", detail: "Claude Code was found, but did not answer `--version` within 5 s." });
     expect(status.versionTimedOut).toBe(true);
   });
 
-  it("shows Not installed with the timed-out reason first, then Ready once the one retry at the launch bound answers", async () => {
+  it("shows checking - not Not installed - while the one retry at the launch bound runs, then Ready once it answers", async () => {
     const { versions, check } = slowHermes();
     const { handler, run, hermes, pool } = retryHandler(check);
     try {
       // The check answers, and its overview goes, while the retry still runs: it holds nothing else.
+      // A --version that ran out of time is not a definite answer: the agent is still being checked.
       await run({ type: "ui.conversation.check-agents", payload: {} });
       await waitFor(() => hermes() !== undefined, "the check's overview");
-      expect(hermes()).toMatchObject({ availability: "version-problem", detail: TIMED_OUT_5S });
+      expect(hermes()).toMatchObject({ availability: "checking", versionTimedOut: true });
+      expect(hermes()?.detail).toBeUndefined();
+      expect(conversationAgentAvailabilitySchema.safeParse(hermes()).success).toBe(true);
       await waitFor(() => versions.length === 1, "the retry under way");
       expect(versions[0]?.timeoutMs).toBe(VERSION_RETRY_BOUND_MS);
 
@@ -592,7 +592,7 @@ describe("024 R-374 a found program whose --version is slower than the readiness
     try {
       await run({ type: "ui.conversation.check-agents", payload: {} });
       await waitFor(() => hermes() !== undefined, "the check's overview");
-      expect(hermes()).toMatchObject({ availability: "version-problem", detail: TIMED_OUT_5S, versionTimedOut: true });
+      expect(hermes()).toMatchObject({ availability: "checking", versionTimedOut: true });
       expect(conversationAgentAvailabilitySchema.safeParse(hermes()).success).toBe(true);
       await waitFor(() => versions.length === 1, "the retry under way");
       versions[0]?.answer("0.22.2");
@@ -621,6 +621,22 @@ describe("024 R-374 a found program whose --version is slower than the readiness
     }
   });
 
+  it("a retry that fails outright leaves the first, timed-out answer, not checking", async () => {
+    const { check } = slowHermes();
+    const { handler, run, hermes, pool } = retryHandler(async (agent, attempt) => {
+      if (attempt !== undefined) throw new Error("the retry could not run");
+      return check(agent, attempt);
+    });
+    try {
+      await run({ type: "ui.conversation.check-agents", payload: {} });
+      await waitFor(() => hermes()?.availability === "version-problem", "the failed retry's overview");
+      expect(hermes()).toMatchObject({ availability: "version-problem", detail: TIMED_OUT_5S, versionTimedOut: true });
+    } finally {
+      handler.stopChecks();
+      await pool.shutdown();
+    }
+  });
+
   it("the check's abort reaches the HKCU\\Environment query of Hermes' key step", async () => {
     const home = "C:\\Users\\owner\\.hermes";
     const signals: (AbortSignal | undefined)[] = [];
@@ -639,7 +655,6 @@ describe("024 R-374 a found program whose --version is slower than the readiness
       dataDir: "C:\\Data\\hallpass",
       env: {},
       nodePath: process.execPath,
-      codexShimEntry: "C:\\no-shim.js",
       fs: { exists: async () => false, readText: async () => "", writeText: async () => undefined },
       exec: async () => ({ code: 1, stdout: "", stderr: "" }),
     };
@@ -650,7 +665,7 @@ describe("024 R-374 a found program whose --version is slower than the readiness
   it("defaultAgentPorts.exec hands its signal to the command: aborted, a sleeping child ends at once", async () => {
     const pidFile = join(dir, "child.pid");
     const script = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60000);`;
-    const ports = defaultAgentPorts(join(dir, "no-shim.js"), {});
+    const ports = defaultAgentPorts({});
     const controller = new AbortController();
     const started = Date.now();
     // A bound well inside the test's: without the signal the run would end only there, timed out.

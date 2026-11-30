@@ -9,7 +9,7 @@ import {
   type ConversationLinkCommand,
   type ConversationEntry,
 } from "@hallpass/contracts";
-import { AGENT_ADAPTERS, type AgentPorts } from "../src/broker/agents.js";
+import { AGENT_DESCRIPTIONS, type AgentPorts } from "../src/broker/agents.js";
 import { createAgentLauncher, createCommandHandler, fileConsentStore, type ConsentStore } from "../src/broker/commands.js";
 import { memoryConversationIndex, memoryFolderList } from "../src/broker/conversation-index.js";
 import { ConversationPool } from "../src/broker/conversation.js";
@@ -60,12 +60,11 @@ type Machine = { cli?: boolean; version?: string; adapter?: boolean };
 /** What `where.exe`, `--version` and the adapter's package.json say on the test's "machine". */
 function machinePorts(machine: Machine): AgentPorts {
   const adapterManifest = (agent: "claude-code" | "codex") =>
-    JSON.stringify({ name: AGENT_ADAPTERS[agent].package, version: AGENT_ADAPTERS[agent].version, bin: "dist/index.js" });
+    JSON.stringify({ name: AGENT_DESCRIPTIONS[agent].package, version: AGENT_DESCRIPTIONS[agent].version, bin: "dist/index.js" });
   return {
     dataDir: data,
     env: {},
     nodePath: process.execPath,
-    codexShimEntry: join(data, "codex-app-server-shim.js"),
     fs: {
       exists: async (path) => machine.cli === true && path === CLI,
       readText: async (path) => {
@@ -112,7 +111,7 @@ async function setup(options: Setup = {}) {
   const consent = fileConsentStore(data, options.browserId ?? BROWSER);
   if (options.consent !== false) await consent.write(true, "2026-10-19T00:00:00.000Z");
   const launcher = createAgentLauncher({
-    ports: machinePorts(options.machine ?? { cli: true, version: "2.1.302", adapter: true }),
+    ports: machinePorts(options.machine ?? { cli: true, version: "2.1.330", adapter: true }),
     ...(options.agentEnv === false
       ? {}
       : { testAgent: fakeAgentSpec({ FAKE_ACP_LOG: logPath, ...(options.agentEnv ?? {}) }) }),
@@ -286,7 +285,7 @@ describe("T540 start", () => {
   });
 
   it("refuses when the connector is not downloaded yet: install-needed", async () => {
-    const { run } = await setup({ machine: { cli: true, version: "2.1.302", adapter: false }, agentEnv: false });
+    const { run } = await setup({ machine: { cli: true, version: "2.1.330", adapter: false }, agentEnv: false });
     expect(await run(start)).toMatchObject(refusal("install-needed"));
   });
 
@@ -305,7 +304,7 @@ describe("T540 start", () => {
   it("refuses a project folder that is not in the owner's list: folder-missing", async () => {
     const { run } = await setup();
     expect(
-      await run({ type: "ui.conversation.start", payload: { agent: "codex", folder: { kind: "project", path: dir } } }),
+      await run({ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "project", path: dir } } }),
     ).toMatchObject(refusal("folder-missing"));
   });
 
@@ -376,17 +375,11 @@ describe("T540 commands on one conversation", () => {
     expect(await (await setup({ entries: [entry()] })).run(answer)).toMatchObject(refusal("agent-exited"));
   });
 
-  it("set-mode: unknown conversation, and one whose agent is not running", async () => {
+  // 042 R-556: one mode - an older panel's change is refused; the start's mode is the label kept.
+  it("set-mode: unknown conversation not-found, a stored one mode-fixed; a start's mode reaches the pool", async () => {
     const setMode: ConversationCommand = { type: "ui.conversation.set-mode", payload: { ...target, mode: "agent-review" } };
     expect(await (await setup()).run(setMode)).toMatchObject(refusal("not-found"));
-    expect(await (await setup({ entries: [entry()] })).run(setMode)).toMatchObject(refusal("agent-exited"));
-  });
-
-  // D-021-16: DeepSeek's mode is fixed once its conversation started; it is chosen with the start.
-  it("set-mode: a started DeepSeek conversation is refused `mode-fixed`; a start's mode reaches the pool", async () => {
-    const setMode: ConversationCommand = { type: "ui.conversation.set-mode", payload: { ...target, mode: "agent-review" } };
-    expect(await (await setup({ entries: [entry({ agent: "deepseek" })] })).run(setMode)).toMatchObject(refusal("mode-fixed"));
-    // FR-361: the start's mode reaches the pool, for every agent.
+    expect(await (await setup({ entries: [entry()] })).run(setMode)).toMatchObject(refusal("mode-fixed"));
     const { run, pool } = await setup();
     const started = await run({ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" }, mode: "agent-review" } });
     expect(started).toMatchObject({ ok: true });
@@ -506,7 +499,7 @@ describe("T540 install", () => {
     expect(await (await setup({ consent: false })).run(install)).toMatchObject(refusal("consent-needed"));
     expect(await (await setup({ machine: { cli: false }, agentEnv: false })).run(install)).toMatchObject(refusal("agent-missing"));
     const failed = await setup({
-      machine: { cli: true, version: "2.1.302", adapter: false },
+      machine: { cli: true, version: "2.1.330", adapter: false },
       agentEnv: false,
       install: async () => ({ ok: false, error: { code: "install-failed", detail: "npm ci failed (exit 1): E404" } }),
     });
@@ -517,7 +510,7 @@ describe("T540 install", () => {
     let finish!: (result: InstallResult) => void;
     const gate = new Promise<InstallResult>((done) => (finish = done));
     const { handler, installs } = await setup({
-      machine: { cli: true, version: "2.1.302", adapter: false },
+      machine: { cli: true, version: "2.1.330", adapter: false },
       agentEnv: false,
       install: () => gate,
     });
@@ -542,7 +535,7 @@ describe("T540 install", () => {
     const saving = new Promise<void>((done) => (release = done));
     const { handler, installs } = await setup({
       consent: false,
-      machine: { cli: true, version: "2.1.302", adapter: false },
+      machine: { cli: true, version: "2.1.330", adapter: false },
       agentEnv: false,
       wrapConsent: (store) => ({
         read: () => store.read(),
@@ -596,7 +589,7 @@ describe("T547 the gaps S4 left for the panel", () => {
     let finish!: (result: InstallResult) => void;
     const gate = new Promise<InstallResult>((done) => (finish = done));
     const { handler } = await setup({
-      machine: { cli: true, version: "2.1.302", adapter: false },
+      machine: { cli: true, version: "2.1.330", adapter: false },
       agentEnv: false,
       install: (_agent, onProgress) => {
         onProgress?.({ phase: "preparing" });
@@ -675,16 +668,15 @@ describe("T547 the gaps S4 left for the panel", () => {
     );
   });
 });
-
 /**
- * 021/T645 (R-345, R-351): the launcher starts an agent in the panel mode it is asked for. DeepSeek
- * has no program of the owner's to find; the test agent stands in for every agent's program, while
- * each mode's launch settings (Hermes' managed layer, DeepSeek's environment) still apply.
+ * 021/T645, 042 R-554 / R-556: the launcher starts an agent in its one launch shape; the test agent
+ * stands in for every offered agent's program, while its launch settings (Hermes' managed layer) still
+ * apply. A retired agent (Codex, DeepSeek) is refused `agent-retired` before anything is looked up.
  */
-describe("021 createAgentLauncher: a launch for a panel mode (T645)", () => {
+describe("createAgentLauncher: the one launch of each agent (T645, 042)", () => {
   // #29: `data` is a real folder of this computer, so its paths are this computer's (win32 on Windows).
   const DSH = () => join(data, "agents", "deepseek", "0.2.1-rc.2", "node_modules", "@deepseek-ai", "dsh", "package.json");
-  const managed = (mode: string) => join(data, "agents", "hermes", "managed", mode);
+  const managed = () => join(data, "agents", "hermes", "managed", "browser-only");
 
   function launcherPorts(files: Record<string, string> = {}): AgentPorts & { writes: string[] } {
     const content = { ...files };
@@ -694,7 +686,6 @@ describe("021 createAgentLauncher: a launch for a panel mode (T645)", () => {
       dataDir: data,
       env: {},
       nodePath: process.execPath,
-      codexShimEntry: join(data, "codex-app-server-shim.js"),
       fs: {
         exists: async (path) => path in content,
         readText: async (path) => {
@@ -710,50 +701,38 @@ describe("021 createAgentLauncher: a launch for a panel mode (T645)", () => {
     };
   }
 
-  it("starts DeepSeek, which has no program to find, in the mode it is asked for", async () => {
+  it("refuses the retired DeepSeek and Codex even when they are installed", async () => {
     const launcher = createAgentLauncher({
       ports: launcherPorts({ [DSH()]: JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.1-rc.2", bin: { dsh: "lib/bin.js" } }) }),
     });
-    expect(await launcher.resolveLaunch("deepseek")).toMatchObject({
-      ok: true,
-      spec: { env: { DSH_PERMISSION_MODE: "read-only", DSH_TELEMETRY_MODE: "DISABLED" } },
-      versions: { agent: "deepseek", tested: "0.2.1-rc.2", found: "0.2.1-rc.2" },
-    });
-    expect(await launcher.resolveLaunch("deepseek", "agent-review")).toMatchObject({
-      ok: true,
-      spec: { env: { DSH_PERMISSION_MODE: "workspace-write", DSH_TELEMETRY_MODE: "DISABLED" } },
-    });
+    expect(await launcher.resolveLaunch("deepseek")).toMatchObject({ ok: false, error: { code: "agent-retired" } });
+    expect(await launcher.resolveLaunch("codex")).toMatchObject({ ok: false, error: { code: "agent-retired" } });
   });
 
-  it("says DeepSeek needs its download before its package is there, and Hermes is missing without its program", async () => {
+  it("says Hermes is missing without its program", async () => {
     const launcher = createAgentLauncher({ ports: launcherPorts() });
-    expect(await launcher.resolveLaunch("deepseek")).toMatchObject({ ok: false, error: { code: "install-needed" } });
     expect(await launcher.resolveLaunch("hermes")).toMatchObject({ ok: false, error: { code: "agent-missing" } });
   });
 
-  it("keeps the test agent for all four agents, with each mode's launch settings on top", async () => {
+  it("keeps the test agent for the offered agents, with their launch settings on top", async () => {
     const testAgent = { command: "node", args: ["fake-agent.js"], env: { FAKE_ACP_LOG: "log" } };
     const p = launcherPorts();
     const launcher = createAgentLauncher({ ports: p, testAgent });
-    for (const agent of ["claude-code", "codex", "hermes", "deepseek"] as const) {
+    for (const agent of ["claude-code", "hermes"] as const) {
       expect(await launcher.availability(agent)).toEqual({ agent, availability: "ready", version: "0.0.0-test" });
     }
-    expect(await launcher.resolveLaunch("claude-code", "agent-review")).toEqual({
+    expect(await launcher.resolveLaunch("claude-code")).toEqual({
       ok: true,
       spec: testAgent,
-      versions: { agent: "claude-code", tested: "2.1.302", found: "0.0.0-test" },
+      versions: { agent: "claude-code", tested: "2.1.330", found: "0.0.0-test" },
     });
-    expect(await launcher.resolveLaunch("codex")).toMatchObject({ ok: true, spec: testAgent });
-    expect(await launcher.resolveLaunch("hermes", "agent-review")).toEqual({
+    expect(await launcher.resolveLaunch("hermes")).toEqual({
       ok: true,
-      spec: { ...testAgent, env: { FAKE_ACP_LOG: "log", HERMES_MANAGED_DIR: managed("agent-review") } },
+      spec: { ...testAgent, env: { FAKE_ACP_LOG: "log", HERMES_MANAGED_DIR: managed() } },
       versions: { agent: "hermes", tested: "0.22.2", found: "0.0.0-test" },
     });
-    expect(p.writes).toEqual([join(managed("agent-review"), "config.yaml")]);
-    expect(await launcher.resolveLaunch("deepseek")).toMatchObject({
-      ok: true,
-      spec: { env: { FAKE_ACP_LOG: "log", DSH_PERMISSION_MODE: "read-only", DSH_TELEMETRY_MODE: "DISABLED" } },
-    });
+    expect(p.writes).toEqual([join(managed(), "config.yaml")]);
+    expect(await launcher.resolveLaunch("codex")).toMatchObject({ ok: false, error: { code: "agent-retired" } });
   });
 });
 

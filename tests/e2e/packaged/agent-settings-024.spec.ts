@@ -6,11 +6,13 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { BrowserContext, Page } from "@playwright/test";
 import { hostDataDirectory } from "@hallpass/agent-host";
+import { agentNameOf } from "../../../apps/extension/src/agent-entries.js";
 import { lookup, type AppLocale } from "../../../apps/extension/src/locales/catalog.js";
 import { startMcpClient, type McpHarnessClient } from "../../harness/mcp-client.js";
 import { isAgentPaired, pairWithFirstCall, unpairAgent } from "../fixtures/agent-pairing.js";
 import {
   openSettingsPage,
+  SETTINGS_AGENTS,
   settingsPageDriver,
   settingsPages,
   type SettingsAgent,
@@ -36,7 +38,7 @@ import { expect, test, type PackagedWorker } from "../fixtures/packaged-extensio
  *
  * Under the test agent every agent reads `ready` - unless two more seams of the same guard are set
  * (`packages/agent-host/src/broker/test-mode.ts`, `test-machine.ts`), which the agent states and the
- * downloads (L2 four states, L3, L4, L5 partial, L14 hung `--version`) need:
+ * downloads (L2 two states, L3, L4, L5 partial, L14 hung `--version`) need:
  * - `HALLPASS_BROKER_TEST_MACHINE` names a JSON file, read at every readiness check, that says what
  *   "the machine" holds - which agent programs, what their `--version` prints or that it hangs,
  *   Hermes' MCP component, Git Bash; the broker's own check then runs against it, with the pinned
@@ -58,7 +60,8 @@ const ui = (key: string, vars: Record<string, string | number> = {}, at: AppLoca
   lookup(key, at).replace(/\{([a-zA-Z]+)\}/gu, (whole, name: string) => (name in vars ? String(vars[name]) : whole));
 const SITE = "https://127.0.0.1:19443";
 const SHOTS = join(process.cwd(), ".scratch", "024", "shots", "gate");
-const AGENTS: readonly SettingsAgent[] = ["claude-code", "codex", "hermes", "deepseek"];
+// 042 R-553, R-554: the settings page offers the entries' agents, in entry order; the retired ones reach Hallpass over MCP and have no card.
+const AGENTS: readonly SettingsAgent[] = SETTINGS_AGENTS;
 const AGENT_CHIP = ".agent-conversation-chips button.agent-conversation-chip[aria-haspopup=menu]";
 const execFileAsync = promisify(execFile);
 
@@ -149,7 +152,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
   /* L2 - the overview                                                                            */
   /* ------------------------------------------------------------------------------------------- */
 
-  test("L2: four agent rows readable collapsed, attention cards open, the summary counts the ready ones", async ({
+  test("L2: two agent rows readable collapsed, attention cards open, the summary counts the ready ones", async ({
     extensionContext,
     extensionId,
     extensionWorker,
@@ -162,7 +165,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
     const cards = await settings.agentCards();
     expect(cards.map((card) => card.agent)).toEqual([...AGENTS]);
     for (const card of cards) {
-      expect(card.name, `${card.agent} names itself collapsed`).toBe(ui(`conversation.agent.${card.agent}`));
+      expect(card.name, `${card.agent} names itself collapsed`).toBe(agentName(card.agent));
       // A card that needs the owner opens by itself; a ready one stays shut (FR-377).
       expect(card.open, `${card.agent} (${card.state}) open`).toBe(card.state !== "ready");
     }
@@ -171,47 +174,46 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
     await settings.screenshot(join(SHOTS, `L2-overview-${locale}.png`));
   });
 
-  test("L2: four agents in four different states", async ({ extensionContext, extensionId, extensionWorker }) => {
+  test("L2: two agents in two different states", async ({ extensionContext, extensionId, extensionWorker }) => {
     test.skip(!seams, SEAMS_SKIP);
     test.setTimeout(180_000);
-    // Prototype A's fixture: Claude Code ready, Codex needs its helper, Hermes ready with a warning
-    // (its MCP component missing), DeepSeek downloading.
+    // Claude Code needs its helper and is downloading it; Hermes ready with a warning (its MCP component
+    // missing). A retired agent (042) has no card.
     await useMachine(
       {
         gitBash: true,
         agents: {
-          "claude-code": { version: "2.1.302 (Claude Code)" },
-          codex: { version: "codex-cli 0.163.0" },
+          "claude-code": { version: "2.1.330 (Claude Code)" },
           hermes: { version: "Hermes Agent v0.22.2", mcpComponent: false },
         },
       },
       { FAKE_INSTALL_SECONDS: "600" },
     );
-    await installPinnedByHand("claude-code");
     const settings = await freshSettings({ extensionContext, extensionId, extensionWorker });
     await expectSeams(["broker.test-machine", "broker.test-install"]);
     await grantConsent(settings);
-    await expect.poll(() => cardStates(settings), { timeout: 20_000 }).toEqual({
-      "claude-code": "ready",
-      codex: "needsDownload",
+    // The made-up machine states these two; any further offered agent (Usher) is not on it and has its own card.
+    await expect.poll(() => cardStates(settings), { timeout: 20_000 }).toMatchObject({
+      "claude-code": "needsDownload",
       hermes: "readyWarnings",
-      deepseek: "needsDownload",
     });
-    await settings.pressDownload("deepseek");
-    await expect.poll(async () => (await cardStates(settings)).deepseek, { timeout: 20_000 }).toBe("downloading");
-    await expect.poll(() => settings.downloadPercent("deepseek"), { timeout: 30_000, message: "the download's percent never showed" }).toBeGreaterThan(0);
+    await settings.pressDownload("claude-code");
+    await expect.poll(async () => (await cardStates(settings))["claude-code"], { timeout: 20_000 }).toBe("downloading");
+    await expect.poll(() => settings.downloadPercent("claude-code"), { timeout: 30_000, message: "the download's percent never showed" }).toBeGreaterThan(0);
 
     const cards = await settings.agentCards();
     for (const card of cards) expect(card.name, `${card.agent} names itself collapsed`).toBe(agentName(card.agent));
     const open = Object.fromEntries(cards.map((card) => [card.agent, card.open]));
-    // A ready card stays shut; the ones that need the owner opened by themselves (FR-377).
-    expect(open).toMatchObject({ "claude-code": false, codex: true, hermes: true });
+    // The cards that need the owner opened by themselves (FR-377).
+    expect(open).toMatchObject({ "claude-code": true, hermes: true });
     expect(await settings.cardText("hermes")).toContain(ui("settings.warning.mcpMissing"));
-    expect(await settings.summary()).toBe(ui("settings.summary.ready", { ready: 1, total: AGENTS.length }));
-    await settings.screenshot(join(SHOTS, `L2-four-states-${locale}.png`));
+    expect(await settings.summary()).toBe(
+      ui("settings.summary.ready", { ready: cards.filter((card) => card.state === "ready").length, total: AGENTS.length }),
+    );
+    await settings.screenshot(join(SHOTS, `L2-two-states-${locale}.png`));
 
-    await settings.pressCancel("deepseek");
-    await expect.poll(async () => (await cardStates(settings)).deepseek, { timeout: 15_000 }).toBe("needsDownload");
+    await settings.pressCancel("claude-code");
+    await expect.poll(async () => (await cardStates(settings))["claude-code"], { timeout: 15_000 }).toBe("needsDownload");
   });
 
   /* ------------------------------------------------------------------------------------------- */
@@ -226,53 +228,53 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
     test.skip(!seams, SEAMS_SKIP);
     test.setTimeout(240_000);
     const fixtures = { extensionContext, extensionId, extensionWorker };
-    await useMachine({ agents: { codex: { version: "codex-cli 0.163.0" } } }, { FAKE_INSTALL_SECONDS: "90" });
+    await useMachine({ agents: { "claude-code": { version: "2.1.330 (Claude Code)" } } }, { FAKE_INSTALL_SECONDS: "90" });
     let settings = await freshSettings(fixtures);
     await expectSeams(["broker.test-machine", "broker.test-install"]);
     await grantConsent(settings);
-    await expect.poll(async () => (await cardStates(settings)).codex, { timeout: 20_000 }).toBe("needsDownload");
-    expect(await settings.downloadLabel("codex")).not.toBe(ui("settings.action.tryAgain"));
+    await expect.poll(async () => (await cardStates(settings))["claude-code"], { timeout: 20_000 }).toBe("needsDownload");
+    expect(await settings.downloadLabel("claude-code")).not.toBe(ui("settings.action.tryAgain"));
 
-    await settings.pressDownload("codex");
-    await expect.poll(async () => (await cardStates(settings)).codex, { timeout: 20_000 }).toBe("downloading");
-    await expect.poll(() => settings.downloadPercent("codex"), { timeout: 30_000 }).toBeGreaterThan(0);
-    const before = (await settings.downloadPercent("codex"))!;
+    await settings.pressDownload("claude-code");
+    await expect.poll(async () => (await cardStates(settings))["claude-code"], { timeout: 20_000 }).toBe("downloading");
+    await expect.poll(() => settings.downloadPercent("claude-code"), { timeout: 30_000 }).toBeGreaterThan(0);
+    const before = (await settings.downloadPercent("claude-code"))!;
     await settings.screenshot(join(SHOTS, `L3-downloading-${locale}.png`));
 
     // Closing the page is not cancelling: the download is the broker's, and goes on.
     await settings.close();
     await new Promise((resolve) => setTimeout(resolve, 8_000));
     settings = await openSettingsPage({ context: extensionContext, worker: extensionWorker, extensionId, locale, route: "#agents" });
-    await expect.poll(async () => (await cardStates(settings)).codex, { timeout: 20_000 }).toBe("downloading");
-    await expect.poll(async () => (await settings.downloadPercent("codex")) ?? 0, { timeout: 30_000, message: "the download stopped while the page was closed" }).toBeGreaterThan(before);
+    await expect.poll(async () => (await cardStates(settings))["claude-code"], { timeout: 20_000 }).toBe("downloading");
+    await expect.poll(async () => (await settings.downloadPercent("claude-code")) ?? 0, { timeout: 30_000, message: "the download stopped while the page was closed" }).toBeGreaterThan(before);
 
     // 025 #19: the time left is shown while downloading, once the worker has an estimate (from 10 %).
     const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     const [leftBefore = "", leftAfter = ""] = ui("settings.progress.timeLeft").split("{minutes}");
     const timeLeft = new RegExp(`${escape(leftBefore)}\\d+${escape(leftAfter)}`, "u");
-    await settings.setCardOpen("codex", true);
+    await settings.setCardOpen("claude-code", true);
     await expect
       .poll(async () => {
-        const text = await settings.cardText("codex");
+        const text = await settings.cardText("claude-code");
         return text.includes(ui("settings.progress.timeLeftShort")) || timeLeft.test(text);
       }, { timeout: 30_000, message: "no time-left line while downloading" })
       .toBe(true);
     await settings.screenshot(join(SHOTS, `L3-time-left-${locale}.png`));
 
     // Cancel: Needs a download again, and the install's folder is gone (the files are the evidence).
-    await settings.pressCancel("codex");
-    await expect.poll(async () => (await cardStates(settings)).codex, { timeout: 15_000 }).toBe("needsDownload");
+    await settings.pressCancel("claude-code");
+    await expect.poll(async () => (await cardStates(settings))["claude-code"], { timeout: 15_000 }).toBe("needsDownload");
     await expect.poll(() => settings.notice(), { timeout: 10_000 }).toBe(ui("settings.toast.downloadCancelled"));
-    await expect.poll(() => installTrees("codex"), { timeout: 15_000 }).toEqual([]);
+    await expect.poll(() => installTrees("claude-code"), { timeout: 15_000 }).toEqual([]);
     await settings.screenshot(join(SHOTS, `L3-cancelled-${locale}.png`));
 
     // To the end, quickly this time: ready, and told so once.
     await writeFile(SWITCH_FILE!, JSON.stringify({ FAKE_INSTALL_SECONDS: "6" }), "utf8");
     await settings.recordNotices();
-    await settings.pressDownload("codex");
-    await expect.poll(async () => (await cardStates(settings)).codex, { timeout: 60_000 }).toBe("ready");
+    await settings.pressDownload("claude-code");
+    await expect.poll(async () => (await cardStates(settings))["claude-code"], { timeout: 60_000 }).toBe("ready");
     await new Promise((resolve) => setTimeout(resolve, 4_000));
-    const done = ui("settings.toast.downloadDone", { agent: agentName("codex") });
+    const done = ui("settings.toast.downloadDone", { agent: agentName("claude-code") });
     expect((await settings.notices()).filter((text) => text === done), `notices: ${JSON.stringify(await settings.notices())}`).toHaveLength(1);
     await settings.screenshot(join(SHOTS, `L3-done-${locale}.png`));
   });
@@ -284,13 +286,13 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
   }) => {
     test.skip(!seams, SEAMS_SKIP);
     test.setTimeout(180_000);
-    await useMachine({ agents: { codex: { version: "codex-cli 0.163.0" } } }, { FAKE_INSTALL_SECONDS: "300" });
+    await useMachine({ agents: { "claude-code": { version: "2.1.330 (Claude Code)" } } }, { FAKE_INSTALL_SECONDS: "300" });
     let settings = await freshSettings({ extensionContext, extensionId, extensionWorker });
     await expectSeams(["broker.test-machine", "broker.test-install"]);
     await grantConsent(settings);
-    await expect.poll(async () => (await cardStates(settings)).codex, { timeout: 20_000 }).toBe("needsDownload");
-    await settings.pressDownload("codex");
-    await expect.poll(() => settings.downloadPercent("codex"), { timeout: 30_000 }).toBeGreaterThan(0);
+    await expect.poll(async () => (await cardStates(settings))["claude-code"], { timeout: 20_000 }).toBe("needsDownload");
+    await settings.pressDownload("claude-code");
+    await expect.poll(() => settings.downloadPercent("claude-code"), { timeout: 30_000 }).toBeGreaterThan(0);
 
     // Attach mode cannot relaunch the browser under test. What closing it does to a download is end
     // its broker, whose kill-on-close job ends the install (R-313, R-377) - so the broker is ended
@@ -303,13 +305,13 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
           await settings.page.reload();
           settings = settingsPageDriver(settings.page, locale);
           await settings.waitReady();
-          return settings.cardText("codex");
+          return settings.cardText("claude-code");
         },
         { timeout: 60_000, intervals: [3_000] },
       )
       .toContain(interrupted);
-    expect((await cardStates(settings)).codex).toBe("needsDownload");
-    expect(await settings.downloadLabel("codex")).toBe(ui("settings.action.tryAgain"));
+    expect((await cardStates(settings))["claude-code"]).toBe("needsDownload");
+    expect(await settings.downloadLabel("claude-code")).toBe(ui("settings.action.tryAgain"));
     await settings.screenshot(join(SHOTS, `L4-interrupted-${locale}.png`));
   });
 
@@ -337,16 +339,15 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
 
     test.skip(!SWITCH_FILE, "the failing half needs FAKE_ACP_SWITCH_FILE (tests/harness/fake-acp-agent-switch.ts as the test agent)");
     const MODEL_ERROR = "connect ECONNREFUSED 127.0.0.1:11434 (model server)";
-    // The fake as Codex (its read-only mode, which a strict start of Codex needs; without it the Test
-    // fails at the start, agent-version), failing at the prompt as an unreachable model server does.
-    await writeFile(SWITCH_FILE!, JSON.stringify({ FAKE_ACP_SCENARIO: "codex", FAKE_ACP_FAIL_AT: "prompt", FAKE_ACP_FAIL_MESSAGE: MODEL_ERROR }), "utf8");
-    await settings.setCardOpen("codex", true);
-    await settings.pressTest("codex");
-    await expect.poll(() => settings.testLine("codex"), { timeout: 100_000 }).toMatchObject({ outcome: "failed" });
+    // The fake failing at the prompt, as an unreachable model server does.
+    await writeFile(SWITCH_FILE!, JSON.stringify({ FAKE_ACP_FAIL_AT: "prompt", FAKE_ACP_FAIL_MESSAGE: MODEL_ERROR }), "utf8");
+    await settings.setCardOpen("claude-code", true);
+    await settings.pressTest("claude-code");
+    await expect.poll(() => settings.testLine("claude-code"), { timeout: 100_000 }).toMatchObject({ outcome: "failed" });
     // FR-381: the page names what failed in the owner's words (the model server) with what to do; the
     // agent's own words are the result's reason, in the host's last-test.json.
-    expect((await settings.testLine("codex"))!.text, "the failure names the model server").toContain(ui("settings.test.failed.model"));
-    const lastTest = JSON.parse(await readFile(join(hostDataDirectory(), "agents", "codex", "last-test.json"), "utf8")) as {
+    expect((await settings.testLine("claude-code"))!.text, "the failure names the model server").toContain(ui("settings.test.failed.model"));
+    const lastTest = JSON.parse(await readFile(join(hostDataDirectory(), "agents", "claude-code", "last-test.json"), "utf8")) as {
       start: string;
       model: { answered: boolean; reason?: string };
     };
@@ -386,7 +387,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
     test.setTimeout(240_000);
     const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
     await chooseTab(panel, "conversation");
-    await startConversation(panel, ui("conversation.agent.claude-code"));
+    await startConversation(panel, agentName("claude-code"));
     const before = await logText(panel);
     const conversationPrompts = (await promptLines()).length;
 
@@ -407,7 +408,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
   /* L7 - which agents the panel offers                                                          */
   /* ------------------------------------------------------------------------------------------- */
 
-  test("L7: switching DeepSeek off, Hermes default, Hermes off - the picker follows and the default moves by order", async ({
+  test("L7: Hermes default, Hermes off - the picker follows and the default moves by order", async ({
     extensionContext,
     extensionId,
     extensionWorker,
@@ -417,9 +418,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
     await chooseTab(panel, "conversation");
     const settings = await openSettingsPage({ context: extensionContext, worker: extensionWorker, extensionId, locale, route: "#agents" });
     for (const agent of AGENTS) await settings.setAgentEnabled(agent, true);
-
-    await settings.setAgentEnabled("deepseek", false);
-    await expect.poll(() => pickerAgents(panel), { timeout: 15_000 }).toEqual(AGENTS.filter((a) => a !== "deepseek").map(agentName));
+    await expect.poll(() => pickerAgents(panel), { timeout: 15_000 }).toEqual(AGENTS.map(agentName));
 
     await settings.makeDefault("hermes");
     await expect.poll(() => chipText(panel), { timeout: 15_000 }).toBe(agentName("hermes"));
@@ -429,7 +428,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
     // The default moves to the first enabled agent in order and the page says so (FR-382).
     await expect.poll(() => settings.notice(), { timeout: 15_000 }).toBe(ui("settings.default.moved", { agent: agentName("claude-code") }));
     await expect.poll(async () => (await settings.agentCards()).find((card) => card.isDefault)?.agent ?? null).toBe("claude-code");
-    await expect.poll(() => pickerAgents(panel), { timeout: 15_000 }).toEqual([agentName("claude-code"), agentName("codex")]);
+    await expect.poll(() => pickerAgents(panel), { timeout: 15_000 }).toEqual(AGENTS.filter((agent) => agent !== "hermes").map(agentName));
     await expect.poll(() => chipText(panel), { timeout: 15_000 }).toBe(agentName("claude-code"));
 
     for (const agent of AGENTS) await settings.setAgentEnabled(agent, true);
@@ -592,7 +591,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
     const { panel, client } = await pairedPanel({ extensionContext, extensionId, extensionWorker });
     try {
       await chooseTab(panel, "conversation");
-      await startConversation(panel, ui("conversation.agent.claude-code"));
+      await startConversation(panel, agentName("claude-code"));
       const settings = await openSettingsPage({ context: extensionContext, worker: extensionWorker, extensionId, locale, route: "#tools" });
       expect(await settings.consent()).toBe("granted");
       await settings.setBrowserTools(false);
@@ -650,7 +649,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
     );
     const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
     await chooseTab(panel, "conversation");
-    await startConversation(panel, ui("conversation.agent.claude-code"));
+    await startConversation(panel, agentName("claude-code"));
     const settings = await openSettingsPage({ context: extensionContext, worker: extensionWorker, extensionId, locale, route: "#connection" });
     const lines = await settings.showOutput("claude-code");
     await settings.screenshot(join(SHOTS, `L11-last-lines-${locale}.png`));
@@ -750,13 +749,12 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
   test("L14: one agent's hung --version does not hold the others past 5 s", async ({ extensionContext, extensionId, extensionWorker }) => {
     test.skip(!seams || !COUNT_FILE, `${SEAMS_SKIP}, and FAKE_ACP_COUNT_PROMPTS`);
     test.setTimeout(120_000);
-    // Codex's program is the fake agent with a `--version` that never answers (FAKE_ACP_VERSION_HANG):
+    // Hermes' program is the fake agent with a `--version` that never answers (FAKE_ACP_VERSION_HANG):
     // really started, and ended by the check's 5 s bound (R-374).
     await useMachine({
       agents: {
-        "claude-code": { version: "2.1.302 (Claude Code)" },
-        codex: { program: FAKE_AGENT_PROGRAM, env: { FAKE_ACP_VERSION_HANG: "1", FAKE_ACP_COUNT_PROMPTS: COUNT_FILE! } },
-        hermes: { version: "0.22.2", mcpComponent: true },
+        "claude-code": { version: "2.1.330 (Claude Code)" },
+        hermes: { program: FAKE_AGENT_PROGRAM, env: { FAKE_ACP_VERSION_HANG: "1", FAKE_ACP_COUNT_PROMPTS: COUNT_FILE! } },
       },
     });
     await installPinnedByHand("claude-code");
@@ -769,16 +767,17 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
     await settingsPageDriver(settings.page, locale).waitReady();
     await expect
       .poll(() => cardStates(settings), { timeout: 15_000 })
-      .toEqual({ "claude-code": "ready", codex: "notInstalled", hermes: "ready", deepseek: "needsDownload" });
+      // 042: a --version that ran out of time is not Not installed while the broker asks it again.
+      .toMatchObject({ "claude-code": "ready", hermes: "checking" });
     const shownMs = Date.now() - started;
     // eslint-disable-next-line no-console -- SC-177's number with one hung program.
     console.log(`[L14] states shown ${shownMs} ms after opening, one --version hung`);
     // The check of every agent waits for its slowest; the hung one is ended at its bound (5 s) plus the
-    // kill, so all four are shown just past 5 s - not after a launch's 15 s, nor never.
+    // kill, so both are shown just past 5 s - not after a launch's 15 s, nor never.
     expect(shownMs, "states were held past the 5 s bound").toBeLessThan(8_000);
-    await settings.setCardOpen("codex", true);
+    await settings.setCardOpen("hermes", true);
     // A --version that timed out is worded as such, not as an unreadable number (versionTimedOut, 0.16.1).
-    expect(await settings.cardText("codex")).toContain(ui("settings.warning.versionTimedOut", { agent: agentName("codex") }));
+    expect(await settings.cardText("hermes")).toContain(ui("settings.warning.versionTimedOut", { agent: agentName("hermes") }));
     await settings.screenshot(join(SHOTS, `L14-hung-version-${locale}.png`));
     expect((await promptLines()).length, "the check asked a model").toBe(prompts);
   });
@@ -791,7 +790,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
 type Fixtures = { extensionContext: BrowserContext; extensionId: string; extensionWorker: PackagedWorker };
 
 function agentName(agent: SettingsAgent): string {
-  return ui(`conversation.agent.${agent}`);
+  return agentNameOf(agent, locale);
 }
 
 /** The owner's tab on the fixture site and its side panel, on the Sessions tab. */
@@ -1081,7 +1080,7 @@ async function resetAgentFolders(): Promise<void> {
 }
 
 /** An agent's pinned package where a finished 0.15.0-style install leaves it, from the manifest Hallpass ships. */
-async function installPinnedByHand(agent: "claude-code" | "codex"): Promise<void> {
+async function installPinnedByHand(agent: "claude-code"): Promise<void> {
   const shipped = JSON.parse(await readFile(join(process.cwd(), "packages", "agent-host", "agents", agent, "package.json"), "utf8")) as {
     dependencies: Record<string, string>;
   };

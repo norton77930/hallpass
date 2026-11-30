@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { CONVERSATION_LIST_NOTICES, type ConversationPanelState, type ConversationView } from "@hallpass/contracts";
 import { groupByLastUse, shortLastUse, titleMatches } from "./conversation-groups.js";
-import { AGENT_MARK } from "./agent-mark.js";
+import { agentMarkOf } from "../../../agent-entries.js";
 import { folderName } from "./folder-name.js";
 import { CloseIcon } from "./icons.js";
 
@@ -148,7 +148,7 @@ export function ConversationDrawer(props: {
                       onClick={() => props.onChoose(entry.conversationId)}
                     >
                       <span className="agent-conversation-agent-badge" aria-hidden="true">
-                        {AGENT_MARK[entry.agent]}
+                        {agentMarkOf(entry.agent)}
                       </span>
                       {/* The badge, then one column: title, meta and any label - the row is one line wide. */}
                       <span className="agent-conversation-entry-text">

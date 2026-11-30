@@ -24,14 +24,14 @@ export const VIEW: ConversationView = {
   state: "idle",
 };
 
-/** Both agents ready, consent given, nothing open: the picker. */
+/** Both offered agents ready (042: Claude Code and Hermes), consent given, nothing open: the picker. */
 export const CONVERSATION_READY: ConversationPanelState = {
   available: true,
   consent: "granted",
   conversations: [],
   agents: [
     { agent: "claude-code", availability: "ready", version: "2.1.0" },
-    { agent: "codex", availability: "ready", version: "0.50.0" },
+    { agent: "hermes", availability: "ready", version: "0.50.0" },
   ],
   folders: [],
 };

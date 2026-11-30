@@ -1,5 +1,4 @@
 import {
-  CONVERSATION_FILE_MAX_BYTES,
   CONVERSATION_IMAGE_MAX_CHARS,
   CONVERSATION_TAB_TEXT_MAX_CHARS,
   CONVERSATION_TAB_TITLE_MAX_CHARS,
@@ -34,15 +33,13 @@ export type TabAttachDeps = {
   /** The picture's seams (`captureTab`'s); absent are the real `chrome.tabs` and canvas. */
   captureDeps?: CaptureDeps;
   enumerateFrames?: FrameEnumerator;
-  /** The worker's `fetch`, for a PDF tab's bytes. */
-  fetch?: (url: string, init?: RequestInit) => Promise<Response>;
 };
 
 export type TabAttach = {
   capture(request: TabCaptureRequest): Promise<TabCaptureResult>;
 };
 
-function refuse(code: "restricted" | "not-active" | "too-large" | "failed", message: string): TabCaptureResult {
+function refuse(code: "restricted" | "not-active" | "too-large" | "pdf" | "failed", message: string): TabCaptureResult {
   return { ok: false, code, message: message.slice(0, 600) || code };
 }
 
@@ -55,64 +52,8 @@ function documentContentType(): string {
   return document.contentType;
 }
 
-function base64OfBytes(bytes: Uint8Array): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
-  }
-  return btoa(binary);
-}
-
-/**
- * A response body of at most `limit` bytes, or undefined once it runs past it (T633): read piece by
- * piece and given up at the first piece over the bound, so a body whose length header is absent or
- * wrong is never held whole in the worker's memory.
- */
-async function boundedBody(response: Response, limit: number): Promise<Uint8Array | undefined> {
-  if (response.body === null) {
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    return bytes.byteLength > limit ? undefined : bytes;
-  }
-  const reader = response.body.getReader();
-  const pieces: Uint8Array[] = [];
-  let length = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    length += value.byteLength;
-    if (length > limit) {
-      await reader.cancel().catch(() => undefined);
-      return undefined;
-    }
-    pieces.push(value);
-  }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const piece of pieces) {
-    bytes.set(piece, offset);
-    offset += piece.byteLength;
-  }
-  return bytes;
-}
-
-/** The URL's last path segment, else the title, as a `.pdf` name of at most 255 characters. */
-function pdfName(url: URL, title: string | undefined): string {
-  const raw = url.pathname.split("/").pop() ?? "";
-  let segment = raw;
-  try {
-    segment = decodeURIComponent(raw);
-  } catch {
-    // A malformed escape keeps the segment as written.
-  }
-  const base = segment.trim() || title?.trim() || "document";
-  const named = /\.pdf$/i.test(base) ? base : `${base}.pdf`;
-  return named.length <= 255 ? named : `${named.slice(0, 251)}.pdf`;
-}
-
 export function createTabAttach(deps: TabAttachDeps = {}): TabAttach {
   const enumerateFrames = deps.enumerateFrames ?? enumerateTabFrames;
-  const fetchBytes = deps.fetch ?? ((url: string, init?: RequestInit) => fetch(url, init));
 
   async function screenshot(tab: chrome.tabs.Tab): Promise<TabCaptureResult> {
     // `captureVisibleTab` photographs what the window shows; bringing another tab forward would
@@ -126,25 +67,6 @@ export function createTabAttach(deps: TabAttachDeps = {}): TabAttach {
       return refuse("too-large", "the picture is larger than one message can carry");
     }
     return { ok: true, kind: "image", mimeType: image.mimeType, data: image.data, width: image.width, height: image.height };
-  }
-
-  async function pdf(url: URL, title: string | undefined): Promise<TabCaptureResult> {
-    const response = await fetchBytes(url.href, { credentials: "include" });
-    if (!response.ok) return refuse("failed", `the PDF could not be fetched (HTTP ${response.status})`);
-    const declared = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declared) && declared > CONVERSATION_FILE_MAX_BYTES) {
-      return refuse("too-large", "the PDF is larger than 25 MB");
-    }
-    const bytes = await boundedBody(response, CONVERSATION_FILE_MAX_BYTES);
-    if (bytes === undefined) return refuse("too-large", "the PDF is larger than 25 MB");
-    return {
-      ok: true,
-      kind: "file",
-      name: pdfName(url, title),
-      mimeType: "application/pdf",
-      data: base64OfBytes(bytes),
-      size: bytes.byteLength,
-    };
   }
 
   /** What the top document says it is; unknown when the page cannot be asked. */
@@ -175,9 +97,10 @@ export function createTabAttach(deps: TabAttachDeps = {}): TabAttach {
   }
 
   async function page(tab: chrome.tabs.Tab, tabId: number, url: URL): Promise<TabCaptureResult> {
-    // A PDF by its path, else by what the document says it is (R-342): attached as the file.
+    // A PDF by its path, else by what the document says it is (R-342). Only text can be attached
+    // (042 R-568), so it is refused here, before anything is fetched; "Screenshot of this tab" still works.
     if (/\.pdf$/i.test(url.pathname) || (await topContentType(tabId)) === "application/pdf") {
-      return pdf(url, tab.title);
+      return refuse("pdf", "the tab is a PDF; only a page's text or a text file can be attached");
     }
     // The same frame merge `get_page_text` answers with, over the same text definition.
     const frames = await tabFrames(tabId, url.href, enumerateFrames);
@@ -209,8 +132,8 @@ export function createTabAttach(deps: TabAttachDeps = {}): TabAttach {
       try {
         const tab = await chrome.tabs.get(request.tabId);
         const { url, supportInput } = tabSupportInput(tab);
-        // The binding's rule, with a PDF counted as a page: a PDF tab is attached as its file and
-        // photographed as what it shows; only where the PDF lives (a file, a browser page) refuses it.
+        // The binding's rule, with a PDF counted as a page: a PDF tab is photographed as what it
+        // shows and refused as a page (`page`); only where the PDF lives (a file, a browser page) refuses both.
         if (classifyPageSupport({ ...supportInput, isPdf: false }) !== "supported") {
           return refuse("restricted", "this page cannot be attached");
         }

@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import * as acp from "@agentclientprotocol/sdk";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  AGENT_ADAPTERS,
   AGENT_DESCRIPTIONS,
   TESTED_AGENT_VERSIONS,
   adapterDirectory,
@@ -19,8 +18,6 @@ import {
   type AgentPorts,
   type ExecResult,
 } from "../src/broker/agents.js";
-import { CONVERSATION_MODE_FIXED_AGENTS } from "@hallpass/contracts";
-import { CODEX_SHIM_COMMAND } from "../src/broker/codex-strict.js";
 import { WHERE_EXE } from "../src/broker/windows-programs.js";
 
 /**
@@ -36,16 +33,10 @@ const DATA = "C:\\data\\hallpass";
 const HOME = "C:\\Users\\someone";
 const APPDATA = "C:\\Users\\someone\\AppData\\Roaming";
 const CLAUDE_EXE = win32.join(HOME, ".local", "bin", "claude.exe");
-const CODEX_CMD = win32.join(APPDATA, "npm", "codex.cmd");
 const PROGRAM_FILES = "C:\\Program Files";
 const HERMES_EXE = win32.join(HOME, ".local", "bin", "hermes.exe");
 /** Where Git for Windows puts the bash Hermes' command tool needs (R-348). */
 const GIT_BASH = win32.join(PROGRAM_FILES, "Git", "bin", "bash.exe");
-const DSH_MANIFEST = win32.join(DATA, "agents", "deepseek", "0.2.1-rc.2", "node_modules", "@deepseek-ai", "dsh", "package.json");
-/** Where the broker's shim entry is: beside broker.js, in a checkout whose path has a space and dots. */
-const SHIM_ENTRY = win32.join("D:\\", "OSS", "Some Ext.v2", "packages", "agent-host", "dist", "codex-app-server-shim.js");
-const SHIM_CMD = win32.join(DATA, "agents", "codex", "app-server-shim.cmd");
-
 type Machine = {
   /** Files that exist: path -> content (empty string for a binary). */
   files?: Record<string, string>;
@@ -56,7 +47,7 @@ type Machine = {
 };
 
 function ports(machine: Machine = {}): AgentPorts & { calls: string[]; writes: string[] } {
-  const files: Record<string, string> = { [SHIM_ENTRY]: "", ...machine.files };
+  const files: Record<string, string> = { ...machine.files };
   const calls: string[] = [];
   const writes: string[] = [];
   return {
@@ -65,7 +56,6 @@ function ports(machine: Machine = {}): AgentPorts & { calls: string[]; writes: s
     dataDir: DATA,
     env: { USERPROFILE: HOME, APPDATA, ProgramFiles: PROGRAM_FILES },
     nodePath: "C:\\node\\node.exe",
-    codexShimEntry: SHIM_ENTRY,
     fs: {
       exists: async (path) => path in files,
       readText: async (path) => {
@@ -91,7 +81,7 @@ function ports(machine: Machine = {}): AgentPorts & { calls: string[]; writes: s
 }
 
 const ok = (stdout: string): ExecResult => ({ code: 0, stdout, stderr: "" });
-const adapterManifest = (agent: "claude-code" | "codex" | "deepseek", extra: Record<string, unknown> = {}) => {
+const adapterManifest = (agent: "claude-code", extra: Record<string, unknown> = {}) => {
   const adapter = AGENT_DESCRIPTIONS[agent];
   const dir = adapterDirectory(DATA, agent);
   return {
@@ -103,33 +93,19 @@ const adapterManifest = (agent: "claude-code" | "codex" | "deepseek", extra: Rec
   };
 };
 
-/**
- * An installed Codex adapter whose code carries the measured modes (T573): a stand-in written for
- * these tests, not the adapter's own text - `codexAdapterModesAsMeasured` reads only the tuples.
- */
-const MEASURED_CODEX_MODES = `
-new Mode("read-only", "Ask", "d", "standard", "on-request", "user", { type: "workspaceWrite" });
-new Mode("agent", "Auto", "d", "auto_review", "on-request", "auto_review", { type: "workspaceWrite" });
-`;
-const codexInstalled = (bin = "./bin/codex-acp.js", code = MEASURED_CODEX_MODES) => ({
-  ...adapterManifest("codex", { bin }),
-  [win32.join(adapterDirectory(DATA, "codex"), "node_modules", "@agentclientprotocol", "codex-acp", ...bin.split("/").slice(1))]: code,
-});
-
 describe("pinned versions (R-314, R-315)", () => {
-  it("names the versions the connectors were tested with", () => {
-    expect(TESTED_AGENT_VERSIONS).toEqual({ "claude-code": "2.1.302", codex: "0.163.0", hermes: "0.22.2", deepseek: "0.2.1-rc.2" });
-    expect(AGENT_ADAPTERS["claude-code"]).toMatchObject({ package: "@agentclientprotocol/claude-agent-acp", version: "0.81.2" });
-    expect(AGENT_ADAPTERS.codex).toMatchObject({ package: "@agentclientprotocol/codex-acp", version: "1.13.1" });
+  it("names the versions the offered connectors were tested with", () => {
+    expect(TESTED_AGENT_VERSIONS["claude-code"]).toBe("2.1.330");
+    expect(TESTED_AGENT_VERSIONS.hermes).toBe("0.22.2");
+    expect(AGENT_DESCRIPTIONS["claude-code"]).toMatchObject({ package: "@agentclientprotocol/claude-agent-acp", version: "0.81.2" });
   });
 
-  it("keeps the package pins in step with the manifests the package ships", async () => {
+  it("keeps the package pin in step with the manifest the package ships", async () => {
     const { readFileSync } = await import("node:fs");
     const here = dirname(fileURLToPath(import.meta.url));
-    for (const agent of ["claude-code", "codex", "deepseek"] as const) {
-      const manifest = JSON.parse(readFileSync(resolve(here, "..", "agents", agent, "package.json"), "utf8"));
-      expect(manifest.dependencies).toEqual({ [AGENT_DESCRIPTIONS[agent].package]: AGENT_DESCRIPTIONS[agent].version });
-    }
+    const adapter = AGENT_DESCRIPTIONS["claude-code"];
+    const manifest = JSON.parse(readFileSync(resolve(here, "..", "agents", "claude-code", "package.json"), "utf8"));
+    expect(manifest.dependencies).toEqual({ [adapter.package]: adapter.version });
   });
 
   it("lays the adapter out under agents\\<agent>\\<adapter version>", () => {
@@ -140,7 +116,7 @@ describe("pinned versions (R-314, R-315)", () => {
 describe("parseVersion", () => {
   it("takes the first semver in the output", () => {
     expect(parseVersion("2.1.302 (Claude Code)\n")).toBe("2.1.302");
-    expect(parseVersion("codex-cli 0.162.1\n")).toBe("0.162.1");
+    expect(parseVersion("hermes 0.162.1\n")).toBe("0.162.1");
     expect(parseVersion("claude 3.0.0-beta.2 (build 9.9.9)")).toBe("3.0.0-beta.2");
     expect(parseVersion("no version here")).toBeUndefined();
     expect(parseVersion("")).toBeUndefined();
@@ -155,14 +131,14 @@ describe("discoverCli (T530, R-315)", () => {
   });
 
   it("skips a where.exe line that does not exist and takes the next", async () => {
-    const real = "D:\\real\\codex.cmd";
-    const p = ports({ files: { [real]: "" }, where: { "codex.cmd": ["D:\\gone\\codex.cmd", real] } });
-    expect(await discoverCli("codex", p)).toBe(real);
+    const real = "D:\\real\\claude.exe";
+    const p = ports({ files: { [real]: "" }, where: { "claude.exe": ["D:\\gone\\claude.exe", real] } });
+    expect(await discoverCli("claude-code", p)).toBe(real);
   });
 
   it("falls back to the known per-user locations", async () => {
     expect(await discoverCli("claude-code", ports({ files: { [CLAUDE_EXE]: "" } }))).toBe(CLAUDE_EXE);
-    expect(await discoverCli("codex", ports({ files: { [CODEX_CMD]: "" } }))).toBe(CODEX_CMD);
+    expect(await discoverCli("hermes", ports({ files: { [HERMES_EXE]: "" } }))).toBe(HERMES_EXE);
   });
 
   it("reports nothing when neither route finds it", async () => {
@@ -172,14 +148,14 @@ describe("discoverCli (T530, R-315)", () => {
   });
 
   it("survives where.exe itself failing to run", async () => {
-    const p = ports({ files: { [CODEX_CMD]: "" } });
+    const p = ports({ files: { [CLAUDE_EXE]: "" } });
     const failing: AgentPorts = {
       ...p,
       exec: async () => {
         throw Object.assign(new Error("spawn where.exe ENOENT"), { code: "ENOENT" });
       },
     };
-    expect(await discoverCli("codex", failing)).toBe(CODEX_CMD);
+    expect(await discoverCli("claude-code", failing)).toBe(CLAUDE_EXE);
   });
 
   it("does not hand a path with a quote or a percent sign to a command shell", async () => {
@@ -200,11 +176,11 @@ describe("readCliVersion (T530)", () => {
 
   it("reads the version from stderr too, and gives up on a failing or silent CLI", async () => {
     expect(
-      await readCliVersion(CODEX_CMD, ports({ versions: { [CODEX_CMD]: { code: 0, stdout: "", stderr: "codex-cli 0.162.1" } } })),
-    ).toBe("0.162.1");
-    expect(await readCliVersion(CODEX_CMD, ports({ versions: { [CODEX_CMD]: { code: 1, stdout: "0.1.0", stderr: "" } } }))).toBeUndefined();
-    expect(await readCliVersion(CODEX_CMD, ports({ versions: { [CODEX_CMD]: ok("hello") } }))).toBeUndefined();
-    expect(await readCliVersion(CODEX_CMD, ports({ versions: { [CODEX_CMD]: "throws" } }))).toBeUndefined();
+      await readCliVersion(CLAUDE_EXE, ports({ versions: { [CLAUDE_EXE]: { code: 0, stdout: "", stderr: "2.1.302 (Claude Code)" } } })),
+    ).toBe("2.1.302");
+    expect(await readCliVersion(CLAUDE_EXE, ports({ versions: { [CLAUDE_EXE]: { code: 1, stdout: "0.1.0", stderr: "" } } }))).toBeUndefined();
+    expect(await readCliVersion(CLAUDE_EXE, ports({ versions: { [CLAUDE_EXE]: ok("hello") } }))).toBeUndefined();
+    expect(await readCliVersion(CLAUDE_EXE, ports({ versions: { [CLAUDE_EXE]: "throws" } }))).toBeUndefined();
   });
 });
 
@@ -216,37 +192,37 @@ describe("agentAvailability (T530, T531)", () => {
   });
 
   it("needs the adapter installed when the CLI is there and the adapter is not", async () => {
-    const p = ports({ files: { [CLAUDE_EXE]: "" }, versions: { [CLAUDE_EXE]: ok("2.1.302 (Claude Code)") } });
+    const p = ports({ files: { [CLAUDE_EXE]: "" }, versions: { [CLAUDE_EXE]: ok("2.1.330 (Claude Code)") } });
     expect(await agentAvailability("claude-code", p)).toEqual({
-      availability: { agent: "claude-code", availability: "needs-install", version: "2.1.302" },
+      availability: { agent: "claude-code", availability: "needs-install", version: "2.1.330" },
       cliPath: CLAUDE_EXE,
     });
   });
 
   it("is ready when the CLI is there and the pinned adapter is installed", async () => {
     const p = ports({
-      files: { [CODEX_CMD]: "", ...adapterManifest("codex") },
-      versions: { [CODEX_CMD]: ok("codex-cli 0.170.0") },
+      files: { [CLAUDE_EXE]: "", ...adapterManifest("claude-code") },
+      versions: { [CLAUDE_EXE]: ok("2.1.340 (Claude Code)") },
     });
-    expect(await agentAvailability("codex", p)).toEqual({
-      availability: { agent: "codex", availability: "ready", version: "0.170.0" },
-      cliPath: CODEX_CMD,
+    expect(await agentAvailability("claude-code", p)).toEqual({
+      availability: { agent: "claude-code", availability: "ready", version: "2.1.340" },
+      cliPath: CLAUDE_EXE,
     });
   });
 
   it("does not count an adapter folder whose package is another version as installed", async () => {
-    const dir = adapterDirectory(DATA, "codex");
+    const dir = adapterDirectory(DATA, "claude-code");
     const p = ports({
       files: {
-        [CODEX_CMD]: "",
-        [win32.join(dir, "node_modules", "@agentclientprotocol", "codex-acp", "package.json")]: JSON.stringify({
-          name: "@agentclientprotocol/codex-acp",
+        [CLAUDE_EXE]: "",
+        [win32.join(dir, "node_modules", "@agentclientprotocol", "claude-agent-acp", "package.json")]: JSON.stringify({
+          name: "@agentclientprotocol/claude-agent-acp",
           version: "1.0.0",
         }),
       },
-      versions: { [CODEX_CMD]: ok("0.162.1") },
+      versions: { [CLAUDE_EXE]: ok("2.1.330") },
     });
-    expect((await agentAvailability("codex", p)).availability.availability).toBe("needs-install");
+    expect((await agentAvailability("claude-code", p)).availability.availability).toBe("needs-install");
   });
 
   it("is a version problem, with words, when the CLI is found but --version says nothing usable", async () => {
@@ -260,52 +236,33 @@ describe("agentAvailability (T530, T531)", () => {
 });
 
 describe("agent descriptions (021 T640, R-345, R-351, R-355)", () => {
-  it("describes the four agents in contract order, with how each is obtained", () => {
-    expect(Object.keys(AGENT_DESCRIPTIONS)).toEqual(["claude-code", "codex", "hermes", "deepseek"]);
-    expect(Object.fromEntries(Object.entries(AGENT_DESCRIPTIONS).map(([agent, d]) => [agent, d.kind]))).toEqual({
+  const offered = ["claude-code", "hermes"] as const;
+
+  it("describes the two offered agents, with how each is obtained", () => {
+    expect(Object.fromEntries(offered.map((agent) => [agent, AGENT_DESCRIPTIONS[agent].kind]))).toEqual({
       "claude-code": "adapter",
-      codex: "adapter",
       hermes: "installed",
-      deepseek: "fetched",
     });
     expect(AGENT_DESCRIPTIONS.hermes).toMatchObject({ label: "Hermes", cliFile: "hermes", tested: "0.22.2", launchArgs: ["acp"] });
-    expect(AGENT_DESCRIPTIONS.deepseek).toMatchObject({
-      label: "DeepSeek",
-      package: "@deepseek-ai/dsh",
-      version: "0.2.1-rc.2",
-      launchArgs: ["--profile", "acp"],
+  });
+
+  it("042 R-556: each agent has one agent mode, never a full-access one", () => {
+    expect(Object.fromEntries(offered.map((agent) => [agent, AGENT_DESCRIPTIONS[agent].agentMode]))).toEqual({
+      "claude-code": "default",
+      hermes: "default",
     });
   });
 
-  it("maps each panel mode to an agent mode or to launch settings, never to a full-access mode", () => {
-    expect(Object.fromEntries(Object.entries(AGENT_DESCRIPTIONS).map(([agent, d]) => [agent, d.modes]))).toEqual({
-      "claude-code": { strict: { agentMode: "default", atLaunch: false }, "agent-review": { agentMode: "auto", atLaunch: false } },
-      codex: { strict: { agentMode: "read-only", atLaunch: false }, "agent-review": { agentMode: "agent", atLaunch: false } },
-      hermes: { strict: { agentMode: "default", atLaunch: true }, "agent-review": { agentMode: "accept_edits", atLaunch: true } },
-      deepseek: { strict: { atLaunch: true }, "agent-review": { atLaunch: true } },
-    });
-  });
-
-  it("continues a DeepSeek session with session/resume and every other with session/load", () => {
-    expect(Object.fromEntries(Object.entries(AGENT_DESCRIPTIONS).map(([agent, d]) => [agent, d.continueWith]))).toEqual({
+  it("continues a session with session/load", () => {
+    expect(Object.fromEntries(offered.map((agent) => [agent, AGENT_DESCRIPTIONS[agent].continueWith]))).toEqual({
       "claude-code": "session/load",
-      codex: "session/load",
       hermes: "session/load",
-      deepseek: "session/resume",
     });
   });
 
-  it("D-021-16: only DeepSeek's mode is fixed once started, as the contract tells the panel", () => {
-    const fixed = Object.entries(AGENT_DESCRIPTIONS).flatMap(([agent, d]) => (d.modeFixedOnceStarted ? [agent] : []));
-    expect(fixed).toEqual(["deepseek"]);
-    expect(fixed).toEqual([...CONVERSATION_MODE_FIXED_AGENTS]);
-  });
-
-  it("expects pictures and no page context from Hermes and DeepSeek before their first start", () => {
+  it("expects pictures and no page context from Hermes before its first start", () => {
     expect(AGENT_DESCRIPTIONS.hermes.expectedAccepts).toEqual({ image: true, context: false });
-    expect(AGENT_DESCRIPTIONS.deepseek.expectedAccepts).toEqual({ image: true, context: false });
     expect("expectedAccepts" in AGENT_DESCRIPTIONS["claude-code"]).toBe(false);
-    expect("expectedAccepts" in AGENT_DESCRIPTIONS.codex).toBe(false);
   });
 });
 
@@ -367,29 +324,6 @@ describe("Hermes: an installed ACP program (021 T640, R-345, R-348)", () => {
     const wsl = "C:\\Windows\\System32\\bash.exe";
     const other = await agentAvailability("hermes", ports(hermesAt(HERMES_EXE, "0.22.2", { files: { [wsl]: "" }, where: { bash: [wsl] } })));
     expect(other.availability.notes).toEqual(["git-missing"]);
-  });
-});
-
-describe("DeepSeek: a fetched ACP package (021 T640, R-345)", () => {
-  it("needs the download until its package is in the agent folder, with the pre-release note, and looks for no CLI", async () => {
-    const p = ports();
-    expect(await agentAvailability("deepseek", p)).toEqual({
-      availability: { agent: "deepseek", availability: "needs-install", notes: ["pre-release"] },
-    });
-    expect(p.calls).toEqual([]);
-  });
-
-  it("needs the download when the folder holds another version", async () => {
-    const p = ports({ files: { [DSH_MANIFEST]: JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.0" }) } });
-    expect((await agentAvailability("deepseek", p)).availability.availability).toBe("needs-install");
-  });
-
-  it("is ready when the folder's package.json says 0.2.1-rc.2", async () => {
-    const p = ports({ files: { [DSH_MANIFEST]: JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.1-rc.2" }) } });
-    expect(await agentAvailability("deepseek", p)).toEqual({
-      availability: { agent: "deepseek", availability: "ready", version: "0.2.1-rc.2", notes: ["pre-release"] },
-    });
-    expect(adapterDirectory(DATA, "deepseek")).toBe(win32.join(DATA, "agents", "deepseek", "0.2.1-rc.2"));
   });
 });
 
@@ -480,53 +414,6 @@ describe("adapterLaunchSpec (T531, R-315, R-322)", () => {
     await expect(adapterLaunchSpec("claude-code", CLAUDE_EXE, p)).rejects.toThrow(/EBUSY/);
   });
 
-  it("points CODEX_PATH at Hallpass's app-server shim and turns MCP config filtering off, with a string bin", async () => {
-    const p = ports({ files: codexInstalled() });
-    const spec = await adapterLaunchSpec("codex", CODEX_CMD, p);
-    expect(spec.args[0]).toBe(
-      win32.join(adapterDirectory(DATA, "codex"), "node_modules", "@agentclientprotocol", "codex-acp", "bin", "codex-acp.js"),
-    );
-    // SC-135: the adapter never starts the CLI itself; the shim does, with the paths as they are.
-    expect(spec.env).toEqual({
-      CODEX_PATH: SHIM_CMD,
-      DISABLE_MCP_CONFIG_FILTERING: "true",
-      HALLPASS_CODEX_NODE: "C:\\node\\node.exe",
-      HALLPASS_CODEX_SHIM: SHIM_ENTRY,
-      HALLPASS_CODEX_CLI: CODEX_CMD,
-    });
-    expect(await p.fs.readText(SHIM_CMD)).toBe(CODEX_SHIM_COMMAND);
-  });
-
-  it("writes the command file once and again only when it differs", async () => {
-    const p = ports({ files: codexInstalled() });
-    await adapterLaunchSpec("codex", CODEX_CMD, p);
-    await adapterLaunchSpec("codex", CODEX_CMD, p);
-    expect(p.writes).toEqual([SHIM_CMD]);
-    // An older file (the raw CLI behind CODEX_PATH) is replaced, never trusted.
-    await p.fs.writeText(SHIM_CMD, '@echo off\r\n"C:\\elsewhere\\codex.cmd" %*\r\n');
-    await adapterLaunchSpec("codex", CODEX_CMD, p);
-    expect(await p.fs.readText(SHIM_CMD)).toBe(CODEX_SHIM_COMMAND);
-  });
-
-  it("refuses to start Codex without the shim rather than hand the adapter the CLI itself", async () => {
-    const p = ports({ files: codexInstalled() });
-    await expect(adapterLaunchSpec("codex", CODEX_CMD, { ...p, codexShimEntry: "D:\\gone\\codex-app-server-shim.js" })).rejects.toThrow(
-      /shim/,
-    );
-    expect(p.writes).toEqual([]);
-  });
-
-  it("refuses to start Codex when the installed adapter's modes are not the measured ones (T573)", async () => {
-    // A changed adapter could send its strict turn as the agent mode's tuple, which the shim spares.
-    const changed = MEASURED_CODEX_MODES.replace('"user"', '"auto_review"');
-    const p = ports({ files: codexInstalled(undefined, changed) });
-    await expect(adapterLaunchSpec("codex", CODEX_CMD, p)).rejects.toThrow(/strict mode was measured with \(codex-acp 1\.13\.1\)/);
-    expect(p.writes).toEqual([]);
-    await expect(adapterLaunchSpec("codex", CODEX_CMD, ports({ files: adapterManifest("codex", { bin: "./bin/codex-acp.js" }) }))).rejects.toThrow(
-      /codex-acp 1\.13\.1/,
-    );
-  });
-
   it("writes no command file for Claude Code", async () => {
     const p = ports({ files: adapterManifest("claude-code", { bin: "dist/index.js" }) });
     await adapterLaunchSpec("claude-code", CLAUDE_EXE, p);
@@ -534,46 +421,33 @@ describe("adapterLaunchSpec (T531, R-315, R-322)", () => {
   });
 
   it("refuses a manifest with no bin, or one that points outside the adapter folder", async () => {
-    await expect(adapterLaunchSpec("codex", CODEX_CMD, ports({ files: adapterManifest("codex") }))).rejects.toThrow(/bin/);
+    await expect(adapterLaunchSpec("claude-code", CLAUDE_EXE, ports({ files: adapterManifest("claude-code") }))).rejects.toThrow(/bin/);
     await expect(
-      adapterLaunchSpec("codex", CODEX_CMD, ports({ files: adapterManifest("codex", { bin: "..\\..\\..\\evil.js" }) })),
+      adapterLaunchSpec("claude-code", CLAUDE_EXE, ports({ files: adapterManifest("claude-code", { bin: "..\\..\\..\\evil.js" }) })),
     ).rejects.toThrow(/outside/);
   });
 });
 
-describe("adapterLaunchSpec for Hermes and DeepSeek (021 T644, R-345, R-347, R-349)", () => {
-  const HERMES_MANAGED = (mode: string) => win32.join(DATA, "agents", "hermes", "managed", mode);
-  const DSH_DIR = win32.dirname(DSH_MANIFEST);
-  const dshInstalled = (bin: unknown = { dsh: "lib/bin.js" }) => ({
-    [DSH_MANIFEST]: JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.1-rc.2", bin }),
-  });
-
-  it("starts hermes acp itself with the strict managed layer, written before the launch", async () => {
+describe("adapterLaunchSpec for Hermes (021 T644, R-345, 042 R-558)", () => {
+  const HERMES_MANAGED = win32.join(DATA, "agents", "hermes", "managed", "browser-only");
+  it("starts hermes acp itself with the one managed layer, written before the launch", async () => {
     const p = ports({ files: { [HERMES_EXE]: "" } });
-    expect(await adapterLaunchSpec("hermes", HERMES_EXE, p, "strict")).toEqual({
+    expect(await adapterLaunchSpec("hermes", HERMES_EXE, p)).toEqual({
       command: HERMES_EXE,
       args: ["acp"],
-      env: { HERMES_MANAGED_DIR: HERMES_MANAGED("strict") },
+      env: { HERMES_MANAGED_DIR: HERMES_MANAGED },
     });
-    expect(p.writes).toEqual([win32.join(HERMES_MANAGED("strict"), "config.yaml")]);
-    expect(await p.fs.readText(win32.join(HERMES_MANAGED("strict"), "config.yaml"))).toContain("terminal");
-  });
-
-  it("starts Hermes strict when no mode is named, and with the agent-review layer when it is", async () => {
-    const p = ports({ files: { [HERMES_EXE]: "" } });
-    expect((await adapterLaunchSpec("hermes", HERMES_EXE, p)).env).toEqual({ HERMES_MANAGED_DIR: HERMES_MANAGED("strict") });
-    expect((await adapterLaunchSpec("hermes", HERMES_EXE, p, "agent-review")).env).toEqual({
-      HERMES_MANAGED_DIR: HERMES_MANAGED("agent-review"),
-    });
+    expect(p.writes).toEqual([win32.join(HERMES_MANAGED, "config.yaml")]);
+    expect(await p.fs.readText(win32.join(HERMES_MANAGED, "config.yaml"))).toBe('platform_toolsets:\n  acp: ["no_mcp"]\n');
   });
 
   it("starts a .cmd Hermes through cmd.exe /d /s /c with verbatim arguments, as run-command.ts does", async () => {
     const shim = "D:\\My Tools\\hermes.cmd";
-    const spec = await adapterLaunchSpec("hermes", shim, ports({ files: { [shim]: "" } }), "strict");
+    const spec = await adapterLaunchSpec("hermes", shim, ports({ files: { [shim]: "" } }));
     expect(spec).toEqual({
       command: "cmd.exe",
       args: ["/d", "/s", "/c", `""${shim}" acp"`],
-      env: { HERMES_MANAGED_DIR: HERMES_MANAGED("strict") },
+      env: { HERMES_MANAGED_DIR: HERMES_MANAGED },
       windowsVerbatimArguments: true,
     });
     const withComSpec = { ...ports({ files: { [shim]: "" } }) };
@@ -583,36 +457,6 @@ describe("adapterLaunchSpec for Hermes and DeepSeek (021 T644, R-345, R-347, R-3
 
   it("refuses to start Hermes without its program", async () => {
     await expect(adapterLaunchSpec("hermes", undefined, ports())).rejects.toThrow(/Hermes/);
-  });
-
-  it("starts DeepSeek's bin under the broker's node with --profile acp and its environment, writing nothing", async () => {
-    const p = ports({ files: dshInstalled() });
-    expect(await adapterLaunchSpec("deepseek", undefined, p, "strict")).toEqual({
-      command: "C:\\node\\node.exe",
-      args: [win32.join(DSH_DIR, "lib", "bin.js"), "--profile", "acp"],
-      env: { DSH_PERMISSION_MODE: "read-only", DSH_TELEMETRY_MODE: "DISABLED" },
-    });
-    expect((await adapterLaunchSpec("deepseek", undefined, p, "agent-review")).env).toEqual({
-      DSH_PERMISSION_MODE: "workspace-write",
-      DSH_TELEMETRY_MODE: "DISABLED",
-    });
-    expect(p.writes).toEqual([]);
-  });
-
-  it("refuses DeepSeek when its package is missing or its bin points outside it", async () => {
-    await expect(adapterLaunchSpec("deepseek", undefined, ports())).rejects.toThrow(/not installed/);
-    await expect(adapterLaunchSpec("deepseek", undefined, ports({ files: dshInstalled({ dsh: "..\\..\\evil.js" }) }))).rejects.toThrow(
-      /outside/,
-    );
-  });
-
-  it("gives Claude Code and Codex the same spec in either mode", async () => {
-    const claude = ports({ files: adapterManifest("claude-code", { bin: "dist/index.js" }) });
-    expect(await adapterLaunchSpec("claude-code", CLAUDE_EXE, claude, "agent-review")).toEqual(
-      await adapterLaunchSpec("claude-code", CLAUDE_EXE, claude, "strict"),
-    );
-    const codex = ports({ files: codexInstalled() });
-    expect(await adapterLaunchSpec("codex", CODEX_CMD, codex, "agent-review")).toEqual(await adapterLaunchSpec("codex", CODEX_CMD, codex));
   });
 });
 
@@ -629,15 +473,14 @@ describe("classifyStartFailure (T534, R-315)", () => {
   });
 
   it("calls it agent-missing when no CLI was found to hand the adapter", () => {
-    const error = classifyStartFailure("initialize", new Error("boom"), { agent: "codex", tested: "0.162.1" });
+    const error = classifyStartFailure("initialize", new Error("boom"), { agent: "hermes", tested: "0.22.2" });
     expect(error.code).toBe("agent-missing");
-    expect(error.detail).toContain("Codex");
+    expect(error.detail).toContain("Hermes");
   });
 
   it("calls it agent-missing when the adapter itself says the executable is not there", () => {
     for (const message of [
       "native binary not found; set CLAUDE_CODE_EXECUTABLE",
-      "Missing optional dependency @openai/codex-win32-x64",
     ]) {
       expect(classifyStartFailure("session/new", new Error(message), versions).code).toBe("agent-missing");
     }
@@ -690,7 +533,7 @@ describe("classifyStartFailure against the fake agent (T534)", () => {
     return new acp.ClientSideConnection(() => ({ requestPermission: async () => ({ outcome: { outcome: "cancelled" } }), sessionUpdate: async () => {} }), stream);
   }
 
-  const versions = { agent: "codex", tested: "0.162.1", found: "0.200.0" } as const;
+  const versions = { agent: "hermes", tested: "0.22.2", found: "0.30.0" } as const;
 
   it("a failure at initialize becomes agent-version with the agent's own words", async () => {
     const connection = connect({ FAKE_ACP_FAIL_AT: "initialize", FAKE_ACP_FAIL_MESSAGE: "unsupported config at C:\\x password=hunter2" });
@@ -700,7 +543,7 @@ describe("classifyStartFailure against the fake agent (T534)", () => {
     expect(failure).toBeDefined();
     const error = classifyStartFailure("initialize", failure, versions);
     expect(error.code).toBe("agent-version");
-    expect(error.detail).toMatch(/0\.162\.1.*0\.200\.0/);
+    expect(error.detail).toMatch(/0\.22\.2.*0\.30\.0/);
     expect(error.detail).toContain("unsupported config");
     expect(error.detail).not.toContain("hunter2");
   }, 30_000);
@@ -713,6 +556,6 @@ describe("classifyStartFailure against the fake agent (T534)", () => {
       .then(() => undefined, (error: unknown) => error);
     expect(failure).toBeDefined();
     expect(classifyStartFailure("session/new", failure, versions).code).toBe("agent-version");
-    expect(classifyStartFailure("session/new", failure, { agent: "codex", tested: "0.162.1" }).code).toBe("agent-missing");
+    expect(classifyStartFailure("session/new", failure, { agent: "hermes", tested: "0.22.2" }).code).toBe("agent-missing");
   }, 30_000);
 });

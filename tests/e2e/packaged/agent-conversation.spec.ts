@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { BrowserContext, Page } from "@playwright/test";
 import { hostDataDirectory } from "@hallpass/agent-host";
+import { agentNameOf } from "../../../apps/extension/src/agent-entries.js";
 import { lookup } from "../../../apps/extension/src/locales/catalog.js";
 import { startMcpClient, type McpHarnessClient } from "../../harness/mcp-client.js";
 import { pairWithFirstCall } from "../fixtures/agent-pairing.js";
@@ -35,7 +36,7 @@ const copy = copyFor(locale);
 const ui = (key: string): string => lookup(key, locale);
 const SITE = "https://127.0.0.1:19443";
 const execFileAsync = promisify(execFile);
-const AGENT_NAME = ui("conversation.agent.claude-code");
+const AGENT_NAME = agentNameOf("claude-code", locale);
 const FAKE_LOG = process.env.FAKE_ACP_LOG;
 const FAKE_STORE = process.env.FAKE_ACP_STORE;
 const IDLE_MS = Number(process.env.HALLPASS_BROKER_TEST_IDLE_MS ?? "0");
@@ -51,14 +52,14 @@ const SKIP_REASON =
   "FAKE_ACP_LOG and FAKE_ACP_STORE, set alike for the browser under test and this runner";
 
 /**
- * 021 T684: the runner's fake agent follows the agent it is launched for (Hermes, DeepSeek, Codex, Claude
- * Code - `FAKE_ACP_PER_AGENT=1`) and hangs a start at `session/new` while the file `FAKE_ACP_HANG_FLAG`
+ * 021 T684: the runner's fake agent follows the agent it is launched for (Hermes, Claude Code -
+ * `FAKE_ACP_PER_AGENT=1`) and hangs a start at `session/new` while the file `FAKE_ACP_HANG_FLAG`
  * names exists. Without them the 021 cases below are skipped.
  */
 const HANG_FLAG = process.env.FAKE_ACP_HANG_FLAG;
 const perAgent = process.env.FAKE_ACP_PER_AGENT === "1" && Boolean(HANG_FLAG);
 const PER_AGENT_SKIP = "the fake agent per agent: FAKE_ACP_PER_AGENT=1 and FAKE_ACP_HANG_FLAG (.scratch/t602/t602.mjs sets both)";
-const agentLabel = (agent: "claude-code" | "codex" | "hermes" | "deepseek"): string => ui(`conversation.agent.${agent}`);
+const agentLabel = (agent: "claude-code" | "hermes"): string => agentNameOf(agent, locale);
 
 // The next test's broker starts at its fixture reset and reads the index then: leave it nothing.
 test.afterEach(async () => {
@@ -75,11 +76,11 @@ type FakeLogLine = {
   [key: string]: unknown;
 };
 
-type ActionRow = { title: string; kind: string | null; status: string | null; byRule: boolean };
+type ActionRow = { title: string; kind: string | null; status: string | null; reason: string | null; byRule: boolean };
 
 /* ------------------------------------------------------------------------------------------- */
-/* Part 1 (T549): tabs, the pinned external card, streaming, actions, Stop, strict cards, modes,  */
-/* first use                                                                                     */
+/* Part 1 (T549): tabs, the pinned external card, streaming, actions, Stop, one mode, first use   */
+/* (042 R-555/R-556: the permission card and the mode menu are gone)                              */
 /* ------------------------------------------------------------------------------------------- */
 
 test.describe("019 side-panel conversation - part 1 (T549)", () => {
@@ -135,7 +136,7 @@ test.describe("019 side-panel conversation - part 1 (T549)", () => {
     await waitForOpenConversation(panel);
   });
 
-  test("streamed answer, header, action list, Stop, and the two modes (US1.1, US1.2, US1.4, SC-140)", async ({
+  test("streamed answer, header, action list, Stop, and no mode to choose (US1.1, US1.2, US1.4, 042 R-556)", async ({
     extensionContext,
     extensionId,
     extensionWorker,
@@ -145,12 +146,8 @@ test.describe("019 side-panel conversation - part 1 (T549)", () => {
     const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
     await startConversation(panel);
 
-    // US1.1: the header names the agent, the folder and the mode.
-    expect(await headerValues(panel)).toEqual([
-      AGENT_NAME,
-      ui("conversation.folder.scratch"),
-      ui("conversation.mode.strict"),
-    ]);
+    // US1.1: the header names the agent and the folder (042: there is one mode, so no mode is shown).
+    expect(await headerValues(panel)).toEqual([AGENT_NAME, ui("conversation.folder.scratch")]);
 
     // US1.1: the answer appears progressively (20 chunks, FAKE_ACP_CHUNK_DELAY_MS apart).
     await sendMessage(panel, "chunks:20");
@@ -161,13 +158,13 @@ test.describe("019 side-panel conversation - part 1 (T549)", () => {
     await expect.poll(() => composerReady(panel), { timeout: 15_000 }).toBe(true);
     expect(await logText(panel)).toContain("chunks:20");
 
-    // US1.2: an action the agent takes is listed with its status.
+    // US1.2: an action the agent takes is listed with its status. An edit is not a browser tool: it is refused
+    // on the spot (042 R-555), with no card, and the row says so.
     await sendMessage(panel, "tool:edit");
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    await answerPermission(panel, "allow-once");
-    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/done:call-\d+/);
+    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/refused:call-\d+/);
+    expect(await agentCardCount(panel), "no card for a refusal").toBe(0);
     const listed = await actionRows(panel);
-    expect(listed).toEqual([expect.objectContaining({ title: "Edit src/app.ts", kind: "edit", status: "done" })]);
+    expect(listed).toEqual([expect.objectContaining({ title: "Edit src/app.ts", kind: "edit", status: "refused", reason: "not-a-browser-tool" })]);
 
     // US1.4: Stop - the conversation says so and nothing more of that turn runs.
     await waitComposerReady(panel);
@@ -181,75 +178,13 @@ test.describe("019 side-panel conversation - part 1 (T549)", () => {
     const after = (await fakeLog()).slice(before);
     expect(after.some((line) => line.method === "session/cancel"), JSON.stringify(after)).toBe(true);
     expect(after.some((line) => line.event === "permission-answer"), "no action of the stopped turn ran").toBe(false);
-    expect(await permissionTitles(panel)).toEqual([]);
+    expect(await agentCardCount(panel)).toBe(0);
     expect((await actionRows(panel)).some((row) => row.kind === "execute"), "the turn's later tool never started").toBe(false);
     // US1.4 "the conversation says it was stopped": the state line or a notice after the turn.
     await expect.poll(() => stoppedSaid(panel), { timeout: 10_000, message: "US1.4: the panel says the turn was stopped" }).toBe(true);
 
-    // SC-140, US2.5: exactly two modes are offered, and none approves everything.
-    expect(await modeChoices(panel)).toEqual([
-      { value: "strict", label: ui("conversation.mode.strict"), checked: true },
-      { value: "agent-review", label: ui("conversation.mode.agent-review"), checked: false },
-    ]);
-  });
-
-  test("strict mode: a card for every change, each answer honoured, and the per-conversation rule (US2.1-2.4)", async ({
-    extensionContext,
-    extensionId,
-    extensionWorker,
-  }) => {
-    test.setTimeout(180_000);
-    await resetHostConversationState(extensionWorker);
-    const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
-    const first = await startConversation(panel);
-    expect((await headerValues(panel))[2]).toBe(ui("conversation.mode.strict"));
-
-    // Reject: the change does not happen and the agent is told.
-    await sendMessage(panel, "tool:edit");
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    const [title] = await permissionTitles(panel);
-    expect(title).toBe(ui("conversation.permission.title").replace("{agent}", AGENT_NAME).replace("{title}", "Edit src/app.ts"));
-    // 020 T606 (C5, specs/020-chat-ui/tasks.md): the card's order is allow once, allow for this
-    // conversation, reject (`PermissionCard.tsx` ANSWER_ORDER).
-    expect(await buttonLabels(panel, ".agent-conversation-permission")).toEqual([
-      ui("conversation.permission.allow-once"),
-      ui("conversation.permission.allow-conversation"),
-      ui("conversation.permission.reject"),
-    ]);
-    await answerPermission(panel, "reject");
-    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/refused:call-\d+/);
-    expect(await lastPermissionAnswer()).toMatchObject({ optionKind: "reject_once" });
-    await waitComposerReady(panel);
-
-    // Allow once: it runs, and the next change asks again.
-    await sendMessage(panel, "tool:edit");
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    await answerPermission(panel, "allow-once");
-    await expect.poll(async () => countMatches(await logText(panel), /done:call-\d+/g), { timeout: 20_000 }).toBe(1);
-    expect(await lastPermissionAnswer()).toMatchObject({ optionKind: "allow_once" });
-    await waitComposerReady(panel);
-
-    await sendMessage(panel, "tool:edit");
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    await answerPermission(panel, "allow-conversation");
-    await expect.poll(async () => countMatches(await logText(panel), /done:call-\d+/g), { timeout: 20_000 }).toBe(2);
-    await waitComposerReady(panel);
-
-    // Allowed for this conversation: no card, still listed, marked as allowed by the rule.
-    await sendMessage(panel, "tool:edit");
-    await expect.poll(async () => countMatches(await logText(panel), /done:call-\d+/g), { timeout: 20_000 }).toBe(3);
-    expect(await permissionTitles(panel)).toEqual([]);
-    const rows = await actionRows(panel);
-    expect(rows.at(-1)).toMatchObject({ kind: "edit", status: "done", byRule: true });
-    await waitComposerReady(panel);
-
-    // A new conversation asks again.
-    const second = await startAnotherConversation(panel, first);
-    expect(second).toBeTruthy();
-    await sendMessage(panel, "tool:edit");
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    await answerPermission(panel, "reject");
-    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/refused:call-\d+/);
+    // 042 R-556: the agent runs in its one mode; the conversation offers no mode to choose (no chip, no menu).
+    expect(await modeControls(panel)).toBe(0);
   });
 
   test("an external agent's consent card is pinned above both tabs while the Conversation tab is shown (US7.1, US7.2)", async ({
@@ -383,7 +318,7 @@ test.describe("019 side-panel conversation - part 2 (T557)", () => {
 test.describe("019 side-panel conversation - part 3 (T564)", () => {
   test.skip(!configured, SKIP_REASON);
 
-  test("close the panel mid-turn, reopen: the stream is complete (US4.1); a card raised while closed waits (US4.2)", async ({
+  test("close the panel mid-turn, reopen: the stream is complete (US4.1)", async ({
     extensionContext,
     extensionId,
     extensionWorker,
@@ -405,22 +340,6 @@ test.describe("019 side-panel conversation - part 3 (T564)", () => {
     const text = await logText(panel);
     for (let index = 1; index <= 30; index += 1) expect(text).toContain(`part-${index};`);
     await waitComposerReady(panel);
-
-    // US4.2: the card is raised while the panel is closed; on reopen it is there and nothing ran past it.
-    const before = (await fakeLog()).length;
-    await sendMessage(panel, "tool:edit chunks:3");
-    await closeSidePanel(extensionContext, extensionId);
-    await sleep(5_000);
-    panel = await reopenPanel(extensionContext, extensionId, first.ownerPage, first.ownerTabId);
-    expect(await waitForOpenConversation(panel)).toBe(conversationId);
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    expect(await stateLine(panel)).toBe(ui("conversation.state.waiting-for-owner"));
-    const waited = (await fakeLog()).slice(before);
-    expect(waited.some((line) => line.event === "permission-answer"), "nothing ran past the card").toBe(false);
-    expect(countMatches(await logText(panel), /part-1;/g), "the turn's later chunks did not run").toBe(1);
-    await answerPermission(panel, "allow-once");
-    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/done:call-\d+/);
-    await expect.poll(async () => countMatches(await logText(panel), /part-3;/g), { timeout: 20_000 }).toBe(1);
   });
 
   test("idle past the limit, the next message resumes with its history (US4.3)", async ({
@@ -534,14 +453,14 @@ test.describe("019 side-panel conversation - part 3 (T564)", () => {
 });
 
 /* ------------------------------------------------------------------------------------------- */
-/* Part 4 (021 T684, T685): Hermes and DeepSeek, Cancel while starting, Claude Code and Codex   */
+/* Part 4 (021 T684, T685; 042): Hermes, Cancel while starting, Claude Code and Hermes            */
 /* ------------------------------------------------------------------------------------------- */
 
-test.describe("021 Hermes and DeepSeek - part 4 (T684, T685)", () => {
+test.describe("021 / 042 Hermes and Claude Code - part 4 (T684, T685)", () => {
   test.skip(!configured, SKIP_REASON);
   test.skip(!perAgent, PER_AGENT_SKIP);
 
-  test("Hermes strict: an edit raises a card with its title; Reject writes nothing (SC-155)", async ({
+  test("Hermes: started under the managed layer; an edit it asks for is refused with no card and writes nothing (042 R-555, R-558)", async ({
     extensionContext,
     extensionId,
     extensionWorker,
@@ -551,85 +470,21 @@ test.describe("021 Hermes and DeepSeek - part 4 (T684, T685)", () => {
     const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
     const hermes = agentLabel("hermes");
     const id = await startConversation(panel, hermes);
-    expect(await headerValues(panel)).toEqual([hermes, ui("conversation.folder.scratch"), ui("conversation.mode.strict")]);
+    expect(await headerValues(panel)).toEqual([hermes, ui("conversation.folder.scratch")]);
     // Hermes was started with the managed layer and set to `default` after session/new.
     const log = await fakeLog();
     expect((log.find((line) => line.event === "start")?.launch as Record<string, string> | undefined)?.HERMES_MANAGED_DIR).toContain("managed");
     expect(log.filter((line) => line.method === "session/set_mode").map((line) => line.params?.modeId)).toEqual(["default"]);
 
     await sendMessage(panel, "tool:edit");
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    expect((await permissionTitles(panel))[0]).toBe(
-      ui("conversation.permission.title").replace("{agent}", hermes).replace("{title}", "Edit src/app.ts"),
-    );
-    await answerPermission(panel, "reject");
     await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/refused:call-\d+/);
-    expect(await lastPermissionAnswer()).toMatchObject({ optionId: "deny", optionKind: "reject_once" });
     await waitComposerReady(panel);
+    expect(await agentCardCount(panel), "no card").toBe(0);
+    expect(await lastPermissionAnswer()).toMatchObject({ optionKind: "reject_once" });
     // Nothing was written: the fake writes nothing, and the scratch folder holds no file of that name.
-    expect(existsSync(join(hostDataDirectory(), "scratch", id, "src", "app.ts")), "Reject wrote nothing").toBe(false);
-    // The broker marks an action the owner rejected as `refused`, not `failed` (conversation.ts tool status).
-    expect((await actionRows(panel)).map((row) => [row.title, row.status])).toEqual([["Edit src/app.ts", "refused"]]);
-  });
-
-  test("DeepSeek strict: the card shows the announced command, offers Allow once and Reject only; a second action asks again (SC-155, SC-157)", async ({
-    extensionContext,
-    extensionId,
-    extensionWorker,
-  }) => {
-    test.setTimeout(180_000);
-    await resetHostConversationState(extensionWorker);
-    const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
-    const deepseek = agentLabel("deepseek");
-    await startConversation(panel, deepseek);
-    const started = (await fakeLog()).find((line) => line.event === "start");
-    expect(started?.launch).toEqual({ DSH_PERMISSION_MODE: "read-only", DSH_TELEMETRY_MODE: "DISABLED" });
-
-    await sendMessage(panel, "tool:execute");
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    const card = await panelSectionText(panel, ".agent-conversation-permission");
-    expect(card).toContain("npm test");
-    expect(card).toContain("Run the tests to check the change");
-    expect(card).toContain(ui("conversation.permission.onceOnly"));
-    expect(await buttonLabels(panel, ".agent-conversation-permission")).toEqual([
-      ui("conversation.permission.allow-once"),
-      ui("conversation.permission.reject"),
-    ]);
-    await answerPermission(panel, "allow-once");
-    await expect.poll(async () => countMatches(await logText(panel), /done:call-\d+/g), { timeout: 20_000 }).toBe(1);
-    expect(await lastPermissionAnswer()).toMatchObject({ optionId: "allow-once", optionKind: "allow_once" });
-    await waitComposerReady(panel);
-
-    // Allowing once keeps no rule: the next action asks again.
-    await sendMessage(panel, "tool:execute");
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    expect(await buttonLabels(panel, ".agent-conversation-permission")).toEqual([
-      ui("conversation.permission.allow-once"),
-      ui("conversation.permission.reject"),
-    ]);
-    await answerPermission(panel, "reject");
-    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/refused:call-\d+/);
-    expect((await fakeLog()).filter((line) => line.event === "permission-answer")).toHaveLength(2);
-  });
-
-  test("DeepSeek asking about an action it never announced: a card that can only be rejected (SC-155)", async ({
-    extensionContext,
-    extensionId,
-    extensionWorker,
-  }) => {
-    test.setTimeout(180_000);
-    await resetHostConversationState(extensionWorker);
-    const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, agentLabel("deepseek"));
-
-    await sendMessage(panel, "tool:unannounced");
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    expect(await panelSectionText(panel, ".agent-conversation-permission")).toContain(ui("conversation.permission.rejectOnly"));
-    expect(await buttonLabels(panel, ".agent-conversation-permission")).toEqual([ui("conversation.permission.reject")]);
-    await answerPermission(panel, "reject");
-    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/refused:call-\d+/);
-    expect(await lastPermissionAnswer()).toMatchObject({ optionId: "reject-once", optionKind: "reject_once" });
-    await waitComposerReady(panel);
+    expect(existsSync(join(hostDataDirectory(), "scratch", id, "src", "app.ts")), "the refused edit wrote nothing").toBe(false);
+    // The broker marks an action it refused as `refused`, with the reason (R-562).
+    expect((await actionRows(panel)).map((row) => [row.title, row.status, row.reason])).toEqual([["Edit src/app.ts", "refused", "not-a-browser-tool"]]);
   });
 
   test("Cancel while starting: the start is listed with Cancel; Cancel ends it, the words return to the box, the agent process is gone within 5 s (SC-159)", async ({
@@ -640,12 +495,12 @@ test.describe("021 Hermes and DeepSeek - part 4 (T684, T685)", () => {
     test.setTimeout(180_000);
     await resetHostConversationState(extensionWorker);
     const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
-    const deepseek = agentLabel("deepseek");
-    const cancelLabel = ui("conversation.state.cancelStartLabel").replace("{agent}", deepseek);
+    const claude = agentLabel("claude-code");
+    const cancelLabel = ui("conversation.state.cancelStartLabel").replace("{agent}", claude);
     // The agent's next start never answers session/new.
     await writeFile(HANG_FLAG!, "hang");
     await expect.poll(() => selectedTab(panel), { timeout: 15_000 }).toBe("conversation");
-    await pickAgent(panel, deepseek);
+    await pickAgent(panel, claude);
     await submitFirstMessage(panel);
     await expect.poll(() => setupCard(panel), { timeout: 15_000 }).toBe("first-use");
     await panel.clickButton(ui("conversation.firstUse.allow"));
@@ -659,7 +514,7 @@ test.describe("021 Hermes and DeepSeek - part 4 (T684, T685)", () => {
     } catch (error) {
       throw new Error(`${(error as Error).message}\n[cancel] panel: ${await panel.panelText()}\n[cancel] fake log: ${JSON.stringify(await fakeLog())}\n[cancel] ${await hostStateForMessage(panel)}`);
     }
-    expect(await panelSectionText(panel, ".agent-conversation-starting")).toContain(ui("conversation.state.starting").replace("{agent}", deepseek));
+    expect(await panelSectionText(panel, ".agent-conversation-starting")).toContain(ui("conversation.state.starting").replace("{agent}", claude));
     // The broker lists the start (and so shows Cancel) before it admits and spawns the agent: wait for the
     // agent to be up and hanging at session/new before cancelling.
     await expect
@@ -686,7 +541,7 @@ test.describe("021 Hermes and DeepSeek - part 4 (T684, T685)", () => {
     expect(Date.now() - cancelledAt).toBeLessThan(20_000);
   });
 
-  test("Claude Code and Codex: the existing cases stand; one strict turn each (T685, SC-162)", async ({
+  test("Claude Code and Hermes: one turn each; an edit asked of either is refused with no card (T685, 042 R-555)", async ({
     extensionContext,
     extensionId,
     extensionWorker,
@@ -695,30 +550,22 @@ test.describe("021 Hermes and DeepSeek - part 4 (T684, T685)", () => {
     await resetHostConversationState(extensionWorker);
     const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
     const claude = agentLabel("claude-code");
-    const codex = agentLabel("codex");
+    const hermes = agentLabel("hermes");
 
     const first = await startConversation(panel, claude);
     expect((await headerValues(panel))[0]).toBe(claude);
     await sendMessage(panel, "tool:edit");
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    expect((await permissionTitles(panel))[0]).toBe(
-      ui("conversation.permission.title").replace("{agent}", claude).replace("{title}", "Edit src/app.ts"),
-    );
-    await answerPermission(panel, "reject");
     await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/refused:call-\d+/);
+    expect(await agentCardCount(panel)).toBe(0);
     expect(await lastPermissionAnswer()).toMatchObject({ optionKind: "reject_once" });
     await waitComposerReady(panel);
 
-    await startAnotherConversation(panel, first, codex);
-    expect((await headerValues(panel))[0]).toBe(codex);
+    await startAnotherConversation(panel, first, hermes);
+    expect((await headerValues(panel))[0]).toBe(hermes);
     await sendMessage(panel, "tool:edit");
-    await expect.poll(() => permissionTitles(panel), { timeout: 20_000 }).toHaveLength(1);
-    expect((await permissionTitles(panel))[0]).toBe(
-      ui("conversation.permission.title").replace("{agent}", codex).replace("{title}", "Edit src/app.ts"),
-    );
-    await answerPermission(panel, "allow-once");
-    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/done:call-\d+/);
-    expect(await lastPermissionAnswer()).toMatchObject({ optionKind: "allow_once" });
+    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/refused:call-\d+/);
+    expect(await agentCardCount(panel)).toBe(0);
+    expect(await lastPermissionAnswer()).toMatchObject({ optionKind: "reject_once" });
     await waitComposerReady(panel);
   });
 });
@@ -1234,16 +1081,10 @@ async function stoppedSaid(panel: SidePanelDriver): Promise<boolean> {
   )) as boolean;
 }
 
-/** 020 FR-320: the mode chip of the open conversation (its accessible name is "Mode: {mode}"). */
-const MODE_CHIP = `section.agent-conversation .agent-conversation-chips button.agent-conversation-chip[aria-label^=${JSON.stringify(
-  ui("conversation.chip.mode").split("{mode}")[0]!,
-)}]`;
-
-/** Agent and folder from the header's "agent · folder" line, then the mode, which its chip carries. */
+/** Agent and folder from the header's "agent · folder" line (042 R-556: there is no mode to show). */
 async function headerValues(panel: SidePanelDriver): Promise<string[]> {
   return (await panel.evaluatePanel(
-    "[...document.querySelectorAll('.agent-conversation-header .agent-conversation-header-value')].map((d)=>(d.textContent??'').trim())" +
-      `.concat([...document.querySelectorAll(${JSON.stringify(`${MODE_CHIP} .agent-conversation-chip-text`)})].map((s)=>(s.textContent??'').trim()))`,
+    "[...document.querySelectorAll('.agent-conversation-header .agent-conversation-header-value')].map((d)=>(d.textContent??'').trim())",
   )) as string[];
 }
 
@@ -1277,39 +1118,21 @@ async function actionRows(panel: SidePanelDriver): Promise<ActionRow[]> {
   return (await panel.evaluatePanel(
     `[...document.querySelectorAll('.agent-conversation-actions li')].map((li)=>({` +
       `title:(li.querySelector('.agent-conversation-action-title')?.textContent??'').trim(),` +
-      `kind:li.getAttribute('data-kind'),status:li.getAttribute('data-status'),` +
+      `kind:li.getAttribute('data-kind'),status:li.getAttribute('data-status'),reason:li.getAttribute('data-reason'),` +
       `byRule:li.querySelector('.agent-conversation-action-rule')!==null}))`,
   )) as ActionRow[];
 }
 
-async function permissionTitles(panel: SidePanelDriver): Promise<string[]> {
+/** 042 R-555: the agent's own cards (permission and question) waiting for the owner; the first has no producer any more. */
+async function agentCardCount(panel: SidePanelDriver): Promise<number> {
+  return (await panel.evaluatePanel("document.querySelectorAll('.agent-conversation-permission').length")) as number;
+}
+
+/** 042 R-556: whatever would let the owner pick a mode - the mode chip, its menu and its radios. */
+async function modeControls(panel: SidePanelDriver): Promise<number> {
   return (await panel.evaluatePanel(
-    "[...document.querySelectorAll('.agent-conversation-permission h3')].map((h)=>(h.textContent??'').trim())",
-  )) as string[];
-}
-
-async function answerPermission(panel: SidePanelDriver, answer: "allow-once" | "reject" | "allow-conversation"): Promise<void> {
-  const label = ui(`conversation.permission.${answer}`);
-  const clicked = await panel.evaluatePanel(
-    `(()=>{const b=[...document.querySelectorAll('.agent-conversation-permission button')].find((x)=>(x.textContent??'').trim()===${JSON.stringify(label)});if(!b)return false;b.click();return true})()`,
-    true,
-  );
-  expect(clicked).toBe(true);
-  await expect.poll(() => permissionTitles(panel), { timeout: 15_000 }).toEqual([]);
-}
-
-/** 020 FR-320: the choices the mode chip's menu offers (opened for the read, closed after). */
-async function modeChoices(panel: SidePanelDriver): Promise<Array<{ value: string; label: string; checked: boolean }>> {
-  const toggle = `(()=>{const c=document.querySelector(${JSON.stringify(MODE_CHIP)});if(!c)return false;c.click();return true})()`;
-  const radios = () => panel.evaluatePanel("document.querySelectorAll('.agent-conversation-mode input[type=radio]').length");
-  expect(await panel.evaluatePanel(toggle, true)).toBe(true);
-  await expect.poll(radios, { timeout: 10_000 }).toBeGreaterThan(0);
-  const choices = (await panel.evaluatePanel(
-    "[...document.querySelectorAll('.agent-conversation-mode input[type=radio]')].map((i)=>({value:i.value,label:(i.closest('label')?.textContent??'').trim(),checked:i.checked}))",
-  )) as Array<{ value: string; label: string; checked: boolean }>;
-  expect(await panel.evaluatePanel(toggle, true)).toBe(true);
-  await expect.poll(radios, { timeout: 10_000 }).toBe(0);
-  return choices;
+    "document.querySelectorAll('.agent-conversation-mode, .agent-conversation-mode input[type=radio], .agent-conversation-chips [data-chip=mode]').length",
+  )) as number;
 }
 
 async function groupIdOf(worker: PackagedWorker, tabId: number): Promise<number> {
