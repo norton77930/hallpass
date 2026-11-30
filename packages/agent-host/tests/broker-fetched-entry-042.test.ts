@@ -253,7 +253,7 @@ describe("a panel conversation with the injected entry (T1145)", () => {
 
 /**
  * 042 R-559 with 024 R-374 / #25: the overview is never held by Usher's sign-in check. The check runs
- * inline at the readiness bound (5 s); a status command slower than that (Usher 0.1.0 took 10.4 s cold)
+ * inline at the readiness bound (5 s); a status command slower than that (Usher 0.1.0 took 10.4 s cold; 0.3.0 about 1.4-2.7 s, but a busy machine can still miss 5 s)
  * leaves Usher `checking` - not Needs sign-in - while one background retry at SIGN_IN_CHECK_BOUND_MS
  * runs, and the retry's answer comes as an overview of its own. Usher is the shipped entry; its status
  * command answers only when the test says so, unless its bound is shorter than the command (12 s), when

@@ -631,7 +631,9 @@ export function compareVersions(a: string, b: string): number {
 /**
  * 042 R-559: how long `<cli> status --json` may take before the sign-in is "could not check". Measured
  * on Usher 0.1.0 (042): the first run after a download took 10.4 s, then 7.3, 6.3 and 4.4 s, so 10 s
- * made every fresh download read Needs sign-in. 30 s is AGENT_VERSION_RETRY_BOUND_MS, the bound of the
+ * made every fresh download read Needs sign-in. Usher 0.3.0 (one bundle) answers in about 1.4-2.7 s
+ * cold, inside the 5 s readiness bound; the 30 s retry stays for a busy machine and for other entries
+ * with a status check. 30 s is AGENT_VERSION_RETRY_BOUND_MS, the bound of the
  * other slow-start command. The settings page's readiness check asks it at READINESS_EXEC_BOUND_MS, so
  * it holds no overview, and retries a miss in the background at this bound (`signInTimedOut`).
  */
@@ -822,7 +824,7 @@ export type ReadinessStatus = AgentStatus & {
   versionTimedOut?: true;
   /**
    * 042 R-559: the sign-in check (`status --json`) did not answer within the bound - worth one retry
-   * in the background at SIGN_IN_CHECK_BOUND_MS (Usher 0.1.0 took 10.4 s cold, 4-7 s warm).
+   * in the background at SIGN_IN_CHECK_BOUND_MS (Usher 0.1.0 took 10.4 s cold, 4-7 s warm; 0.3.0 about 1.4-2.7 s cold).
    */
   signInTimedOut?: true;
 };

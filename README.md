@@ -196,7 +196,10 @@ cannot confirm instead of starting it unlocked.
   managed settings layer over it that leaves it no tools of its own, and never asks for or stores a
   key. Its browser tools need Hermes' optional MCP component; the settings page says when it is
   missing.
-- **Usher** - coming to the panel; it will be offered here when it is ready.
+- **Usher** - a browser-only agent made for the panel. It is downloaded once, with your consent (one
+  pinned package of about 19 MB, no install script), and uses the model of a provider you give it a
+  key for: run its `login` command in a terminal (the setup card shows it) or set that provider's API
+  key variable. Hallpass never asks for or stores the key. It takes attached pages and pictures.
 
 How a conversation works:
 

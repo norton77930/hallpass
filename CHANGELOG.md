@@ -5,6 +5,14 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.28.4 — 2026-12-01
+
+- **An agent's earlier version is removed from your disk.** When Hallpass moves an agent's connector
+  or Usher to a new version, the earlier download used to stay for good. Now it is removed when a
+  browser with Hallpass starts and no other browser with Hallpass is running (another one might
+  still be using it); the version in use and anything Hallpass cannot read are never removed (#96).
+- The README describes Usher as a panel agent.
+
 ## 0.28.3 — 2026-11-30
 
 - **Usher 0.3.0.** The side panel now fetches Usher 0.3.0: one bundle of about 19 MB instead of

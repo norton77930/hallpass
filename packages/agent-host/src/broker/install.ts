@@ -22,6 +22,7 @@ import { redactedTail } from "./redact.js";
 import { markInterruptedInstalls } from "./shared-agent-state.js";
 import type { runCommand } from "./run-command.js";
 import { joinUnder, pathFor } from "./data-path.js";
+import { conversationIndexPath } from "./index-store.js";
 
 /**
  * The first-use install of the pinned ACP adapter (019/T532, T533; R-314), on the owner's consent -
@@ -393,26 +394,173 @@ async function pointAt(
   }
 }
 
+/** What a broker start reads and does to the agent folders; each is injected in tests. */
+export type AgentFolderCleanupOptions = {
+  isAlive?: (pid: number) => boolean;
+  /** This broker's pid: one on a file of a broker or an install is an earlier process's (the pid was reused). */
+  selfPid?: number;
+  readText?: (path: string) => Promise<string>;
+  readRetry?: ReadRetry;
+  /** Removes a folder and everything in it (a tree held open fails it; the next start tries again). */
+  removeTree?: (path: string) => Promise<void>;
+  /** The pin an agent's install is judged against; tests set one, for the versions `removeEarlierVersions` keeps. */
+  pinOf?: (agent: ConversationAgent) => { package: string; version: string } | undefined;
+};
+
 /**
  * 024 R-378: what a broker does with the agent folders when it starts - a download left running by a
- * broker that is gone is marked `interrupted` (shown until the next attempt), then `cleanStaging`
- * removes what it left behind, as before.
+ * broker that is gone is marked `interrupted` (shown until the next attempt); #96: an earlier pinned
+ * version's install no broker can be using is let go (`removeEarlierVersions`); then `cleanStaging`
+ * removes what is left behind, as before - including the tree an earlier version's pointer named.
  */
 export async function prepareAgentsAtStart(
   dataDir: string,
-  options: Parameters<typeof cleanStaging>[1] = {},
-): Promise<{ interrupted: ConversationAgent[]; staged: string[] }> {
+  options: AgentFolderCleanupOptions = {},
+): Promise<{ interrupted: ConversationAgent[]; earlier: string[]; staged: string[] }> {
   const interrupted = await markInterruptedInstalls(dataDir, {
     ...(options.isAlive === undefined ? {} : { isAlive: options.isAlive }),
     ...(options.selfPid === undefined ? {} : { selfPid: options.selfPid }),
   }).catch((): ConversationAgent[] => []);
+  const earlier = await removeEarlierVersions(dataDir, options).catch((): string[] => []);
   const staged = await cleanStaging(dataDir, options).catch((): string[] => []);
-  return { interrupted, staged };
+  return { interrupted, earlier, staged };
 }
 
 /** `.staging-<pid>-<random>` (0.15.0) and `.install-<pid>-<random>[.pointer]`: the pid of the broker whose install it is. */
 const INSTALL_WORK_OWNER = /^\.(?:staging|install)-(\d+)-/u;
 const POINTER_SUFFIX = ".installed.json";
+/** A pinned version as a pointer's or a 0.15.0 folder's name carries it. */
+const VERSION_NAME = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/u;
+
+/**
+ * Whether `candidate` is a version whose major.minor.patch is strictly below `pin`'s. Only the numbers
+ * count: a pre-release tag is never compared (`rc.10` against `rc.2` is a string compare and a name
+ * differing in case is the same file on NTFS), so the same numbers with any tag - the pin itself
+ * included - are kept; and what does not parse as a version is kept.
+ */
+function isBelowPinCore(candidate: string, pin: string): boolean {
+  const core = (version: string): number[] | undefined => {
+    const match = VERSION_NAME.exec(version);
+    return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
+  };
+  const left = core(candidate);
+  const right = core(pin);
+  if (left === undefined || right === undefined) return false;
+  for (let index = 0; index < 3; index++) {
+    if (left[index]! !== right[index]!) return left[index]! < right[index]!;
+  }
+  return false;
+}
+
+/**
+ * #96: whether a broker other than this one may be running an agent now - from any Hallpass version,
+ * in any browser, since every broker since 019 leaves both marks in the shared data folder:
+ *
+ * - its sidecar `brokers\<browserId>.json` (R-312), written by its relay, removed at its shutdown;
+ * - the lease on each conversation its agent runs, in `conversations.json` (R-319), cleared when
+ *   that agent ends - so it still counts through a shutdown's last seconds, after the sidecar went.
+ *
+ * Either one naming a live pid other than this broker's says yes. Whatever cannot be read or does
+ * not parse says yes too: "not known" never lets an install go. A pid Windows has reused for an
+ * unrelated process reads as a broker - the cleanup waits for a later start, which is the safe side.
+ * An agent outlives its broker on no platform the side panel runs agents on (Windows: the
+ * kill-on-close job, R-313), so no live broker means no agent running from any tree.
+ */
+async function anotherBrokerMayRun(dataDir: string, isAlive: (pid: number) => boolean, selfPid: number): Promise<boolean> {
+  const live = (pid: unknown): boolean =>
+    typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? pid !== selfPid && isAlive(pid) : true;
+  const readJson = async (path: string): Promise<{ absent: true } | { absent: false; value: unknown }> => {
+    let text: string;
+    try {
+      text = await readFile(path, "utf8");
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "ENOENT") return { absent: true };
+      throw error;
+    }
+    return { absent: false, value: JSON.parse(text) as unknown };
+  };
+  try {
+    // `brokersDirectory()` (host-paths.ts): the data folder's `brokers`. A relay's `*.tmp` is not a sidecar yet.
+    const brokers = joinUnder(dataDir, "brokers");
+    let names: string[] = [];
+    try {
+      names = await readdir(brokers);
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== "ENOENT") throw error;
+    }
+    for (const name of names.filter((entry) => entry.toLowerCase().endsWith(".json"))) {
+      const sidecar = await readJson(joinUnder(brokers, name));
+      if (!sidecar.absent && live((sidecar.value as { pid?: unknown } | null)?.pid)) return true;
+    }
+    const index = await readJson(conversationIndexPath(dataDir));
+    if (index.absent) return false;
+    const entries = (index.value as { entries?: unknown } | null)?.entries;
+    if (!Array.isArray(entries)) return true;
+    return entries.some((entry: unknown) => {
+      const lease = (entry as { lease?: unknown } | null)?.lease;
+      return lease !== undefined && live((lease as { pid?: unknown } | null)?.pid);
+    });
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * #96: an install of an earlier pinned version than this Hallpass's (its pin was bumped since) is let
+ * go once no other broker may be running an agent from it (`anotherBrokerMayRun`) - this broker never
+ * does: it launches only its own pin's install. Its pointer `<earlier>.installed.json` is removed, and
+ * nothing else: the tree it named is then an unnamed `.install-*`, which `cleanStaging` removes right
+ * after, or at a later start when it is held open now - so a crash between the two leaves only what
+ * `cleanStaging` already handles, and no launch ever finds a pointer to a half-removed tree. A 0.15.0
+ * `<earlier>` folder has no pointer: the pinned package's package.json goes first (without it no
+ * Hallpass takes the folder for an install), then the folder, again at a later start if held open.
+ *
+ * Kept: the current pin's install, a later version's (a newer Hallpass in another browser; one whose
+ * major.minor.patch is the pin's, with any pre-release tag or letter case, counts as the pin's), anything
+ * whose name is not a version, and everything of an agent whose pointers cannot all be read (R-362,
+ * L3: which tree is installed is then not known). Whether a broker may run is asked again before each
+ * removal. Returns what it removed.
+ */
+export async function removeEarlierVersions(dataDir: string, options: AgentFolderCleanupOptions = {}): Promise<string[]> {
+  const isAlive = options.isAlive ?? isProcessAlive;
+  const selfPid = options.selfPid ?? process.pid;
+  const read = options.readText ?? readText;
+  const retry = options.readRetry ?? READ_RETRY;
+  const remove = options.removeTree ?? removeTree;
+  const removed: string[] = [];
+  for (const agent of CONVERSATION_AGENTS) {
+    const pin = (options.pinOf ?? packagePin)(agent);
+    if (pin === undefined) continue;
+    const agentDir = joinUnder(dataDir, "agents", agent);
+    let entries;
+    try {
+      entries = await readdir(agentDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    if ((await namedTrees(agentDir, read, retry)) === undefined) continue;
+    for (const entry of entries) {
+      const isPointer = entry.isFile() && entry.name.endsWith(POINTER_SUFFIX);
+      if (!isPointer && !entry.isDirectory()) continue;
+      const version = isPointer ? entry.name.slice(0, -POINTER_SUFFIX.length) : entry.name;
+      if (!isBelowPinCore(version, pin.version)) continue;
+      if (await anotherBrokerMayRun(dataDir, isAlive, selfPid)) return removed;
+      const path = joinUnder(agentDir, entry.name);
+      try {
+        if (isPointer) {
+          await rm(path, { force: true });
+        } else {
+          await rm(joinUnder(path, "node_modules", ...pin.package.split("/"), "package.json"), { force: true });
+          await remove(path);
+        }
+        removed.push(path);
+      } catch {
+        // Held open by something: the next start tries again.
+      }
+    }
+  }
+  return removed;
+}
 
 /**
  * The tree folders the pointers in `agentDir` name now (lower case). Undefined when the folder or a
@@ -445,19 +593,12 @@ async function namedTrees(agentDir: string, read: Read, retry: ReadRetry): Promi
  * a tree's broker is found dead - one that named its tree and exited between the first read and the
  * pid check is seen then. (L3): when a pointer cannot be read, nothing of that agent is removed.
  */
-export async function cleanStaging(
-  dataDir: string,
-  options: {
-    isAlive?: (pid: number) => boolean;
-    selfPid?: number;
-    readText?: (path: string) => Promise<string>;
-    readRetry?: ReadRetry;
-  } = {},
-): Promise<string[]> {
+export async function cleanStaging(dataDir: string, options: AgentFolderCleanupOptions = {}): Promise<string[]> {
   const isAlive = options.isAlive ?? isProcessAlive;
   const selfPid = options.selfPid ?? process.pid;
   const read = options.readText ?? readText;
   const retry = options.readRetry ?? READ_RETRY;
+  const remove = options.removeTree ?? removeTree;
   const removed: string[] = [];
   for (const agent of CONVERSATION_AGENTS) {
     const agentDir = joinUnder(dataDir, "agents", agent);
@@ -481,7 +622,7 @@ export async function cleanStaging(
       if (namedNow === undefined || namedNow.has(entry.name.toLowerCase())) continue;
       const path = joinUnder(agentDir, entry.name);
       try {
-        await removeTree(path);
+        await remove(path);
         removed.push(path);
       } catch {
         // Held open by something: the next start tries again.

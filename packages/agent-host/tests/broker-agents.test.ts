@@ -108,6 +108,23 @@ describe("pinned versions (R-314, R-315)", () => {
     expect(manifest.dependencies).toEqual({ [adapter.package]: adapter.version });
   });
 
+  it("keeps Usher's pin in step with its manifest and lockfile: one package, no install script (#96)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const here = dirname(fileURLToPath(import.meta.url));
+    const usher = AGENT_DESCRIPTIONS.usher;
+    const folder = resolve(here, "..", "agents", "usher");
+    const manifest = JSON.parse(readFileSync(resolve(folder, "package.json"), "utf8"));
+    expect(manifest.dependencies).toEqual({ [usher.package]: usher.version });
+    const lock = JSON.parse(readFileSync(resolve(folder, "package-lock.json"), "utf8"));
+    const installed = `node_modules/${usher.package}`;
+    // The sign-in hint runs it through npx without --ignore-scripts: that is safe only while the
+    // pinned package has no dependencies and no install script.
+    expect(Object.keys(lock.packages).sort()).toEqual(["", installed]);
+    expect(lock.packages[installed]).toMatchObject({ version: usher.version });
+    expect(lock.packages[installed].hasInstallScript).toBeUndefined();
+    expect(lock.packages[installed].dependencies).toBeUndefined();
+  });
+
   it("lays the adapter out under agents\\<agent>\\<adapter version>", () => {
     expect(adapterDirectory(DATA, "claude-code")).toBe(win32.join(DATA, "agents", "claude-code", "0.81.2"));
   });

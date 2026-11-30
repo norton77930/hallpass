@@ -461,7 +461,7 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
    * 024 R-374: a found program whose `--version` did not answer within 5 s (a slow `hermes --version`
    * takes 6-11 s, T794) is checked once more, in the background, at VERSION_RETRY_BOUND_MS (#25: 30 s;
    * a busy machine's outlived the launch bound); 042 R-559: likewise a sign-in check that did not
-   * answer within 5 s (Usher 0.1.0's `status --json` took 10.4 s cold), at SIGN_IN_CHECK_BOUND_MS. Until
+   * answer within 5 s (Usher 0.1.0's `status --json` took 10.4 s cold; 0.3.0's about 1.4-2.7 s), at SIGN_IN_CHECK_BOUND_MS. Until
    * it ends the overview holds the agent as `checking`; its answer replaces that only while its check is
    * still the agent's newest: with an answer, or (#25) timed out again - a `--version` marked
    * `versionRetried` with the retry's bound in its reason, so the page says the computer may be busy and
