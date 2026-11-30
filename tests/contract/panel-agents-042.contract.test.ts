@@ -58,19 +58,20 @@ describe("042 panel agent entries", () => {
 
   it("Usher is a fetched, pinned, browser-only-by-build first-open candidate that signs in by usher-status (T1180)", () => {
     const usher = panelAgentEntry("usher");
-    expect(usher.obtain).toMatchObject({ kind: "fetched", package: "@norton77930/usher", version: "0.1.0" });
+    expect(usher.obtain).toMatchObject({ kind: "fetched", package: "@norton77930/usher", version: "0.3.0", downloadSize: "19 MB" });
     expect(usher.lock).toEqual({ kind: "browser-only-by-build" });
     expect(usher.continueWith).toBe("load");
     expect(usher.signIn.check).toBe("usher-status");
-    expect(usher.start).toEqual({ expectedAccepts: { image: false, context: false } });
+    // Measured on the installed 0.3.0: initialize answers promptCapabilities image and embeddedContext true.
+    expect(usher.start).toEqual({ expectedAccepts: { image: true, context: true } });
     expect(usher.firstOpen).toBe(true);
     expect(usher.retired).toBeUndefined();
     expect((PANEL_AGENT_ENTRIES as readonly PanelAgentEntry[]).filter((entry) => entry.firstOpen === true).map((entry) => entry.id)).toEqual(["claude-code", "usher"]);
   });
 
-  it("Usher's sign-in step runs npx with --ignore-scripts in both locales (the npx route has no pinned lock; I3)", () => {
+  it("Usher's sign-in step runs the pinned 0.3.0 through npx in both locales (one bundle, no install script to refuse)", () => {
     for (const locale of LOCALES) {
-      expect(panelAgentEntry("usher").signIn.nextStep[locale], locale).toContain("npx --ignore-scripts @norton77930/usher@0.1.0 login");
+      expect(panelAgentEntry("usher").signIn.nextStep[locale], locale).toContain("npx @norton77930/usher@0.3.0 login anthropic");
     }
   });
 

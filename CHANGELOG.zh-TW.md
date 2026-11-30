@@ -3,6 +3,10 @@
 每一版 Hallpass 改了什麼,新的在上面。英文完整版見 [CHANGELOG.md](CHANGELOG.md);安裝包在 [releases](https://github.com/norton77930/hallpass/releases)。
 升級方式每一版都一樣(除非該節另有說明):重新安裝主機(zip 裡的 `install.ps1`,或從原始碼 `npm run agent-host:install`),再到 `chrome://extensions` 重新載入擴充功能。
 
+## 0.28.3 — 2026-11-30
+
+- **Usher 0.3.0**:側邊欄改為下載 Usher 0.3.0，整包約 19 MB(原本 160 MB)，安裝時不執行任何安裝腳本。Usher 現在能接收圖片和附上的網頁，所以你附上的分頁會以整頁內容送給它，圖片也會直接送過去。之前下載過 Usher 的話，設定頁會請你再下載一次;設定卡上的登入步驟也改成新版本。
+
 ## 0.28.2 — 2026-11-30
 
 - **工作階段卡片顯示 agent 的完整名稱**:英文介面在側邊欄預設寬度下，「Claude Code」會被截成「Claud…」;現在名稱保持完整，空間不夠時先收起分頁數(#79)。

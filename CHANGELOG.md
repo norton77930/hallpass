@@ -5,6 +5,14 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.28.3 — 2026-11-30
+
+- **Usher 0.3.0.** The side panel now fetches Usher 0.3.0: one bundle of about 19 MB instead of
+  160 MB, with no install script. Usher now takes pictures and attached pages, so a tab you attach
+  reaches it as the page itself and a picture as an image. If you downloaded Usher before, the
+  settings page asks you to download it once more; the setup card's sign-in step names the new
+  version.
+
 ## 0.28.2 — 2026-11-30
 
 - **The session card shows the agent's whole name.** In English at the panel's default width,

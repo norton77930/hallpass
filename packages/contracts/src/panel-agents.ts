@@ -138,12 +138,13 @@ export const PANEL_AGENT_ENTRIES = defineEntries([
     obtain: {
       kind: "fetched",
       package: "@norton77930/usher",
-      version: "0.1.0",
-      downloadSize: "160 MB",
+      version: "0.3.0",
+      downloadSize: "19 MB",
       installTimeoutMs: TEN_MINUTES,
     },
-    // Its bin `usher`, with no arguments, serves ACP on stdio.
-    start: { expectedAccepts: { image: false, context: false } },
+    // Its bin `usher`, with no arguments, serves ACP on stdio. Since 0.2.0 it takes pictures and attached
+    // pages in a prompt (measured on 0.3.0: initialize says image and embeddedContext).
+    start: { expectedAccepts: { image: true, context: true } },
     continueWith: "load",
     lock: { kind: "browser-only-by-build" },
     takesBrowserTools: true,
@@ -153,9 +154,9 @@ export const PANEL_AGENT_ENTRIES = defineEntries([
       check: "usher-status",
       nextStep: {
         "en-US":
-          "Give Usher a model key: in a terminal run npx --ignore-scripts @norton77930/usher@0.1.0 login anthropic (or openai, google), or set that provider's API key variable, then check again.",
+          "Give Usher a model key: in a terminal run npx @norton77930/usher@0.3.0 login anthropic (or openai, google), or set that provider's API key variable, then check again.",
         "zh-TW":
-          "請給 Usher 一組模型金鑰：在終端機執行 npx --ignore-scripts @norton77930/usher@0.1.0 login anthropic（或 openai、google），或設定該供應商的 API 金鑰環境變數，然後再檢查一次。",
+          "請給 Usher 一組模型金鑰：在終端機執行 npx @norton77930/usher@0.3.0 login anthropic（或 openai、google），或設定該供應商的 API 金鑰環境變數，然後再檢查一次。",
       },
     },
   },

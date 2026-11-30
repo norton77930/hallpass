@@ -3,6 +3,6 @@
   "private": true,
   "description": "Pinned Usher browser-only ACP agent, fetched by the Hallpass broker on the owner's consent (042 R-553).",
   "dependencies": {
-    "@norton77930/usher": "0.1.0"
+    "@norton77930/usher": "0.3.0"
   }
 }
