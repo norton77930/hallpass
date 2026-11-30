@@ -5,6 +5,20 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.28.5 — 2026-12-01
+
+- **Agents no longer offered (Codex, DeepSeek) have their downloads removed.** They used to stay
+  for good; now they go under the same rule as an earlier version: only when no other browser with
+  Hallpass is running (#96).
+- **Removal no longer slows the start.** A starting browser removes only small files; the large
+  folders go one at a time in the background after Hallpass connects, without holding up a
+  conversation meanwhile (#96).
+- **A continued conversation shows an attached page or file as a chip,** naming the page or file,
+  instead of pouring its text into your message. A page without a title is named by its address,
+  with token-like parameters masked (#96).
+- Earlier-version removal is complete: a pre-release download (such as an rc) goes once the final
+  release of the same version is the pin, and each removal is logged (#96).
+
 ## 0.28.4 — 2026-12-01
 
 - **An agent's earlier version is removed from your disk.** When Hallpass moves an agent's connector

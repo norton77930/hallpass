@@ -543,6 +543,121 @@ describe("022 T616 a replayed picture (R-343)", () => {
 });
 
 /**
+ * issue #96 item 5 (extends 022 R-343): a continued conversation's replay brings an attached page or file back
+ * as text (Usher wraps a resource as `<attached-page>`; an agent without context got the broker's own
+ * `Attached tab:` / `Attached file:` text). The owner's bubble shows a chip naming it, never its text.
+ */
+describe("a replayed attached page or file (issue #96 item 5)", () => {
+  const PAGE = "A page\n\n" + "visible words ".repeat(50);
+
+  /** Continues a conversation whose agent replays `replay`; what the owner's and the agent's bubbles then hold. */
+  async function replayed(replay: acp.SessionNotification["update"][]) {
+    const first = await setup({ promptCapabilities: BOTH }, { browserRunId: "run-a" });
+    await first.h.pool.shutdown();
+    const fake = fakeAgents({ promptCapabilities: BOTH, replay });
+    const other = await poolHarness({ spawnAgent: fake.spawn, store: false, dir: first.h.dir, index: first.h.index, browserRunId: "run-b" });
+    harnesses.push(other);
+    expect((await other.pool.open(first.id)).ok).toBe(true);
+    await waitFor(() => other.rec.of(first.id).some((entry) => entry.event.type === "text" && entry.event.role === "agent"), "the replay");
+    const owner = ownerTexts(other, first.id);
+    for (const event of owner) expect(conversationEventSchema.safeParse(event).success).toBe(true);
+    const texts = (role: "owner" | "agent") =>
+      other.rec
+        .of(first.id)
+        .flatMap((entry) => (entry.event.type === "text" && entry.event.role === role ? [entry.event.text] : []))
+        .join("");
+    return { ownerText: texts("owner"), agentText: texts("agent"), attachments: owner.flatMap((event) => event.attachments ?? []) };
+  }
+  const user = (text: string): acp.SessionNotification["update"] => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
+  const agent = (text: string): acp.SessionNotification["update"] => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+
+  it("shows Usher's <attached-page> as a tab chip named by the title, with the typed words kept", async () => {
+    const wrapped = `summarise this\n<attached-page uri="https://example.test/a">\n${PAGE}\n</attached-page>`;
+    const result = await replayed([user(wrapped), agent("done")]);
+    expect(result.attachments).toEqual([{ kind: "tab", name: "A page" }]);
+    expect(result.ownerText).toBe("summarise this");
+  });
+
+  it("shows an attached page with no typed words as a chip alone, and names it by its address when it has no title", async () => {
+    const result = await replayed([user(`<attached-page uri="https://example.test/b">\n\n\nbody text\n</attached-page>`), agent("done")]);
+    expect(result.attachments).toEqual([{ kind: "tab", name: "https://example.test/b" }]);
+    expect(result.ownerText).toBe("");
+  });
+
+  it("shows the broker's own 'Attached tab:' and 'Attached file:' text blocks as chips", async () => {
+    const result = await replayed([
+      user("see these"),
+      user("Attached tab: A page (https://example.test/a)\n\n" + "words ".repeat(100)),
+      user("Attached file: data (2).csv\n\na,b\n1,2"),
+      agent("done"),
+    ]);
+    expect(result.attachments).toEqual([
+      { kind: "tab", name: "A page" },
+      { kind: "file", name: "data (2).csv" },
+    ]);
+    expect(result.ownerText).toBe("see these");
+  });
+
+  it("shows a file Usher joined to the typed words and a page as chips, each file apart", async () => {
+    const joined =
+      `compare\n<attached-page uri="https://example.test/a">\nA page\n\nwords\n</attached-page>\n` +
+      "Attached file: one.txt\n\nfirst\nAttached file: two.txt\n\nsecond";
+    const result = await replayed([user(joined), agent("done")]);
+    expect(result.attachments).toEqual([
+      { kind: "tab", name: "A page" },
+      { kind: "file", name: "one.txt" },
+      { kind: "file", name: "two.txt" },
+    ]);
+    expect(result.ownerText).toBe("compare");
+  });
+
+  it("shows a replayed resource block as a tab chip named by the title, or by the address without one", async () => {
+    const result = await replayed([
+      { sessionUpdate: "user_message_chunk", content: { type: "resource", resource: { uri: "https://example.test/a", mimeType: "text/plain", text: PAGE } } },
+      { sessionUpdate: "user_message_chunk", content: { type: "resource", resource: { uri: "https://example.test/c", mimeType: "text/plain", text: "just text" } } },
+      agent("done"),
+    ]);
+    expect(result.attachments).toEqual([
+      { kind: "tab", name: "A page" },
+      { kind: "tab", name: "https://example.test/c" },
+    ]);
+    expect(result.ownerText).toBe("");
+  });
+
+  it("redacts a chip's name like the bubble text it replaces (an untitled page is named by its address)", async () => {
+    const url = "https://example.test/cb?access_token=abcdefgh12345678";
+    const results = [
+      await replayed([user(`Attached tab:  (${url})\n\nbody`), agent("done")]),
+      await replayed([user(`<attached-page uri="${url}">\n\n\nbody\n</attached-page>`), agent("done")]),
+      await replayed([
+        { sessionUpdate: "user_message_chunk", content: { type: "resource", resource: { uri: url, mimeType: "text/plain", text: "just text" } } },
+        agent("done"),
+      ]),
+    ];
+    for (const result of results) {
+      expect(result.attachments).toHaveLength(1);
+      expect(JSON.stringify(result.attachments)).not.toContain("abcdefgh12345678");
+      expect(result.attachments[0]?.name).toContain("[redacted]");
+    }
+  });
+
+  it("leaves an agent's reply untouched, even one that starts with the words 'Attached tab:'", async () => {
+    const reply = "Attached tab: A page (https://example.test/a)\n\nthe summary";
+    const result = await replayed([user("hi"), agent(reply)]);
+    expect(result.agentText).toBe(reply);
+    expect(result.attachments).toEqual([]);
+  });
+
+  it("leaves the owner's own words that merely mention the marker as text", async () => {
+    const mention = "please read the Attached file: notes.txt and the Attached tab: x again";
+    const second = "Attached file is the word I typed";
+    const result = await replayed([user(mention), user(second), agent("done")]);
+    expect(result.ownerText).toBe(mention + second);
+    expect(result.attachments).toEqual([]);
+  });
+});
+
+/**
  * 042 T1177 F7 (R-568, supersedes 023 R-366's file): an agent that takes no page context gets the tab as
  * one text block - a header naming it as an attached tab with its title and address, a blank line, the
  * tab's text - and no file is written for it. An agent that takes context gets the resource as before.

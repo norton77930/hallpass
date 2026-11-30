@@ -22,7 +22,7 @@ import { createFolderActions, fileFolderList, folderListPath } from "./broker/fo
 import { conversationIndexPath, fileConversationIndex } from "./broker/index-store.js";
 import { agentModelsPath, fileModelStore } from "./broker/model-store.js";
 import { ConversationPool, spawnAgentProcess } from "./broker/conversation.js";
-import { installAgent, prepareAgentsAtStart, shippedManifestsDirectory } from "./broker/install.js";
+import { installAgent, prepareAgentsAtStart, removeListedTrees, shippedManifestsDirectory } from "./broker/install.js";
 import { createKillOnCloseJob } from "./broker/job.js";
 import { installSkill, readSkillStates, type SkillEnvironment } from "./agent-skill.js";
 import { createBrokerLifetime } from "./broker/lifetime.js";
@@ -179,11 +179,29 @@ async function main(): Promise<void> {
 
   const dataDir = hostDataDirectory();
   // 024 R-377 (T763): an install state left running by a process that is gone says `interrupted`
-  // first; then, as before (S3 follow-up, R-362), what that install left in `agents\<agent>\.install-*`
-  // (never a tree an install pointer names) and 0.15.0's `.staging-*` is removed.
-  const prepared = await prepareAgentsAtStart(dataDir).catch(() => ({ interrupted: [], staged: [] }));
+  // first. #96: an earlier pinned version's install, and every install of a retired entry, that no
+  // other broker can be using is let go (its pointer, or a 0.15.0 folder's package.json). Then, as
+  // before (S3 follow-up, R-362), what an install left in `agents\<agent>\.install-*` (never a tree an
+  // install pointer names) and 0.15.0's `.staging-*` is listed - item 10: no tree is removed before the
+  // dial (DeepSeek's took 213 s); the list goes after the first relay attach (`onAttached`).
+  const prepared = await prepareAgentsAtStart(dataDir).catch(() => ({ interrupted: [], earlier: [], retired: [], pending: [] }));
   if (prepared.interrupted.length > 0) log("broker.install-interrupted", prepared.interrupted.join(","));
-  if (prepared.staged.length > 0) log("broker.staging-cleaned", String(prepared.staged.length));
+  if (prepared.earlier.length > 0) log("broker.earlier-removed", String(prepared.earlier.length));
+  if (prepared.retired.length > 0) log("broker.retired-removed", String(prepared.retired.length));
+  let treesCleaned = false;
+  /**
+   * #96 item 10: once, after the first attach, in the background - the attach does not wait for it, and
+   * shutdown does not either (what an exit leaves half removed is an unnamed tree a later start lists).
+   */
+  const cleanListedTrees = (): void => {
+    if (treesCleaned) return;
+    treesCleaned = true;
+    void removeListedTrees(dataDir, prepared.pending)
+      .then((removed) => {
+        if (removed.length > 0) log("broker.staging-cleaned", String(removed.length));
+      })
+      .catch(() => undefined);
+  };
 
   let dial: RelayDial | undefined;
   const sessionId = `broker-${randomBytes(12).toString("hex")}`;
@@ -390,6 +408,7 @@ async function main(): Promise<void> {
       pool.regrantBrowserTokens();
       // A worker behind a new relay knows nothing yet: the list goes first (T540).
       void handler?.refreshAgents().then(() => handler?.sendOverview()).catch(() => log("broker.overview-failed"));
+      cleanListedTrees();
     },
     onDetached() {
       attachedRelayPid = undefined;

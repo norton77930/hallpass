@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { statSync } from "node:fs";
-import { copyFile, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { statSync, type Dirent } from "node:fs";
+import { chmod, copyFile, link, lstat, mkdir, readFile, readdir, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { CONVERSATION_AGENTS, type ConversationAgent, type ConversationError } from "@hallpass/contracts";
 import { isProcessAlive } from "../bridge-link.js";
@@ -13,6 +13,7 @@ import {
   describeAgent,
   installPointerPath,
   installedAdapterDirectory,
+  isRetired,
   packagePin,
   parseInstallPointer,
   readInstallFile,
@@ -49,8 +50,9 @@ import { conversationIndexPath } from "./index-store.js";
  * T572: every install writes its own folder, so two brokers (two browsers) installing at once never
  * touch each other's tree. The first to create the pointer wins; the other finds the pointer, removes
  * its own tree (never named, so nothing runs from it) and answers with the winner's. Any failure
- * removes the install's own folder (FR-300); `cleanStaging` removes what a crash of a broker left
- * behind - never a tree a pointer names, nor one whose broker is alive.
+ * removes the install's own folder (FR-300); a broker start lists what a crash of a broker left
+ * behind and removes it after its relay attach (`prepareAgentsAtStart`, `removeListedTrees`) - never a
+ * tree a pointer names, nor one whose broker is alive.
  *
  * R-362 (L3): only a pointer or pinned package.json that is not there, or does not say the pinned
  * install, is missing or damaged. One the file system will not let be read (a real-time file scanner
@@ -238,6 +240,76 @@ const isFile = (path: string) =>
 
 const removeTree = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
+/** The file-system calls `removeTreeOneAtATime` makes (injected in tests). */
+export type TreeFs = {
+  lstat(path: string): Promise<{ isDirectory(): boolean }>;
+  readdir(path: string): Promise<Dirent[]>;
+  unlink(path: string): Promise<void>;
+  rmdir(path: string): Promise<void>;
+  chmod(path: string, mode: number): Promise<void>;
+};
+
+const nodeTreeFs: TreeFs = {
+  lstat: (path) => lstat(path),
+  readdir: (path) => readdir(path, { withFileTypes: true }),
+  unlink: (path) => unlink(path),
+  rmdir: (path) => rmdir(path),
+  chmod: (path, mode) => chmod(path, mode),
+};
+
+/** A file held open (a scanner), a read-only file, a folder not empty yet: tried again, a few times. */
+const TREE_RETRY_CODES = new Set(["EBUSY", "EPERM", "EACCES", "ENOTEMPTY"]);
+const TREE_RETRY: ReadRetry = { attempts: 5, delayMs: 100 };
+
+/**
+ * #96 item 10: remove a tree issuing one file-system call at a time. Node's recursive `rm` runs many
+ * at once and fills the thread pool every file call shares: measured on a 20 000-file tree, a small
+ * `readFile` in the same process waited 103 s - the broker's own reads (the conversation list, the
+ * install pointers) would wait as long while the tree goes after the relay attach.
+ *
+ * Folders are walked, files and links unlinked one by one, then the folder is removed. A link - a
+ * symbolic link or a junction - is removed as a link and never followed. What is not there any more
+ * counts as removed (another broker may be removing the same tree); a call refused for a file held
+ * open, a read-only file or a folder not yet empty is tried again a few times (a read-only file after
+ * its mode is changed), and then fails: what is left is an unnamed leftover a later start lists again.
+ */
+export async function removeTreeOneAtATime(path: string, fs: TreeFs = nodeTreeFs, retry: ReadRetry = TREE_RETRY): Promise<void> {
+  const settle = async <T>(call: () => Promise<T>, onRefused?: () => Promise<void>): Promise<T | undefined> => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await call();
+      } catch (error) {
+        const code = (error as { code?: unknown }).code;
+        if (code === "ENOENT") return undefined;
+        if (typeof code !== "string" || !TREE_RETRY_CODES.has(code) || attempt >= retry.attempts) throw error;
+        if (onRefused !== undefined && (code === "EPERM" || code === "EACCES")) await onRefused().catch(() => undefined);
+        else await new Promise((done) => setTimeout(done, retry.delayMs));
+      }
+    }
+  };
+  const removeFile = (file: string) =>
+    settle(
+      () => fs.unlink(file),
+      () => fs.chmod(file, 0o666),
+    );
+  const removeFolder = async (folder: string): Promise<void> => {
+    const entries = await settle(() => fs.readdir(folder));
+    if (entries === undefined) return;
+    const paths = pathFor(folder);
+    for (const entry of entries) {
+      const child = paths.join(folder, entry.name);
+      // A junction or a symbolic link to a folder is a link here, not a directory: unlinked, never followed.
+      if (entry.isDirectory()) await removeFolder(child);
+      else await removeFile(child);
+    }
+    await settle(() => fs.rmdir(folder));
+  };
+  const info = await settle(() => fs.lstat(path));
+  if (info === undefined) return;
+  if (info.isDirectory()) await removeFolder(path);
+  else await removeFile(path);
+}
+
 /**
  * Whether the pinned package's package.json is inside an `npm ci` tree, at the pinned version.
  * R-362 (L3): one held open throws `UnreadableInstallFileError` rather than reading as absent.
@@ -407,49 +479,114 @@ export type AgentFolderCleanupOptions = {
   pinOf?: (agent: ConversationAgent) => { package: string; version: string } | undefined;
 };
 
+/** What the start step did and left for later (`prepareAgentsAtStart`). */
+export type AgentsAtStart = {
+  /** Downloads left running by a broker that is gone, now marked `interrupted`. */
+  interrupted: ConversationAgent[];
+  /** An earlier pinned version's pointers and 0.15.0 folders let go (#96). */
+  earlier: string[];
+  /** A retired entry's pointers and 0.15.0 folders let go, of every version (#96 item 11). */
+  retired: string[];
+  /** The trees to remove after the first relay attach (`removeListedTrees`); none is removed yet (#96 item 10). */
+  pending: string[];
+};
+
 /**
- * 024 R-378: what a broker does with the agent folders when it starts - a download left running by a
- * broker that is gone is marked `interrupted` (shown until the next attempt); #96: an earlier pinned
- * version's install no broker can be using is let go (`removeEarlierVersions`); then `cleanStaging`
- * removes what is left behind, as before - including the tree an earlier version's pointer named.
+ * 024 R-378: what a broker does with the agent folders when it starts, before it dials its relay - a
+ * download left running by a broker that is gone is marked `interrupted` (shown until the next
+ * attempt); #96: an earlier pinned version's install, and every install of a retired entry, that no
+ * other broker can be using is let go (`removeEarlierVersions`: pointers, and a 0.15.0 folder's
+ * pinned package.json); then the trees left behind are listed (`listLeftoverTrees`), the ones whose
+ * pointer just went included.
+ *
+ * #96 item 10: no tree is removed here. Removing DeepSeek's 63 600-file tree took 213 s on the owner's
+ * machine (a rename about 30 minutes), and nothing of the broker answers until this returns. The trees
+ * go after the first relay attach (`removeListedTrees`), in the background. The list is made before
+ * this broker can start any install, so a tree named with its own pid in it is an earlier process's.
  */
-export async function prepareAgentsAtStart(
-  dataDir: string,
-  options: AgentFolderCleanupOptions = {},
-): Promise<{ interrupted: ConversationAgent[]; earlier: string[]; staged: string[] }> {
+export async function prepareAgentsAtStart(dataDir: string, options: AgentFolderCleanupOptions = {}): Promise<AgentsAtStart> {
   const interrupted = await markInterruptedInstalls(dataDir, {
     ...(options.isAlive === undefined ? {} : { isAlive: options.isAlive }),
     ...(options.selfPid === undefined ? {} : { selfPid: options.selfPid }),
   }).catch((): ConversationAgent[] => []);
-  const earlier = await removeEarlierVersions(dataDir, options).catch((): string[] => []);
-  const staged = await cleanStaging(dataDir, options).catch((): string[] => []);
-  return { interrupted, earlier, staged };
+  const letGo = await letGoOfInstalls(dataDir, options).catch((): LetGo[] => []);
+  const leftovers = await listLeftoverTrees(dataDir, options).catch((): string[] => []);
+  const folders = letGo.filter((item) => item.folder).map((item) => item.path);
+  return {
+    interrupted,
+    earlier: letGo.filter((item) => !item.retired).map((item) => item.path),
+    retired: letGo.filter((item) => item.retired).map((item) => item.path),
+    pending: [...new Set([...leftovers, ...folders])],
+  };
+}
+
+/**
+ * #96 item 10: remove the trees `prepareAgentsAtStart` listed, one at a time - run after the first
+ * relay attach, not awaited by it. Only a name on the list is ever touched, so a tree this broker
+ * creates after the list (its own `.install-<pid>-*`) is never one. Before each tree it is looked at
+ * again, as `cleanStaging` always did: one whose owner pid is alive now and not this broker's is
+ * skipped, and so is one a pointer of its agent names now - or every one of an agent whose pointers
+ * cannot all be read (R-362, L1 and L3). A removal that throws (held open) is skipped and the rest go
+ * on; what is left of it is an unnamed leftover the next start lists again. Returns what it removed.
+ */
+export async function removeListedTrees(dataDir: string, listed: readonly string[], options: AgentFolderCleanupOptions = {}): Promise<string[]> {
+  const isAlive = options.isAlive ?? isProcessAlive;
+  const selfPid = options.selfPid ?? process.pid;
+  const read = options.readText ?? readText;
+  const retry = options.readRetry ?? READ_RETRY;
+  // One call at a time (`removeTreeOneAtATime`): the broker's own file reads go on meanwhile.
+  const remove = options.removeTree ?? ((path: string) => removeTreeOneAtATime(path));
+  const agentDirs = new Set(CONVERSATION_AGENTS.map((agent) => joinUnder(dataDir, "agents", agent)));
+  const removed: string[] = [];
+  for (const path of listed) {
+    const paths = pathFor(path);
+    const agentDir = paths.dirname(path);
+    const name = paths.basename(path);
+    // Only what a start of this data folder lists: a tree in an agent's folder.
+    if (!agentDirs.has(agentDir)) continue;
+    const owner = INSTALL_WORK_OWNER.exec(name);
+    if (owner !== null) {
+      const pid = Number(owner[1]);
+      if (pid !== selfPid && isAlive(pid)) continue;
+    }
+    const named = await namedTrees(agentDir, read, retry);
+    if (named === undefined || named.has(name.toLowerCase())) continue;
+    try {
+      await remove(path);
+      removed.push(path);
+    } catch {
+      // Held open by something: the next start lists it again.
+    }
+  }
+  return removed;
 }
 
 /** `.staging-<pid>-<random>` (0.15.0) and `.install-<pid>-<random>[.pointer]`: the pid of the broker whose install it is. */
 const INSTALL_WORK_OWNER = /^\.(?:staging|install)-(\d+)-/u;
 const POINTER_SUFFIX = ".installed.json";
 /** A pinned version as a pointer's or a 0.15.0 folder's name carries it. */
-const VERSION_NAME = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/u;
+const VERSION_NAME = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/u;
 
 /**
- * Whether `candidate` is a version whose major.minor.patch is strictly below `pin`'s. Only the numbers
- * count: a pre-release tag is never compared (`rc.10` against `rc.2` is a string compare and a name
- * differing in case is the same file on NTFS), so the same numbers with any tag - the pin itself
- * included - are kept; and what does not parse as a version is kept.
+ * Whether `candidate` is a version earlier than `pin`: its major.minor.patch is strictly below the
+ * pin's, or - #96 item 7 - it is the pin's own major.minor.patch with a pre-release tag and the pin
+ * has none (`1.13.1-rc.1` before `1.13.1`). Two tags are never compared (`rc.10` against `rc.2` is a
+ * string compare and a name differing in case is the same file on NTFS), so under a tagged pin the
+ * same numbers with any tag or none - the pin itself included - are kept; a higher major.minor.patch
+ * is kept whatever its tag; and what does not parse as a version is kept.
  */
-function isBelowPinCore(candidate: string, pin: string): boolean {
-  const core = (version: string): number[] | undefined => {
+function isEarlierThanPin(candidate: string, pin: string): boolean {
+  const parse = (version: string): { core: number[]; tagged: boolean } | undefined => {
     const match = VERSION_NAME.exec(version);
-    return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
+    return match === null ? undefined : { core: [Number(match[1]), Number(match[2]), Number(match[3])], tagged: match[4] !== undefined };
   };
-  const left = core(candidate);
-  const right = core(pin);
+  const left = parse(candidate);
+  const right = parse(pin);
   if (left === undefined || right === undefined) return false;
   for (let index = 0; index < 3; index++) {
-    if (left[index]! !== right[index]!) return left[index]! < right[index]!;
+    if (left.core[index]! !== right.core[index]!) return left.core[index]! < right.core[index]!;
   }
-  return false;
+  return left.tagged && !right.tagged;
 }
 
 /**
@@ -509,28 +646,43 @@ async function anotherBrokerMayRun(dataDir: string, isAlive: (pid: number) => bo
  * #96: an install of an earlier pinned version than this Hallpass's (its pin was bumped since) is let
  * go once no other broker may be running an agent from it (`anotherBrokerMayRun`) - this broker never
  * does: it launches only its own pin's install. Its pointer `<earlier>.installed.json` is removed, and
- * nothing else: the tree it named is then an unnamed `.install-*`, which `cleanStaging` removes right
- * after, or at a later start when it is held open now - so a crash between the two leaves only what
- * `cleanStaging` already handles, and no launch ever finds a pointer to a half-removed tree. A 0.15.0
- * `<earlier>` folder has no pointer: the pinned package's package.json goes first (without it no
- * Hallpass takes the folder for an install), then the folder, again at a later start if held open.
+ * nothing else: the tree it named is then an unnamed `.install-*`, which the start's list of leftover
+ * trees takes (`listLeftoverTrees`), removed after the relay attach or at a later start when it is held
+ * open - so a crash between the two leaves only an unnamed leftover, and no launch ever finds a pointer
+ * to a half-removed tree. A 0.15.0 `<earlier>` folder has no pointer: only the pinned package's
+ * package.json goes here (without it no Hallpass takes the folder for an install); the folder is on
+ * the start's list of trees (#96 item 10: no tree is removed before the relay dial).
  *
- * Kept: the current pin's install, a later version's (a newer Hallpass in another browser; one whose
- * major.minor.patch is the pin's, with any pre-release tag or letter case, counts as the pin's), anything
- * whose name is not a version, and everything of an agent whose pointers cannot all be read (R-362,
- * L3: which tree is installed is then not known). Whether a broker may run is asked again before each
- * removal. Returns what it removed.
+ * Kept: the current pin's install, a later version's (a newer Hallpass in another browser; under a
+ * tagged pin one whose major.minor.patch is the pin's, with any tag, none or letter case, counts as the
+ * pin's; under an untagged pin a tagged one of its major.minor.patch is earlier - `isEarlierThanPin`),
+ * anything whose name is not a version, and everything of an agent whose pointers cannot all be read
+ * (R-362, L3: which tree is installed is then not known). Whether a broker may run is asked again
+ * before each removal.
+ *
+ * #96 item 11: a retired entry (R-554) is never launched, installed or continued (`resolveLaunch`, the
+ * install command and the pool refuse it first), so every version of its install is let go - its pin's
+ * own included - under the same rules. An offered entry's current pin install is never let go.
+ * Returns what it let go (pointers and 0.15.0 folders).
  */
 export async function removeEarlierVersions(dataDir: string, options: AgentFolderCleanupOptions = {}): Promise<string[]> {
+  return (await letGoOfInstalls(dataDir, options)).map((item) => item.path);
+}
+
+/** One install let go: its pointer, or a 0.15.0 folder (a tree still to remove), and whether its entry is retired. */
+type LetGo = { path: string; folder: boolean; retired: boolean };
+
+async function letGoOfInstalls(dataDir: string, options: AgentFolderCleanupOptions): Promise<LetGo[]> {
   const isAlive = options.isAlive ?? isProcessAlive;
   const selfPid = options.selfPid ?? process.pid;
   const read = options.readText ?? readText;
   const retry = options.readRetry ?? READ_RETRY;
-  const remove = options.removeTree ?? removeTree;
-  const removed: string[] = [];
+  const removed: LetGo[] = [];
   for (const agent of CONVERSATION_AGENTS) {
     const pin = (options.pinOf ?? packagePin)(agent);
     if (pin === undefined) continue;
+    const retired = isRetired(agent);
+    const letsGo = (version: string): boolean => (retired ? VERSION_NAME.test(version) : isEarlierThanPin(version, pin.version));
     const agentDir = joinUnder(dataDir, "agents", agent);
     let entries;
     try {
@@ -543,17 +695,13 @@ export async function removeEarlierVersions(dataDir: string, options: AgentFolde
       const isPointer = entry.isFile() && entry.name.endsWith(POINTER_SUFFIX);
       if (!isPointer && !entry.isDirectory()) continue;
       const version = isPointer ? entry.name.slice(0, -POINTER_SUFFIX.length) : entry.name;
-      if (!isBelowPinCore(version, pin.version)) continue;
+      if (!letsGo(version)) continue;
       if (await anotherBrokerMayRun(dataDir, isAlive, selfPid)) return removed;
       const path = joinUnder(agentDir, entry.name);
       try {
-        if (isPointer) {
-          await rm(path, { force: true });
-        } else {
-          await rm(joinUnder(path, "node_modules", ...pin.package.split("/"), "package.json"), { force: true });
-          await remove(path);
-        }
-        removed.push(path);
+        // A small file either way: the pointer, or what makes a 0.15.0 folder an install.
+        await rm(isPointer ? path : joinUnder(path, "node_modules", ...pin.package.split("/"), "package.json"), { force: true });
+        removed.push({ path, folder: !isPointer, retired });
       } catch {
         // Held open by something: the next start tries again.
       }
@@ -582,24 +730,33 @@ async function namedTrees(agentDir: string, read: Read, retry: ReadRetry): Promi
 }
 
 /**
- * Remove what a crash mid-install left under `agents\<agent>` (run at broker start): 0.15.0's
- * `.staging-*` folders and `.install-*` trees and pointer files that no `<version>.installed.json`
- * names. T572: not one whose owning broker is alive - another browser's broker may be downloading
- * into it right now - and never a tree a pointer names (R-362: that is the install, maybe running).
- * A folder of this broker's own pid is an earlier process's (the pid was reused); one with no pid
- * in its name is from before the pid was in it.
+ * Remove what a crash mid-install left under `agents\<agent>`: 0.15.0's `.staging-*` folders and
+ * `.install-*` trees and pointer files that no `<version>.installed.json` names (`listLeftoverTrees`,
+ * then `removeListedTrees`, which looks at each again). The broker runs the two halves apart (#96
+ * item 10): the list before its relay dial, the removal after the first attach.
+ */
+export async function cleanStaging(dataDir: string, options: AgentFolderCleanupOptions = {}): Promise<string[]> {
+  return removeListedTrees(dataDir, await listLeftoverTrees(dataDir, options), options);
+}
+
+/**
+ * What a crash mid-install left under `agents\<agent>`, listed and not removed. T572: not one whose
+ * owning broker is alive - another browser's broker may be downloading into it right now - and never
+ * a tree a pointer names (R-362: that is the install, maybe running). A folder of this broker's own
+ * pid is an earlier process's (the pid was reused) - true only while this broker has started no
+ * install, which is when the start step lists; one with no pid in its name is from before the pid was
+ * in it.
  *
  * R-362 (L1): an installer creates its pointer before it exits, so the pointers are read again after
  * a tree's broker is found dead - one that named its tree and exited between the first read and the
- * pid check is seen then. (L3): when a pointer cannot be read, nothing of that agent is removed.
+ * pid check is seen then. (L3): when a pointer cannot be read, nothing of that agent is listed.
  */
-export async function cleanStaging(dataDir: string, options: AgentFolderCleanupOptions = {}): Promise<string[]> {
+async function listLeftoverTrees(dataDir: string, options: AgentFolderCleanupOptions): Promise<string[]> {
   const isAlive = options.isAlive ?? isProcessAlive;
   const selfPid = options.selfPid ?? process.pid;
   const read = options.readText ?? readText;
   const retry = options.readRetry ?? READ_RETRY;
-  const remove = options.removeTree ?? removeTree;
-  const removed: string[] = [];
+  const listed: string[] = [];
   for (const agent of CONVERSATION_AGENTS) {
     const agentDir = joinUnder(dataDir, "agents", agent);
     let entries;
@@ -620,14 +777,8 @@ export async function cleanStaging(dataDir: string, options: AgentFolderCleanupO
       }
       const namedNow = await namedTrees(agentDir, read, retry);
       if (namedNow === undefined || namedNow.has(entry.name.toLowerCase())) continue;
-      const path = joinUnder(agentDir, entry.name);
-      try {
-        await remove(path);
-        removed.push(path);
-      } catch {
-        // Held open by something: the next start tries again.
-      }
+      listed.push(joinUnder(agentDir, entry.name));
     }
   }
-  return removed;
+  return listed;
 }

@@ -444,7 +444,7 @@ describe("C5 a timed-out command answers even when a grandchild keeps the pipes"
 });
 
 describe("024 T762 interrupted (R-378)", () => {
-  it.runIf(process.platform === "win32")("a state left running by a dead broker becomes interrupted at start, stays so until the next attempt, and cleanStaging still runs", async () => {
+  it.runIf(process.platform === "win32")("a state left running by a dead broker becomes interrupted at start, stays so until the next attempt, and its tree is still listed for removal", async () => {
     const gone = await deadPid();
     const agentDir = join(data, "agents", "claude-code");
     await writeInstallState(data, "claude-code", {
@@ -460,7 +460,8 @@ describe("024 T762 interrupted (R-378)", () => {
 
     const first = await prepareAgentsAtStart(data);
     expect(first.interrupted).toEqual(["claude-code"]);
-    expect(first.staged).toEqual([join(agentDir, `.install-${gone}-abc123`)]);
+    // #96 item 10: listed at start, removed by the broker after its first relay attach.
+    expect(first.pending).toEqual([join(agentDir, `.install-${gone}-abc123`)]);
     const interrupted = await readInstallState(data, "claude-code");
     expect(interrupted).toMatchObject({ phase: "interrupted", percent: 40, etaSeconds: null, endedAt: expect.any(String) });
 

@@ -33,6 +33,7 @@ import {
 import { isProcessAlive } from "../bridge-link.js";
 import { agentHooks, classifyStartFailure, describeAgent, isRetired, type AdapterLaunchSpec, type StartFailureVersions } from "./agents.js";
 import { ATTACHMENT_IDLE_MS, AttachmentStore, type AttachPiece, type ReadyAttachment } from "./attachments.js";
+import { resourceChip, splitReplayedOwnerText } from "./replayed-attachments.js";
 import { PANEL_SERVER_NAME, type ConversationBrowserAccess, type PanelServerName } from "./browser-token.js";
 import type { ConversationIndex, FolderList } from "./conversation-index.js";
 import { ConversationEventLog, type ConversationPage } from "./event-log.js";
@@ -1600,7 +1601,23 @@ export class Conversation {
           this.enqueue({ type: "text", role: "owner", text: "", attachments: [REPLAYED_IMAGE] });
           return;
         }
+        if (update.sessionUpdate === "user_message_chunk" && update.content.type === "resource") {
+          // Issue #96 item 5: an attached page the agent replays as the resource itself, shown as a chip.
+          if ("text" in update.content.resource && typeof update.content.resource.text === "string") {
+            const attachments = [resourceChip({ uri: update.content.resource.uri, text: update.content.resource.text })];
+            this.enqueue({ type: "text", role: "owner", text: "", attachments });
+          }
+          return;
+        }
         if (update.content.type !== "text") return;
+        if (update.sessionUpdate === "user_message_chunk") {
+          // Issue #96 item 5: an attached page or file that came back as text is a chip, not its text.
+          const split = splitReplayedOwnerText(update.content.text);
+          if (split !== undefined) {
+            this.enqueue({ type: "text", role: "owner", text: split.text, attachments: split.attachments });
+            return;
+          }
+        }
         this.enqueue({ type: "text", role: update.sessionUpdate === "agent_message_chunk" ? "agent" : "owner", text: update.content.text });
         return;
       }
