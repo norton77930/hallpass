@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WINDOW_MINIMIZED_HINT, type AgentNativeRequest } from "@hallpass/contracts";
 import { testSessionContexts } from "./helpers/agent-session-contexts.js";
-import { captureTab, SCREENSHOT_MAX_BASE64_CHARS } from "../src/chrome-adapters/capture.js";
+import { CaptureTimeout, captureTab, SCREENSHOT_MAX_BASE64_CHARS } from "../src/chrome-adapters/capture.js";
 import { measureViewport } from "../src/service-worker/agent-tools/computer.js";
 import { FRAME_ANSWER_BOUND_MS } from "../src/service-worker/agent-tools/frames.js";
 import { createAgentEffects } from "../src/service-worker/agent-tools/effects.js";
@@ -464,6 +464,19 @@ describe("T138 acting by position", () => {
       outcome: "failed",
       reason: "screenshot-too-large; retry with scale ≤ 0.3",
     });
+  });
+
+  it("answers a picture that never came back as the page not responding, as the screenshot tool does (#93)", async () => {
+    const { runner, siteModes } = harness({
+      capture: vi.fn(async () => {
+        throw new CaptureTimeout();
+      }),
+    });
+    await allowed(siteModes);
+
+    const response = await runner.run(request({ action: "screenshot" }));
+
+    expect(response).toEqual({ callId: "call-computer", outcome: "failed", reason: "page-not-responding" });
   });
 
   it("photographs an emulated tab over its attachment rather than off the window", async () => {

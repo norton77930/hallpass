@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CaptureNotOfTab,
+  CaptureTimeout,
   captureTab,
   captureThroughProtocol,
   cropRect,
@@ -810,7 +811,7 @@ describe("a visible-tab picture is only ever of the named tab", () => {
   /**
    * 042 review round 2: a shot that never settles would hold the window's turn - and every later
    * picture in that window - until the worker restarted. The shot is bounded like the surface one,
-   * so the hung capture fails (its caller's capture-refused / capture-failed) and the turn moves on.
+   * so the hung capture fails (its caller's page-not-responding / capture-failed, #93) and the turn moves on.
    */
   it("lets the next picture in the window go once a shot that never answers has run out its bound", async () => {
     vi.useFakeTimers();
@@ -850,5 +851,119 @@ describe("a visible-tab picture is only ever of the named tab", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  /**
+   * #93 (042 FR-610 review round 2): the scroll measurement before a protocol shot is taken inside the
+   * window's turn too, so one that never answers would hold the turn as a hung shot did. It is bounded
+   * like the shot, and running out the bound fails the picture (review round 1, I1): no shot is taken
+   * at a clip the page's scroll may not match.
+   */
+  it("lets the next picture in the window go once a scroll measurement that never answers has run out its bound", async () => {
+    vi.useFakeTimers();
+    try {
+      const { steps, window, deps } = windowOf(1);
+      const clips: unknown[] = [];
+      const send = async (_tabId: number, method: string, params?: Record<string, unknown>) => {
+        if (method === "Page.getLayoutMetrics") return new Promise<Record<string, unknown>>(() => undefined);
+        if (method === "Page.captureScreenshot") clips.push(params?.["clip"]);
+        return method === "Page.captureScreenshot" ? { data: "UFJPVE9DT0w=" } : {};
+      };
+      let first: string | undefined;
+      void captureTab(
+        {
+          tabId: 7,
+          windowId: 9,
+          isActive: false,
+          restoreTabId: 1,
+          frame: FRAME,
+          path: { kind: "protocol", clip: { x: 0, y: 0, ...FRAME }, scale: 1 },
+        },
+        { ...deps, send },
+      ).then(
+        (image) => void (first = image.data),
+        (error: unknown) => void (first = error instanceof Error ? error.name : String(error)),
+      );
+      const next = captureTab({ tabId: 8, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME }, deps);
+
+      await vi.advanceTimersByTimeAsync(SURFACE_CAPTURE_TIMEOUT_MS - 1);
+      expect(steps).not.toContain("activate 8");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(first).toBe("CaptureTimeout");
+      expect(clips).toEqual([]);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(atob((await next).data)).toBe("tab-8");
+      expect(window.showing).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * #93 review round 1, I1: a measurement that answers after the bound would have shifted the clip.
+   * An unshifted clip of a scrolled page is an `ok` picture of somewhere the agent is not looking,
+   * so the timeout keeps its mark and the picture fails rather than being taken at offset zero.
+   */
+  it("fails the picture when the scroll measurement runs out its bound, rather than clipping unshifted", async () => {
+    vi.useFakeTimers();
+    try {
+      const clips: Array<Record<string, unknown> | undefined> = [];
+      const send = async (_tabId: number, method: string, params?: Record<string, unknown>) => {
+        if (method === "Page.getLayoutMetrics") {
+          return new Promise<Record<string, unknown>>((resolve) =>
+            setTimeout(() => resolve({ cssVisualViewport: { pageX: 0, pageY: 400 } }), SURFACE_CAPTURE_TIMEOUT_MS + 1000),
+          );
+        }
+        clips.push(params?.["clip"] as Record<string, unknown> | undefined);
+        return { data: "QUJD" };
+      };
+      const region = { x: 0, y: 100, width: 50, height: 50 };
+      let settled: unknown;
+      void captureTab(
+        { tabId: 7, windowId: 9, isActive: true, frame: FRAME, region, path: { kind: "protocol", clip: region, scale: 1 } },
+        { send, measure: async () => undefined },
+      ).then(
+        (image) => void (settled = image),
+        (error: unknown) => void (settled = error),
+      );
+
+      await vi.advanceTimersByTimeAsync(SURFACE_CAPTURE_TIMEOUT_MS);
+
+      expect(settled).toBeInstanceOf(CaptureTimeout);
+      expect(clips).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * #93: the tab to put back is the one the window shows when this picture's turn starts. A caller's
+   * listing is older than that - another picture in the window may have held the turn meanwhile, and
+   * the owner may have moved - so putting that tab back would move the owner's window again.
+   */
+  it("puts back the tab the window shows when the turn starts, not the one the caller listed", async () => {
+    const { steps, window, deps } = windowOf(3);
+
+    const image = await captureTab(
+      { tabId: 8, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME },
+      { ...deps, activeTabOf: async () => window.showing },
+    );
+
+    expect(atob(image.data)).toBe("tab-8");
+    expect(steps).toEqual(["activate 8", "shoot 8", "activate 3"]);
+    expect(window.showing).toBe(3);
+  });
+
+  it("brings nothing forward and puts nothing back for a tab already in front when the turn starts", async () => {
+    const { steps, window, deps } = windowOf(8);
+
+    const image = await captureTab(
+      { tabId: 8, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME },
+      { ...deps, activeTabOf: async () => window.showing },
+    );
+
+    expect(atob(image.data)).toBe("tab-8");
+    expect(steps).toEqual(["shoot 8"]);
+    expect(window.showing).toBe(8);
   });
 });

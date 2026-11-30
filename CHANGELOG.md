@@ -5,6 +5,16 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.28.2 — 2026-11-30
+
+- **The session card shows the agent's whole name.** In English at the panel's default width,
+  "Claude Code" was cut to "Claud…"; now the name stays whole and the tab count gives way first (#79).
+- **A screenshot of a page that does not answer says so.** A picture that runs out of time is answered
+  as the page not responding instead of as a refused capture, and a page slow to report where it is
+  scrolled can no longer hold up later pictures in the same window or produce a picture of the wrong
+  place. After a picture of a background tab, the window goes back to the tab you were on when the
+  picture was taken, not the one it showed when the agent asked (#93).
+
 ## 0.28.1 — 2026-11-30
 
 - No change to what Hallpass does. A test of 0.28.0 expected the wrong path separator on Linux and macOS;

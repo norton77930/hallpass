@@ -281,14 +281,15 @@ export function SessionCard(props: {
             </span>
             <span className="agent-session-agent">{agentNameOf}</span>
             {held === 0 ? null : (
-              <>
+              /* Issue #79: the separator and the count clip together, so no "·" is left hanging when the count has no room. */
+              <span className="agent-session-subtail">
                 <span className="agent-session-sep" aria-hidden="true">
                   ·
                 </span>
                 <span className="agent-session-tabs">
                   {held === 1 ? t("agent.session.tabCountOne") : t("agent.session.tabCount").replace("{n}", String(held))}
                 </span>
-              </>
+              </span>
             )}
           </p>
         </div>

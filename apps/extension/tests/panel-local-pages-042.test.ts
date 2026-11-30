@@ -131,8 +131,13 @@ function installChrome() {
         if (!tab) throw new Error("No tab with id");
         return { ...tab, status: "complete" };
       },
-      async query() {
-        return state.tabs;
+      // The filters Chrome applies; `captureTab` asks for a window's active tab at its turn (#93).
+      async query(filter: { active?: boolean; windowId?: number } = {}) {
+        return state.tabs.filter(
+          (tab) =>
+            (filter.active === undefined || tab.active === filter.active) &&
+            (filter.windowId === undefined || tab.windowId === filter.windowId),
+        );
       },
       async create({ url }: { url?: string }) {
         state.creates.push(url === undefined ? {} : { url });

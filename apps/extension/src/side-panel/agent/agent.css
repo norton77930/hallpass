@@ -546,11 +546,28 @@
   flex: none;
 }
 
+/*
+ * Issue #79: the agent's name is what tells sessions apart, so it keeps its whole width ("Claude Code",
+ * not "Claud…"); only a name wider than the whole line ends in an ellipsis. The count of held tabs - also
+ * listed in the card's body - is what gives way first.
+ */
 .agent-session-sub > .agent-session-agent {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The separator and the count are one clipping unit: with no room, both go, never a lone "·". */
+.agent-session-sub > .agent-session-subtail {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.agent-session-subtail > .agent-session-sep {
+  margin-inline-end: 5px;
 }
 
 .agent-session-state {

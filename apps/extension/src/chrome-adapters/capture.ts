@@ -121,6 +121,12 @@ export type CaptureDeps = {
    * longer has is not showing.
    */
   isShowing?: (tabId: number, windowId: number) => Promise<boolean>;
+  /**
+   * The tab the window shows, asked when a picture's window turn starts (#93): that, not a listing
+   * taken before the turn, is the tab to put back. Absent is a window with no active tab; a throw is
+   * a window that could not be asked, and the caller's `restoreTabId` is used instead.
+   */
+  activeTabOf?: (windowId: number) => Promise<number | undefined>;
   crop?: (dataUrl: string, request: CropRequest) => Promise<CroppedImage | undefined>;
   /** The picture's own pixel size when nothing had to be cropped, for the answer's `width`/`height`. */
   measure?: (dataUrl: string) => Promise<CaptureFrame | undefined>;
@@ -206,6 +212,11 @@ async function activateWithChrome(tabId: number): Promise<void> {
   await chrome.tabs.update(tabId, { active: true });
 }
 
+async function activeTabWithChrome(windowId: number): Promise<number | undefined> {
+  const [tab] = await chrome.tabs.query({ active: true, windowId });
+  return tab?.id;
+}
+
 async function isShowingWithChrome(tabId: number, windowId: number): Promise<boolean> {
   const tab = await chrome.tabs.get(tabId);
   return tab.active === true && tab.windowId === windowId;
@@ -224,7 +235,8 @@ export class CaptureNotOfTab extends Error {
 
 /**
  * A visible-tab or protocol shot that did not answer within `SURFACE_CAPTURE_TIMEOUT_MS` (042 review
- * round 2). Thrown, so every caller answers it the way it answers a capture Chrome refused.
+ * round 2). Thrown, and told apart from a refusal (#93): the agent-facing callers answer it as the
+ * page not responding, never as a page that cannot be read.
  */
 export class CaptureTimeout extends Error {
   constructor() {
@@ -238,7 +250,8 @@ export class CaptureTimeout extends Error {
  * so a shot that never settled would hold every later picture in that window until the worker
  * restarted; on the bound the call fails, the owner's tab is put back, and the turn moves on. The
  * late answer settles a promise nobody reads, and a picture the window took meanwhile is still
- * checked against the tab the next call named.
+ * checked against the tab the next call named. The protocol path's scroll measurement is bounded
+ * the same way (#93), for the same reason.
  */
 async function boundedShot<T>(shot: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -549,18 +562,25 @@ async function asViewportJpeg(
  * a whole slice. A measurement that fails is answered as zero rather than refused: an unshifted
  * clip is the right clip for most pages, and no picture at all is worse than the picture the agent
  * would have got anyway.
+ *
+ * One that does not answer within the shot's bound is not that (#93, review round 1 I1): it is taken
+ * inside the window's turn, so it is bounded, and the page may still be scrolled - an unshifted clip
+ * would be an `ok` picture of somewhere else, which the agent then aims by. So the `CaptureTimeout`
+ * keeps its mark and fails the picture, and its caller answers the page as not responding.
  */
 async function viewportOffset(send: CaptureSend, tabId: number): Promise<{ x: number; y: number }> {
+  let metrics: Record<string, unknown>;
   try {
-    const metrics = await send(tabId, "Page.getLayoutMetrics");
-    const visual = (metrics as { cssVisualViewport?: { pageX?: unknown; pageY?: unknown } }).cssVisualViewport;
-    return {
-      x: typeof visual?.pageX === "number" ? visual.pageX : 0,
-      y: typeof visual?.pageY === "number" ? visual.pageY : 0,
-    };
-  } catch {
+    metrics = await boundedShot(send(tabId, "Page.getLayoutMetrics"));
+  } catch (error) {
+    if (error instanceof CaptureTimeout) throw error;
     return { x: 0, y: 0 };
   }
+  const visual = (metrics as { cssVisualViewport?: { pageX?: unknown; pageY?: unknown } } | undefined)?.cssVisualViewport;
+  return {
+    x: typeof visual?.pageX === "number" ? visual.pageX : 0,
+    y: typeof visual?.pageY === "number" ? visual.pageY : 0,
+  };
 }
 
 /**
@@ -647,10 +667,15 @@ async function captureSurface(send: CaptureSend, tabId: number): Promise<string>
 /**
  * Captures one tab, activating it first when it is not the one its window is showing.
  *
- * `activeTabId` is what gets the front back afterwards. It is passed in rather than looked up here
- * so this adapter never decides which tab the owner was on - the caller, which already listed the
- * window's tabs, knows. The displacement happens on both paths: a background tab's surface may be
- * stale, and a picture of a stale surface is a picture of what the page used to say.
+ * Which tab gets the front back afterwards is read here, when the picture's window turn starts
+ * (#93): the tab the window shows at that moment. A caller's listing is older - another picture in
+ * the window may have held the turn meanwhile - so `restoreTabId` is only used when the window
+ * could not be asked. The same reading settles whether anything is brought forward: a tab the
+ * caller listed as background that is in front by then is photographed where it is. A tab the
+ * caller listed as in front is never brought forward here; if the window moved off it, the
+ * visible-tab picture is refused (`CaptureNotOfTab`). The displacement happens on both paths: a
+ * background tab's surface may be stale, and a picture of a stale surface is a picture of what the
+ * page used to say.
  *
  * A whole viewport is then encoded as the JPEG it leaves as (R-281) - after the owner's tab is
  * back, since the encode needs nothing of the window. A region is handed back as the PNG it is.
@@ -663,9 +688,15 @@ export async function captureTab(input: CaptureInput, deps: CaptureDeps = {}): P
 export type CaptureInput = {
   tabId: number;
   windowId: number;
-  /** Whether the tab is already the active one of its window; if not, it is brought forward. */
+  /**
+   * Whether the caller found the tab already the active one of its window. If not, it is brought
+   * forward - unless the window shows it by the time the picture's turn starts (#93).
+   */
   isActive: boolean;
-  /** The tab to put back afterwards, when one was displaced. */
+  /**
+   * The tab the caller saw in front: put back only when the window cannot be asked at turn start
+   * (#93); otherwise the window's own answer is.
+   */
   restoreTabId?: number;
   region?: CaptureRegion;
   /** The CSS size the region is asked in, and that the picture is of (012/FR-163). */
@@ -723,11 +754,22 @@ async function capturePictureInWindow(
   const measure = deps.measure ?? measureWithCanvas;
   const scale = input.scale ?? 1;
 
-  if (!input.isActive) {
+  // #93: what the window shows now, inside the turn - not the caller's earlier listing. Asked only
+  // for a tab the caller would bring forward; one it found in front is never moved here.
+  const front = input.isActive
+    ? undefined
+    : await (deps.activeTabOf ?? activeTabWithChrome)(input.windowId).then(
+        (tabId) => ({ tabId }),
+        () => undefined,
+      );
+  const bringForward = !input.isActive && front?.tabId !== input.tabId;
+  const restoreTabId = front === undefined ? input.restoreTabId : front.tabId;
+
+  if (bringForward) {
     await activate(input.tabId);
   }
   try {
-    if (!input.isActive) {
+    if (bringForward) {
       // Right after activation the surface may still be the one the tab was last painted with
       // (2026-10-11): one fresh frame first, through the channel the path already uses.
       const send = path.kind === "visible-tab" ? undefined : deps.send;
@@ -820,8 +862,8 @@ async function capturePictureInWindow(
   } finally {
     // Always, including after a capture that threw: the owner's window is not the agent's to leave
     // showing a tab they did not choose.
-    if (!input.isActive && input.restoreTabId !== undefined) {
-      await activate(input.restoreTabId).catch(() => undefined);
+    if (bringForward && restoreTabId !== undefined && restoreTabId !== input.tabId) {
+      await activate(restoreTabId).catch(() => undefined);
     }
   }
 }

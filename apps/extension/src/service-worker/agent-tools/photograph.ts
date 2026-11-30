@@ -1,7 +1,9 @@
 import { WINDOW_MINIMIZED_HINT, type AgentNativeResponse } from "@hallpass/contracts";
 import {
+  CaptureTimeout,
   captureTab,
   decideCapturePath,
+  SurfaceCaptureTimeout,
   SCREENSHOT_MAX_BASE64_CHARS,
   type CaptureDeps,
   type CaptureFrame,
@@ -17,9 +19,10 @@ import type { AttachmentCallHold, AttachmentOutcome, InputUnavailableReason } fr
 /**
  * Photographing one tab by id (003/T036, 004/T139, 012/T311).
  *
- * `captureTab` deliberately decides nothing about *which* window is showing what - it is handed a
- * window, a flag and the tab to put back. Somebody has to look that up, and until now the only
- * caller that did was the `screenshot` tool. The position tool needs the same picture for two
+ * `captureTab` is handed a window and whether the tab was in front; it reads the tab to put back
+ * itself, when the window's turn starts (#93), and the tab listed in front here is only its
+ * fallback. Somebody has to look the tab and its window up, and until now the only caller that did
+ * was the `screenshot` tool. The position tool needs the same picture for two
  * reasons of its own (its `screenshot` action, and the crop the owner is shown around a point), so
  * the lookup lives here rather than in each of them: two copies of "which tab was the owner on"
  * is how a tool ends up leaving the owner's window showing the agent's page.
@@ -98,6 +101,8 @@ export type CaptureFrameFacts = {
 export type PhotographOutcome =
   | { ok: true; image: CapturedImage; frame?: CaptureFrame }
   | { ok: false; reason: "tab-gone" | "capture-refused" }
+  /** #93: the picture did not come back within its bound - the page did not respond, nothing refused it. */
+  | { ok: false; reason: "page-not-responding" }
   /** The pre-capture check said the tab is no longer on the call's site; nothing was captured. */
   | { ok: false; reason: "site-moved" }
   | { ok: false; reason: "input-unavailable"; unavailableReason: InputUnavailableReason }
@@ -263,7 +268,8 @@ export async function photographTab(
       path = { kind: "visible-tab" };
     }
     if (input.beforeCapture && !(await input.beforeCapture())) return { ok: false, reason: "site-moved" };
-    // Whoever the window is showing right now, so it is showing them again afterwards.
+    // Whoever the window showed at the listing: `captureTab` asks the window again when its turn
+    // starts (#93) and puts back that tab; this one only when the window cannot be asked.
     const displaced = tabs.find((candidate) => candidate.windowId === tab.windowId && candidate.active);
     const shoot = (chosen: CapturePath) =>
       capture(
@@ -290,10 +296,10 @@ export async function photographTab(
     });
     try {
       return taken(await shoot(path));
-    } catch {
+    } catch (error) {
       // The protocol and visible-tab pictures have no second route: under emulation the window's
       // picture is not of the viewport (012), and the visible tab *is* the fallback.
-      if (path.kind !== "surface") return { ok: false, reason: "capture-refused" };
+      if (path.kind !== "surface") return failedShot(error);
     }
     // D-031-11 as amended: a minimized window's surface failed or did not answer in time. The
     // owner restores the window; Hallpass does not.
@@ -302,10 +308,20 @@ export async function photographTab(
     // the pre-031 picture of it costs the owner nothing.
     try {
       return taken(await shoot({ kind: "visible-tab" }));
-    } catch {
-      return { ok: false, reason: "capture-refused" };
+    } catch (error) {
+      return failedShot(error);
     }
   } finally {
     held?.done();
   }
+}
+
+/**
+ * A shot that threw, as the outcome that ends the call (#93): one that ran out its bound is the page
+ * not responding; anything else - Chrome's refusal, a picture of another tab - is `capture-refused`.
+ */
+function failedShot(error: unknown): PhotographOutcome {
+  return error instanceof CaptureTimeout || error instanceof SurfaceCaptureTimeout
+    ? { ok: false, reason: "page-not-responding" }
+    : { ok: false, reason: "capture-refused" };
 }

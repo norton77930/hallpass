@@ -919,6 +919,55 @@ describe("031 a screenshot that does not bring the tab forward", () => {
       vi.useRealTimers();
     }
   });
+
+  /**
+   * #93: a shot that never answered is a page that did not respond, not a page Chrome refused to
+   * photograph - `not-readable` would tell the agent never to try this page again. A minimized
+   * window keeps its own answer (above), and a failed surface still falls back first (R-464).
+   */
+  it("answers a picture that never came back as the page not responding, not as a refusal (#93)", async () => {
+    vi.useFakeTimers();
+    try {
+      const never = () => new Promise<never>(() => {});
+      for (const setup of [
+        { name: "visible tab", agentActive: false, visible: never, answer: async () => ({ data: SURFACE }) },
+        {
+          name: "emulated",
+          agentActive: true,
+          emulated: true,
+          visible: async () => PNG,
+          answer: never,
+        },
+        {
+          name: "surface failed, then the visible tab hung",
+          agentActive: true,
+          visible: never,
+          answer: async (): Promise<Record<string, unknown>> => {
+            throw new Error("Unable to capture screenshot");
+          },
+        },
+      ]) {
+        const seen = recorder();
+        const { runner } = harness({
+          agentActive: setup.agentActive,
+          holdAttachment: callHolds().hold,
+          windowState: async () => "normal",
+          ...(setup.emulated ? { currentViewport: async () => ({ width: 2560, height: 1440 }) } : {}),
+          sendOverAttachment: seen.send(setup.answer),
+          captureDeps: { ...seen.captureDeps, captureVisibleTab: setup.visible },
+        });
+
+        let response: unknown;
+        void runner.run(request({ tabId: AGENT_TAB })).then((answered) => void (response = answered));
+        // One bound: each case has exactly one step that never answers.
+        await vi.advanceTimersByTimeAsync(SURFACE_CAPTURE_TIMEOUT_MS);
+
+        expect(response, setup.name).toEqual({ callId: "call-1", outcome: "failed", reason: "page-not-responding" });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 /**

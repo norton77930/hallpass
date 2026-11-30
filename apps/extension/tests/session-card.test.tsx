@@ -89,6 +89,22 @@ describe("T191 session card", () => {
     expect([...b.querySelectorAll(".agent-session-site-name")].map((node) => node.textContent)).toEqual(["docs.test", "api.test"]);
   });
 
+  it("puts the separator before the tab count inside the element that clips, so the two go together", () => {
+    // Issue #79 follow-on: when the count has no room it clipped alone and left a dangling "·".
+    renderShell();
+    project(port, SESSIONS);
+
+    const sub = card("session-a").querySelector(".agent-session-sub");
+    const part = sub?.querySelector(".agent-session-subtail");
+    expect(part).toBeInstanceOf(HTMLElement);
+    expect(part?.parentElement).toBe(sub);
+    const separator = part?.querySelector(".agent-session-sep");
+    expect(separator?.getAttribute("aria-hidden")).toBe("true");
+    expect(separator?.nextElementSibling?.classList.contains("agent-session-tabs")).toBe(true);
+    // The one separator that is left outside is the one between the state and the agent.
+    expect(sub?.querySelectorAll(":scope > .agent-session-sep")).toHaveLength(1);
+  });
+
   it("names each session by its own greeting, and falls back to the paired name only when the projection carries none", () => {
     // One agent id serves every MCP client on the machine (FR-087 follow-up, measured 2026-09-14):
     // two sessions of agent-1 are Cursor and Claude Code, and the paired record says only one name.
@@ -822,6 +838,25 @@ describe("016 T437 session card", () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const css = readFileSync(resolve(here, "../src/side-panel/agent/agent.css"), "utf8");
     expect(css).toMatch(/\.agent-shell \.agent-session\s*\{[^}]*flex-shrink:\s*0/);
+  });
+
+  it("keeps the agent's name whole on the header's second line and lets the tab count give way first", () => {
+    // Issue #79: at the panel's default width "Claude Code" was cut to "Claud…" in en-US because the agent
+    // name was the one flex item allowed to shrink. jsdom cannot lay out, so the rules that decide it are the check.
+    const here = dirname(fileURLToPath(import.meta.url));
+    const css = readFileSync(resolve(here, "../src/side-panel/agent/agent.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = (selector: string): string => {
+      const found = css.match(new RegExp(`${selector.replace(/[.>]/g, "\\$&")}\\s*\\{([^}]*)\\}`));
+      if (found === null) throw new Error(`no rule for ${selector}`);
+      return found[1] ?? "";
+    };
+    // The name does not shrink ...
+    expect(rule(".agent-session-sub > .agent-session-agent")).toMatch(/flex:\s*none|flex-shrink:\s*0/);
+    // ... and the count of held tabs is what gives way, ending in an ellipsis rather than a hard cut.
+    const tabs = rule(".agent-session-sub > .agent-session-subtail");
+    expect(tabs).toMatch(/flex:\s*0 1 auto/);
+    expect(tabs).toMatch(/min-width:\s*0/);
+    expect(tabs).toMatch(/text-overflow:\s*ellipsis/);
   });
 });
 
