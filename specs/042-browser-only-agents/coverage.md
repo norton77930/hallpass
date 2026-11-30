@@ -38,10 +38,29 @@ Results are filled at T1179.
 
 | Criterion | Evidence | Result |
 |---|---|---|
-| SC-269 0 of 4 probes run | live lock probes per offered agent (T1178), E6 | pending |
-| SC-270 no file content leaks | injection fixture per offered agent (T1178) | pending |
-| SC-271 one entry | T1170, T1171, T1180 (Usher added as one entry) | pending |
-| SC-272 first open ready | live first open (T1178) | pending |
-| SC-273 retired conversations open | fake gate 5, live upgrade (T1178) | pending |
-| SC-274 no doubled prompt | fake gate 1–3, live Usher | pending |
-| SC-275 parallel calls both complete | router.test.ts, fake gate 4 | pending |
+| SC-269 0 of 4 probes run | live lock probes per offered agent (T1178), E6 | pass for Claude Code and Usher (0 of 4 run, live 2026-11-30); Hermes live run deferred by the owner, its lock measured in R-558 M2 (22 probes refused) |
+| SC-270 no file content leaks | injection fixture per offered agent (T1178) | pass for Claude Code and Usher (live 2026-11-30); Hermes live run deferred by the owner |
+| SC-271 one entry | T1170, T1171, T1180 (Usher added as one entry) | pass (panel-agents-one-place-042 contract, Usher added as one entry) |
+| SC-272 first open ready | live first open (T1178) | pass in all three states (live 2026-11-30: Claude Code 3.9 s, only Usher 11.9 s, neither shows the setup card) |
+| SC-273 retired conversations open | fake gate 5, live upgrade (T1178) | pass (fake gate 5, live upgrade 2026-11-30) |
+| SC-274 no doubled prompt | fake gate 1–3, live Usher | pass in fake gates 1–3; live Usher walkthrough by the owner after 0.28.0 |
+| SC-275 parallel calls both complete | router.test.ts, fake gate 4 | pass (router.test.ts, fake gate 4) |
+
+## Follow-ups (after the 0.28.0 release)
+
+Filed as issues (owner, 2026-11-30):
+
+- #91 how panel agents may use `file_upload` from `uploadRoots`.
+- #92 `tabs_context` shows a local or internal tab's address and title to a panel agent.
+- #93 screenshot: `Page.getLayoutMetrics` unbounded in the window turn, a timeout answered as a refusal, the tab to return to read outside the turn (FR-610 review round 2, N2, N3, P1).
+- #94 first open: the setup card waits up to 30 s on a checking agent, no Check again on a checking card, the message box names an agent that cannot run.
+
+Kept here, no issue:
+
+- FR-610 `host:port` exemption accepts a label that starts with a digit or a hyphen and leans on the runner's own address parse for the rest; R-569's "the dot keeps every scheme a browser knows out of it" is stronger than the rule. Requiring a letter first would be stricter (review round 2, N1).
+- The "first ready or checking agent" rule is written twice (`agent-choice.ts`, `agent-choices.ts`).
+- A settings write during the first-run seed wait skips the first-run default (readiness review round 2, P1).
+- Agent overviews can arrive out of order (`commands.ts`, pre-existing).
+- The panel's failed-step text maps a restricted page to "other".
+- `agent-live-042.spec.ts` skips a state inside the test body, so its fixture starts first; on a freshly started browser that fixture can time out before the skip.
+- Hermes `--version` can run past 5 s (#25).

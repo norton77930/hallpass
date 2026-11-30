@@ -29,7 +29,8 @@ describe("Hermes' one managed layer (R-558)", () => {
     expect(HERMES_MANAGED_CONFIG).toBe('platform_toolsets:\n  acp: ["no_mcp"]\n');
     const settings = hermesLaunchSettings("C:\\data");
     expect(settings.env).toEqual({ HERMES_MANAGED_DIR: hermesManagedDirectory("C:\\data") });
-    expect(settings.files).toEqual([{ path: join(hermesManagedDirectory("C:\\data"), "config.yaml"), text: HERMES_MANAGED_CONFIG }]);
+    // The layer is named under the data folder with that folder's own separator, on every platform.
+    expect(settings.files).toEqual([{ path: `${hermesManagedDirectory("C:\\data")}\\config.yaml`, text: HERMES_MANAGED_CONFIG }]);
     expect(launchSettings("hermes", "C:\\data")).toEqual(settings);
     expect(hermesManagedDirectory("C:\\data")).toMatch(/[\\/]agents[\\/]hermes[\\/]managed[\\/]browser-only$/u);
   });

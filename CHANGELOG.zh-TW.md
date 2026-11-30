@@ -3,6 +3,10 @@
 每一版 Hallpass 改了什麼,新的在上面。英文完整版見 [CHANGELOG.md](CHANGELOG.md);安裝包在 [releases](https://github.com/norton77930/hallpass/releases)。
 升級方式每一版都一樣(除非該節另有說明):重新安裝主機(zip 裡的 `install.ps1`,或從原始碼 `npm run agent-host:install`),再到 `chrome://extensions` 重新載入擴充功能。
 
+## 0.28.1 — 2026-11-30
+
+- Hallpass 的功能沒有改變。0.28.0 有一個測試在 Linux 和 macOS 上預期了錯誤的路徑分隔符號，已修正，各平台的發布檢查都會通過。0.28.0 審查後的後續事項見 #91-#94。
+
 ## 0.28.0 — 2026-11-30
 
 **側邊欄的 agent 現在只能使用瀏覽器。** 如果你在側邊欄用過 Codex 或 DeepSeek,請看第二點：它們改走 MCP。

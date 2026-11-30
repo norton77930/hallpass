@@ -5,6 +5,11 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.28.1 — 2026-11-30
+
+- No change to what Hallpass does. A test of 0.28.0 expected the wrong path separator on Linux and macOS;
+  it is fixed so the release checks pass on every platform. Follow-ups from the 0.28.0 review are #91-#94.
+
 ## 0.28.0 — 2026-11-30
 
 **Side-panel agents are now locked to the browser.** If you used Codex or DeepSeek in the side panel,
