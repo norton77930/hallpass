@@ -1,15 +1,19 @@
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationAgent } from "@hallpass/contracts";
-import { compareVersions, installedAdapterDirectory, isRetired, packagePin } from "../src/broker/agents.js";
+import { adapterDirectory, compareVersions, installPointerPath, installedAdapterDirectory, isRetired, packagePin } from "../src/broker/agents.js";
 import {
+  createListedTreesRemoval,
+  installAgent,
   prepareAgentsAtStart,
   removeEarlierVersions,
   removeListedTrees,
   removeTreeOneAtATime,
   type AgentFolderCleanupOptions,
+  type InstallPorts,
   type TreeFs,
 } from "../src/broker/install.js";
 
@@ -616,6 +620,29 @@ describe("#96 item 10: the start step removes no tree; it lists them, and the tr
       expect(await exists(late)).toBe(true);
     });
 
+    it.each([
+      ["a live broker's sidecar", brokerSidecar],
+      ["a conversation leased by a live broker", leasedConversation],
+    ])("asks again right before a listed 0.15.0 <version> folder goes: kept while %s appeared after the list, removed once none may run", async (_, otherBroker) => {
+      const earlierPlain = await plainInstall(EARLIER);
+      const dead = await leftover(`.install-${DEAD}-dea036`);
+      await install(PIN.version, "cur036");
+      const { pending } = await prepareAgentsAtStart(data, gone);
+      expect([...pending].sort()).toEqual([earlierPlain, dead].sort());
+      // Another browser's broker started between the list and the removal (minutes later, after the attach).
+      await otherBroker(OTHER_BROKER);
+
+      const removed = await removeListedTrees(data, pending, { isAlive: (pid) => pid === OTHER_BROKER, selfPid: SELF });
+
+      // The pid and pointer re-checks of an `.install-*` tree are unchanged: a dead broker's unnamed tree goes.
+      expect(removed).toEqual([dead]);
+      expect(await exists(earlierPlain)).toBe(true);
+
+      // That broker has ended: a later removal of the list takes the folder.
+      expect(await removeListedTrees(data, [earlierPlain], gone)).toEqual([earlierPlain]);
+      expect(await exists(earlierPlain)).toBe(false);
+    });
+
     it("skips a removal that throws and goes on with the rest; the next start lists it again", async () => {
       const held = await leftover(`.install-${DEAD}-hel035`);
       const free = await leftover(`.install-${DEAD}-fre035`);
@@ -745,5 +772,352 @@ describe("#96 item 10: a listed tree is removed one file-system operation at a t
 
     expect(await exists(tree)).toBe(false);
     expect(await readFile(join(outside, "keep.txt"), "utf8")).toBe("keep");
+  });
+});
+
+describe("#96: the walk's refusals are tried again after the delay; a link entry's mode is never changed", () => {
+  type Kind = "dir" | "file" | "link";
+  const RETRY = { attempts: 3, delayMs: 50 };
+
+  /**
+   * A tree that exists only here (`entries` relative to `top`), and the error codes some calls answer
+   * with first (`"<op>:<relative path>"`, the top folder being ""). Every call is recorded the same way.
+   */
+  function scriptedFs(entries: Record<string, Kind>, refusals: Record<string, string[]> = {}) {
+    const top = join(root, "scripted");
+    const kinds = new Map<string, Kind>([[top, "dir"]]);
+    for (const [relative, kind] of Object.entries(entries)) kinds.set(join(top, relative), kind);
+    const relativeOf = (path: string) => (path === top ? "" : path.slice(top.length + 1).replaceAll("\\", "/"));
+    const calls: string[] = [];
+    const queues = new Map(Object.entries(refusals).map(([key, codes]) => [key, [...codes]]));
+    const enter = (op: string, path: string) => {
+      const key = `${op}:${relativeOf(path)}`;
+      calls.push(key);
+      const code = queues.get(key)?.shift();
+      // A scripted ENOENT is an entry that vanished meanwhile (another broker removing the same tree).
+      if (code === "ENOENT") for (const known of [...kinds.keys()]) if (known === path || known.startsWith(`${path}${sep}`)) kinds.delete(known);
+      if (code !== undefined) throw Object.assign(new Error(`${code}: ${op} '${path}'`), { code });
+      if (op !== "chmod" && !kinds.has(path)) throw Object.assign(new Error(`ENOENT: ${op} '${path}'`), { code: "ENOENT" });
+    };
+    const children = (path: string) => [...kinds.keys()].filter((child) => child !== path && join(child, "..") === path);
+    const fs: TreeFs = {
+      lstat: async (path) => {
+        enter("lstat", path);
+        const kind = kinds.get(path)!;
+        return { isDirectory: () => kind === "dir", isFile: () => kind === "file" };
+      },
+      readdir: async (path) => {
+        enter("readdir", path);
+        return children(path).map((child) => {
+          const kind = kinds.get(child)!;
+          return { name: child.slice(path.length + 1), isDirectory: () => kind === "dir", isFile: () => kind === "file" };
+        });
+      },
+      unlink: async (path) => {
+        enter("unlink", path);
+        kinds.delete(path);
+      },
+      rmdir: async (path) => {
+        enter("rmdir", path);
+        if (children(path).length > 0) throw Object.assign(new Error(`ENOTEMPTY: rmdir '${path}'`), { code: "ENOTEMPTY" });
+        kinds.delete(path);
+      },
+      chmod: async (path) => {
+        enter("chmod", path);
+      },
+    };
+    return { top, fs, calls, times: (key: string) => calls.filter((call) => call === key).length, left: () => kinds.size };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Lets the walk run up to its next wait without moving the clock. */
+  const runUntilWaiting = () => vi.advanceTimersByTimeAsync(0);
+
+  it.each([
+    ["EBUSY on a file's unlink (held open)", "unlink:pkg/a.js", "EBUSY"],
+    ["ENOTEMPTY on a folder's rmdir (not empty yet)", "rmdir:pkg", "ENOTEMPTY"],
+  ])("%s is tried again only after the delay, then the tree goes", async (_, key, code) => {
+    const scripted = scriptedFs({ pkg: "dir", "pkg/a.js": "file" }, { [key]: [code] });
+
+    const walk = removeTreeOneAtATime(scripted.top, scripted.fs, RETRY);
+    await runUntilWaiting();
+    expect(scripted.times(key)).toBe(1);
+    await vi.advanceTimersByTimeAsync(RETRY.delayMs - 1);
+    expect(scripted.times(key)).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await walk;
+
+    expect(scripted.times(key)).toBe(2);
+    expect(scripted.left()).toBe(0);
+  });
+
+  it.each(["EPERM", "EACCES"])("%s on a regular file (read-only): its mode is changed, and it is tried again after the delay", async (code) => {
+    const scripted = scriptedFs({ "a.js": "file" }, { "unlink:a.js": [code] });
+
+    const walk = removeTreeOneAtATime(scripted.top, scripted.fs, RETRY);
+    await runUntilWaiting();
+    expect(scripted.calls).toContain("chmod:a.js");
+    // A file held open answers EPERM too: the mode change does not replace the wait.
+    expect(scripted.times("unlink:a.js")).toBe(1);
+    await vi.advanceTimersByTimeAsync(RETRY.delayMs);
+    await walk;
+
+    expect(scripted.times("unlink:a.js")).toBe(2);
+    expect(scripted.left()).toBe(0);
+  });
+
+  it.each(["EPERM", "EACCES"])("%s on a link entry (symbolic link or junction): no mode change - it would follow the link out of the tree", async (code) => {
+    const scripted = scriptedFs({ linked: "link" }, { "unlink:linked": [code] });
+
+    const walk = removeTreeOneAtATime(scripted.top, scripted.fs, RETRY);
+    await runUntilWaiting();
+    expect(scripted.times("unlink:linked")).toBe(1);
+    await vi.advanceTimersByTimeAsync(RETRY.delayMs);
+    await walk;
+
+    expect(scripted.calls.filter((call) => call.startsWith("chmod:"))).toEqual([]);
+    expect(scripted.times("unlink:linked")).toBe(2);
+    expect(scripted.left()).toBe(0);
+  });
+
+  it("a link given as the path itself is unlinked without a mode change too", async () => {
+    const scripted = scriptedFs({});
+    const link = join(scripted.top, "..", "scripted-link");
+    const fs: TreeFs = {
+      ...scripted.fs,
+      lstat: async () => ({ isDirectory: () => false, isFile: () => false }),
+      unlink: async (path) => {
+        scripted.calls.push(`unlink:${path === link ? "(link)" : path}`);
+        if (scripted.times("unlink:(link)") === 1) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      },
+    };
+
+    const walk = removeTreeOneAtATime(link, fs, RETRY);
+    await vi.advanceTimersByTimeAsync(RETRY.delayMs);
+    await walk;
+
+    expect(scripted.calls.filter((call) => call.startsWith("chmod:"))).toEqual([]);
+    expect(scripted.times("unlink:(link)")).toBe(2);
+  });
+
+  it("throws once the attempts are used up; a code that is not a refusal throws at once", async () => {
+    const held = scriptedFs({ "a.js": "file" }, { "unlink:a.js": ["EBUSY", "EBUSY", "EBUSY"] });
+    const outcome = removeTreeOneAtATime(held.top, held.fs, RETRY).then(
+      () => "removed",
+      (error: { code?: string }) => error.code,
+    );
+    await vi.advanceTimersByTimeAsync(RETRY.delayMs * RETRY.attempts);
+    expect(await outcome).toBe("EBUSY");
+    expect(held.times("unlink:a.js")).toBe(RETRY.attempts);
+
+    const odd = scriptedFs({ "a.js": "file" }, { "unlink:a.js": ["EINVAL"] });
+    await expect(removeTreeOneAtATime(odd.top, odd.fs, RETRY)).rejects.toMatchObject({ code: "EINVAL" });
+    expect(odd.times("unlink:a.js")).toBe(1);
+  });
+
+  it("ENOENT counts as done, without a wait: a file, a folder's listing and the path itself", async () => {
+    const scripted = scriptedFs({ "a.js": "file", pkg: "dir", "pkg/b.js": "file" }, { "unlink:a.js": ["ENOENT"], "readdir:pkg": ["ENOENT"] });
+
+    // No clock moves: a wait anywhere would leave the walk unfinished.
+    await removeTreeOneAtATime(scripted.top, scripted.fs, RETRY);
+    await removeTreeOneAtATime(join(root, "never-there"), scripted.fs, RETRY);
+
+    expect(scripted.times("unlink:a.js")).toBe(1);
+    expect(scripted.times("readdir:pkg")).toBe(1);
+    expect(scripted.left()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("#96 item 10: the broker's removal of the listed trees after the first relay attach (broker.ts onAttached)", () => {
+  /** Lets every queued promise callback run. */
+  const drain = () => new Promise((done) => setImmediate(done));
+
+  it("starts once across several attaches, and an attach returns before the removal settles", async () => {
+    const given: (readonly string[])[] = [];
+    const logs: string[] = [];
+    const onAttached = createListedTreesRemoval(
+      ["a", "b"],
+      (listed) => {
+        given.push(listed);
+        return new Promise<string[]>(() => {});
+      },
+      (code, detail) => logs.push(`${code} ${detail ?? ""}`),
+    );
+
+    // Each returns at once though the removal never finishes; a relay restart attaches again.
+    expect(onAttached()).toBeUndefined();
+    await drain();
+    onAttached();
+    onAttached();
+    await drain();
+
+    expect(given).toEqual([["a", "b"]]);
+    expect(logs).toEqual([]);
+  });
+
+  it.each([
+    [["a", "b"], ["broker.staging-cleaned 2"]],
+    [[], []],
+  ])("logs broker.staging-cleaned <n> only when it removed some (%j)", async (removed, expected) => {
+    const logs: string[] = [];
+    const onAttached = createListedTreesRemoval(
+      ["a", "b"],
+      async () => removed,
+      (code, detail) => logs.push(`${code} ${detail ?? ""}`),
+    );
+
+    onAttached();
+    await drain();
+
+    expect(logs).toEqual(expected);
+  });
+
+  it.each([
+    ["rejects", () => Promise.reject(new Error("EBUSY"))],
+    [
+      "throws as it is called",
+      () => {
+        throw new Error("EBUSY");
+      },
+    ],
+  ])("a removal that %s is swallowed: no log, and the attach goes on", async (_, remove) => {
+    const logs: string[] = [];
+    const onAttached = createListedTreesRemoval(["a"], remove, (code) => logs.push(code));
+
+    expect(() => onAttached()).not.toThrow();
+    await drain();
+
+    expect(logs).toEqual([]);
+  });
+});
+
+describe("#96: installAgent removes its own failed or losing tree, and a 0.15.0 folder that is not an install, with the one-at-a-time walk", () => {
+  const SHIPPED = resolve(dirname(fileURLToPath(import.meta.url)), "..", "agents");
+  type Run = InstallPorts["run"];
+  const npmExits =
+    (code: number, before?: (cwd: string) => Promise<void>): Run =>
+    async (_file, _args, options) => {
+      await before?.(options?.cwd ?? "");
+      return { code, stdout: "", stderr: code === 0 ? "" : "npm error code E500", timedOut: false };
+    };
+  /** What a finished `npm ci` leaves: the pinned package at the pinned version. */
+  const writePinned = async (tree: string) => {
+    const dir = join(tree, "node_modules", ...PIN.package.split("/"));
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "package.json"), JSON.stringify({ name: PIN.package, version: PIN.version }));
+  };
+  const portsWith = (run: Run, extra: Partial<InstallPorts> = {}): InstallPorts => ({
+    dataDir: data,
+    manifestsDir: SHIPPED,
+    nodePath: join(root, "no-node", "node.exe"),
+    randomSuffix: () => "own050",
+    run,
+    ...extra,
+  });
+  const ownTree = (suffix = "own050") => join(agentDir(), `.install-${process.pid}-${suffix}`);
+  /** A removal that never finishes (DeepSeek's 63 600 files), each path it was given recorded. */
+  const endless = () => {
+    const given: string[] = [];
+    return {
+      given,
+      removeTree: (path: string) => {
+        given.push(path);
+        return new Promise<void>(() => {});
+      },
+    };
+  };
+
+  it("a failed install answers without waiting for its tree's removal, which it started", async () => {
+    const removal = endless();
+
+    const work = installAgent(AGENT, portsWith(npmExits(1), { removeTree: removal.removeTree, removalWaitMs: 10 }));
+
+    expect(await settles(work)).toBe("settled");
+    expect(await work).toMatchObject({ ok: false, error: { code: "install-failed" } });
+    expect(removal.given).toEqual([ownTree()]);
+  });
+
+  it("a losing install (another broker's was in place first) gives its own tree to the removal, not the winner's", async () => {
+    const winner = await install(PIN.version, "win051");
+    // The winner is pointed at while this install's npm runs.
+    await rm(winner.pointer);
+    const removal = endless();
+
+    const result = await installAgent(
+      AGENT,
+      portsWith(
+        npmExits(0, async (cwd) => {
+          await writePinned(cwd);
+          await writeFile(winner.pointer, JSON.stringify({ folder: `.install-${INSTALLER}-win051` }));
+        }),
+        { removeTree: removal.removeTree, removalWaitMs: 10 },
+      ),
+    );
+
+    expect(result).toEqual({ ok: true, directory: winner.tree });
+    expect(removal.given).toEqual([ownTree()]);
+    expect(await installedAdapterDirectory(data, AGENT, (path) => readFile(path, "utf8"))).toBe(winner.tree);
+  });
+
+  it("a 0.15.0 folder of the pin that is not an install goes through the removal before the download", async () => {
+    const legacy = adapterDirectory(data, AGENT);
+    await mkdir(join(legacy, "node_modules"), { recursive: true });
+    await writeFile(join(legacy, "stale.txt"), "x");
+    const order: string[] = [];
+
+    const result = await installAgent(
+      AGENT,
+      portsWith(
+        npmExits(0, async (cwd) => {
+          order.push("npm");
+          await writePinned(cwd);
+        }),
+        {
+          removeTree: async (path) => {
+            order.push(path);
+            await removeTreeOneAtATime(path);
+          },
+        },
+      ),
+    );
+
+    expect(result).toEqual({ ok: true, directory: ownTree() });
+    expect(order).toEqual([legacy, "npm"]);
+    expect(await exists(legacy)).toBe(false);
+  });
+
+  it("an install right after a failure writes a new tree of its own; the failed one, still being removed, is never named", async () => {
+    const removal = endless();
+    // The suffix the install draws itself, not the fixed one of these tests.
+    const random = (run: Run): InstallPorts => {
+      const { randomSuffix: _fixed, ...rest } = portsWith(run, { removeTree: removal.removeTree, removalWaitMs: 10 });
+      return rest;
+    };
+    const failed = await installAgent(AGENT, random(npmExits(1)));
+    expect(failed.ok).toBe(false);
+    expect(removal.given).toHaveLength(1);
+    const half = removal.given[0]!;
+    expect(await exists(half)).toBe(true);
+
+    const retried = await installAgent(AGENT, random(npmExits(0, writePinned)));
+
+    expect(retried.ok).toBe(true);
+    if (!retried.ok) return;
+    expect(retried.directory).not.toBe(half);
+    expect(JSON.parse(await readFile(installPointerPath(data, AGENT), "utf8"))).toEqual({ folder: retried.directory.slice(agentDir().length + 1) });
+  });
+
+  it("with the walk it uses unless told otherwise, a small failed tree is gone by the answer", async () => {
+    const result = await installAgent(AGENT, portsWith(npmExits(1, writePinned)));
+
+    expect(result.ok).toBe(false);
+    expect(await list(agentDir())).toEqual([]);
   });
 });

@@ -502,3 +502,6 @@ side-panel-agent switch; with no session it shows the empty line and the setting
 - **2026-10-28 — busy machine** (#25): the background retry of a timed-out `--version` is bounded at 30 s
   instead of the launch bound; when it times out too, the entry carries `versionRetried` and the card says
   the computer may be busy and to press Check again in a moment. See R-374's third amendment.
+- **2026-12-01 — cancel's folder removal** (#96): a cancelled or failed download's folder is removed one
+  file-system call at a time, and the answer waits at most 2 s for it. A large folder is still being
+  removed in the background after the answer. See R-377's amendment.

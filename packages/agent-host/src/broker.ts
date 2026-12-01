@@ -22,7 +22,7 @@ import { createFolderActions, fileFolderList, folderListPath } from "./broker/fo
 import { conversationIndexPath, fileConversationIndex } from "./broker/index-store.js";
 import { agentModelsPath, fileModelStore } from "./broker/model-store.js";
 import { ConversationPool, spawnAgentProcess } from "./broker/conversation.js";
-import { installAgent, prepareAgentsAtStart, removeListedTrees, shippedManifestsDirectory } from "./broker/install.js";
+import { createListedTreesRemoval, installAgent, prepareAgentsAtStart, removeListedTrees, shippedManifestsDirectory } from "./broker/install.js";
 import { createKillOnCloseJob } from "./broker/job.js";
 import { installSkill, readSkillStates, type SkillEnvironment } from "./agent-skill.js";
 import { createBrokerLifetime } from "./broker/lifetime.js";
@@ -188,20 +188,8 @@ async function main(): Promise<void> {
   if (prepared.interrupted.length > 0) log("broker.install-interrupted", prepared.interrupted.join(","));
   if (prepared.earlier.length > 0) log("broker.earlier-removed", String(prepared.earlier.length));
   if (prepared.retired.length > 0) log("broker.retired-removed", String(prepared.retired.length));
-  let treesCleaned = false;
-  /**
-   * #96 item 10: once, after the first attach, in the background - the attach does not wait for it, and
-   * shutdown does not either (what an exit leaves half removed is an unnamed tree a later start lists).
-   */
-  const cleanListedTrees = (): void => {
-    if (treesCleaned) return;
-    treesCleaned = true;
-    void removeListedTrees(dataDir, prepared.pending)
-      .then((removed) => {
-        if (removed.length > 0) log("broker.staging-cleaned", String(removed.length));
-      })
-      .catch(() => undefined);
-  };
+  // #96 item 10: once, after the first attach, in the background (`createListedTreesRemoval`).
+  const cleanListedTrees = createListedTreesRemoval(prepared.pending, (listed) => removeListedTrees(dataDir, listed), log);
 
   let dial: RelayDial | undefined;
   const sessionId = `broker-${randomBytes(12).toString("hex")}`;

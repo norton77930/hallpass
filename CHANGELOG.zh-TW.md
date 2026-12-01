@@ -3,6 +3,11 @@
 每一版 Hallpass 改了什麼,新的在上面。英文完整版見 [CHANGELOG.md](CHANGELOG.md);安裝包在 [releases](https://github.com/norton77930/hallpass/releases)。
 升級方式每一版都一樣(除非該節另有說明):重新安裝主機(zip 裡的 `install.ps1`,或從原始碼 `npm run agent-host:install`),再到 `chrome://extensions` 重新載入擴充功能。
 
+## 0.28.6 — 2026-12-01
+
+- **刪除舊下載更安全**:舊下載裡有唯讀檔案時，遇到捷徑(連結)只刪捷徑本身，不再去改它指向的檔案;很舊的(0.15.0)下載資料夾，要刪的當下沒有其他開著 Hallpass 的瀏覽器才刪(#96)。
+- **下載失敗或取消後，刪資料夾不會卡住 Hallpass**:約 2 秒內就會回應;大的資料夾在背景繼續刪(#96)。
+
 ## 0.28.5 — 2026-12-01
 
 - **不再提供的 agent(Codex、DeepSeek)的下載會被刪除**:以前它們的下載會一直留在電腦上。現在跟舊版本一樣，只要沒有其他開著 Hallpass 的瀏覽器，就會刪掉(#96)。

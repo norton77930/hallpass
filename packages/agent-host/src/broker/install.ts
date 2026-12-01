@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { statSync, type Dirent } from "node:fs";
+import { statSync } from "node:fs";
 import { chmod, copyFile, link, lstat, mkdir, readFile, readdir, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { CONVERSATION_AGENTS, type ConversationAgent, type ConversationError } from "@hallpass/contracts";
@@ -50,7 +50,8 @@ import { conversationIndexPath } from "./index-store.js";
  * T572: every install writes its own folder, so two brokers (two browsers) installing at once never
  * touch each other's tree. The first to create the pointer wins; the other finds the pointer, removes
  * its own tree (never named, so nothing runs from it) and answers with the winner's. Any failure
- * removes the install's own folder (FR-300); a broker start lists what a crash of a broker left
+ * removes the install's own folder (FR-300; #96: one call at a time, the answer waiting for it at most
+ * `OWN_TREE_WAIT_MS` - `letOwnTreeGo`); a broker start lists what a crash of a broker left
  * behind and removes it after its relay attach (`prepareAgentsAtStart`, `removeListedTrees`) - never a
  * tree a pointer names, nor one whose broker is alive.
  *
@@ -220,7 +221,14 @@ export type InstallPorts = {
   readRetry?: ReadRetry;
   /** 024 R-376 addendum: how often the tree is counted (default `INSTALL_ESTIMATE_INTERVAL_MS`; injected in tests). */
   estimateIntervalMs?: number;
+  /** #96: removes a folder and everything in it (default `removeTreeOneAtATime`; injected in tests). */
+  removeTree?: (path: string) => Promise<void>;
+  /** #96: how long the answer waits for the install's own tree to go (default `OWN_TREE_WAIT_MS`; injected in tests). */
+  removalWaitMs?: number;
 };
+
+/** #96: the most a failed, cancelled or losing install's answer waits for the removal of its own tree. */
+export const OWN_TREE_WAIT_MS = 2_000;
 
 export type InstallResult = { ok: true; directory: string } | { ok: false; error: ConversationError };
 
@@ -238,12 +246,13 @@ const isFile = (path: string) =>
     () => false,
   );
 
-const removeTree = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+/** What `removeTreeOneAtATime` needs to know of an entry: a folder, a regular file, or neither (a link). */
+export type TreeEntryKind = { isDirectory(): boolean; isFile(): boolean };
 
 /** The file-system calls `removeTreeOneAtATime` makes (injected in tests). */
 export type TreeFs = {
-  lstat(path: string): Promise<{ isDirectory(): boolean }>;
-  readdir(path: string): Promise<Dirent[]>;
+  lstat(path: string): Promise<TreeEntryKind>;
+  readdir(path: string): Promise<(TreeEntryKind & { name: string })[]>;
   unlink(path: string): Promise<void>;
   rmdir(path: string): Promise<void>;
   chmod(path: string, mode: number): Promise<void>;
@@ -270,8 +279,10 @@ const TREE_RETRY: ReadRetry = { attempts: 5, delayMs: 100 };
  * Folders are walked, files and links unlinked one by one, then the folder is removed. A link - a
  * symbolic link or a junction - is removed as a link and never followed. What is not there any more
  * counts as removed (another broker may be removing the same tree); a call refused for a file held
- * open, a read-only file or a folder not yet empty is tried again a few times (a read-only file after
- * its mode is changed), and then fails: what is left is an unnamed leftover a later start lists again.
+ * open, a read-only file or a folder not yet empty is tried again a few times, each after the delay,
+ * and then fails: what is left is an unnamed leftover a later start lists again. Only a regular file
+ * refused (EPERM, EACCES) has its mode changed before the next try (a read-only file): `chmod` follows
+ * links, so a link's would change a file outside the tree - a link is only ever unlinked.
  */
 export async function removeTreeOneAtATime(path: string, fs: TreeFs = nodeTreeFs, retry: ReadRetry = TREE_RETRY): Promise<void> {
   const settle = async <T>(call: () => Promise<T>, onRefused?: () => Promise<void>): Promise<T | undefined> => {
@@ -282,16 +293,14 @@ export async function removeTreeOneAtATime(path: string, fs: TreeFs = nodeTreeFs
         const code = (error as { code?: unknown }).code;
         if (code === "ENOENT") return undefined;
         if (typeof code !== "string" || !TREE_RETRY_CODES.has(code) || attempt >= retry.attempts) throw error;
+        // #96: the mode change does not replace the wait - a file held open answers EPERM too.
         if (onRefused !== undefined && (code === "EPERM" || code === "EACCES")) await onRefused().catch(() => undefined);
-        else await new Promise((done) => setTimeout(done, retry.delayMs));
+        await new Promise((done) => setTimeout(done, retry.delayMs));
       }
     }
   };
-  const removeFile = (file: string) =>
-    settle(
-      () => fs.unlink(file),
-      () => fs.chmod(file, 0o666),
-    );
+  const removeFile = (file: string, kind: TreeEntryKind) =>
+    settle(() => fs.unlink(file), kind.isFile() ? () => fs.chmod(file, 0o666) : undefined);
   const removeFolder = async (folder: string): Promise<void> => {
     const entries = await settle(() => fs.readdir(folder));
     if (entries === undefined) return;
@@ -300,14 +309,14 @@ export async function removeTreeOneAtATime(path: string, fs: TreeFs = nodeTreeFs
       const child = paths.join(folder, entry.name);
       // A junction or a symbolic link to a folder is a link here, not a directory: unlinked, never followed.
       if (entry.isDirectory()) await removeFolder(child);
-      else await removeFile(child);
+      else await removeFile(child, entry);
     }
     await settle(() => fs.rmdir(folder));
   };
   const info = await settle(() => fs.lstat(path));
   if (info === undefined) return;
   if (info.isDirectory()) await removeFolder(path);
-  else await removeFile(path);
+  else await removeFile(path, info);
 }
 
 /**
@@ -354,6 +363,8 @@ export async function installAgent(
   const tree = joinUnder(agentDir, `${INSTALL_TREE_PREFIX}${process.pid}-${suffix}`);
   const read = ports.readText ?? readText;
   const retry = ports.readRetry ?? READ_RETRY;
+  // #96 item 10: one call at a time, so the broker's own reads go on meanwhile (no recursive `rm`).
+  const removeTree = ports.removeTree ?? ((path: string) => removeTreeOneAtATime(path));
   let keepTree = false;
   try {
     await mkdir(agentDir, { recursive: true });
@@ -371,7 +382,8 @@ export async function installAgent(
     }
     // A 0.15.0 `<version>` folder that is not a verified install is a leftover nothing launches from.
     // A pointer's tree that is not (damaged since) is left alone: the pointer is replaced below.
-    if (current === legacyDir) await removeTree(legacyDir);
+    // #96: removed before the download, as before - only when it is there, and one call at a time.
+    if (current === legacyDir && (await isPresent(legacyDir))) await removeTree(legacyDir);
 
     await mkdir(tree);
     for (const name of ["package.json", "package-lock.json"]) {
@@ -425,8 +437,32 @@ export async function installAgent(
     return failure(`The install failed: ${redactedTail(messageOf(error), 400)}`);
   } finally {
     // After any failure, or when another broker's install was in place first, this is the cleanup.
-    if (!keepTree) await removeTree(tree).catch(() => {});
+    if (!keepTree) await letOwnTreeGo(tree, removeTree, ports.removalWaitMs ?? OWN_TREE_WAIT_MS);
   }
+}
+
+const isPresent = (path: string) =>
+  lstat(path).then(
+    () => true,
+    () => false,
+  );
+
+/**
+ * #96: an install's own tree after a failure, a cancel or a lost race goes one call at a time. No
+ * pointer names it, so nothing launches from it while it goes. The answer waits for it at most
+ * `waitMs`: a tree npm barely began is gone before the answer, and DeepSeek's 63 600 files (minutes)
+ * go on in the background. A removal that fails (held open) is swallowed, and one the broker's exit
+ * cuts short leaves an unnamed `.install-<pid>-*` that a later start lists - its own pid included,
+ * since the list is made before that broker installs. An install right after draws a new random
+ * suffix, and its tree's `mkdir` is not recursive, so it never writes into this one.
+ */
+async function letOwnTreeGo(tree: string, remove: (path: string) => Promise<void>, waitMs: number): Promise<void> {
+  const removing = Promise.resolve()
+    .then(() => remove(tree))
+    .catch(() => undefined);
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([removing, new Promise<void>((done) => (timer = setTimeout(done, waitMs)))]);
+  clearTimeout(timer);
 }
 
 type Read = (path: string) => Promise<string>;
@@ -526,7 +562,8 @@ export async function prepareAgentsAtStart(dataDir: string, options: AgentFolder
  * creates after the list (its own `.install-<pid>-*`) is never one. Before each tree it is looked at
  * again, as `cleanStaging` always did: one whose owner pid is alive now and not this broker's is
  * skipped, and so is one a pointer of its agent names now - or every one of an agent whose pointers
- * cannot all be read (R-362, L1 and L3). A removal that throws (held open) is skipped and the rest go
+ * cannot all be read (R-362, L1 and L3) - and a 0.15.0 `<version>` folder while another broker may run
+ * (`anotherBrokerMayRun`). A removal that throws (held open) is skipped and the rest go
  * on; what is left of it is an unnamed leftover the next start lists again. Returns what it removed.
  */
 export async function removeListedTrees(dataDir: string, listed: readonly string[], options: AgentFolderCleanupOptions = {}): Promise<string[]> {
@@ -551,6 +588,10 @@ export async function removeListedTrees(dataDir: string, listed: readonly string
     }
     const named = await namedTrees(agentDir, read, retry);
     if (named === undefined || named.has(name.toLowerCase())) continue;
+    // #96: a 0.15.0 `<version>` folder has no pid in its name and no pointer names it; it was listed
+    // once no other broker could run it, minutes ago. Asked again here; a later start lists it again.
+    const versionFolder = !name.startsWith(STAGING_PREFIX) && !name.startsWith(INSTALL_TREE_PREFIX);
+    if (versionFolder && (await anotherBrokerMayRun(dataDir, isAlive, selfPid))) continue;
     try {
       await remove(path);
       removed.push(path);
@@ -559,6 +600,31 @@ export async function removeListedTrees(dataDir: string, listed: readonly string
     }
   }
   return removed;
+}
+
+/**
+ * #96 item 10: what the broker calls on each relay attach (`onAttached` in broker.ts). The first call
+ * starts the removal of the trees the start listed, in the background: the attach does not wait for
+ * it, and shutdown does not either (what an exit leaves half removed is an unnamed tree a later start
+ * lists). Every later call does nothing. A removal that fails is swallowed; `broker.staging-cleaned
+ * <n>` is logged when it removed any.
+ */
+export function createListedTreesRemoval(
+  pending: readonly string[],
+  remove: (listed: readonly string[]) => Promise<string[]>,
+  log: (code: string, detail?: string) => void,
+): () => void {
+  let started = false;
+  return () => {
+    if (started) return;
+    started = true;
+    void Promise.resolve()
+      .then(() => remove(pending))
+      .then((removed) => {
+        if (removed.length > 0) log("broker.staging-cleaned", String(removed.length));
+      })
+      .catch(() => undefined);
+  };
 }
 
 /** `.staging-<pid>-<random>` (0.15.0) and `.install-<pid>-<random>[.pointer]`: the pid of the broker whose install it is. */

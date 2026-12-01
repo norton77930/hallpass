@@ -886,7 +886,8 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
         return { outcome: { ok: true }, after: scheduleOverview };
       }
       case "ui.conversation.install-cancel": {
-        // 024 R-377: this broker's own download ends - npm's tree, its folder and the lock gone - before the answer.
+        // 024 R-377: this broker's own download ends - npm's tree and the lock gone - before the answer; its
+        // folder too, unless it is large: then it is still being removed in the background (#96).
         // Nothing running here (none, or another browser's): ok, nothing changes.
         const controller = cancels.get(command.payload.agent);
         if (controller === undefined) return { outcome: { ok: true } };

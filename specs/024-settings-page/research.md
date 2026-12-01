@@ -132,6 +132,12 @@ plan.md; the plan proceeds on the recommended answer and changes if the owner pi
   Needs a download. A new `ui.conversation.install-cancel` command carries the agent.
 - **Alternatives rejected**: a nested Job Object per install (more native code for the same effect);
   killing only `npm` (its children keep writing).
+- **Amendment (2026-12-01, #96)**: the `.install-*` folder is removed one file-system call at a time, so
+  the broker's other file reads are not held up; recursive `rm` of a 20,000-file tree held a small read
+  for up to 103 s. The answer waits at most 2 s for the removal. A large tree is still being removed in
+  the background after the lock is released and the answer is sent. No pointer names that tree, and
+  other brokers skip it while this broker's pid is alive. If the broker exits first, a later start
+  lists what is left.
 
 ## R-378 — "Interrupted" comes from a state file left by a broker that died (D-024-9)
 

@@ -5,6 +5,15 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.28.6 — 2026-12-01
+
+- **Removing old downloads is safer.** When a file in an old download is read-only, Hallpass now
+  leaves a shortcut (a link) as it is instead of changing the file the shortcut points to, and a
+  very old (0.15.0) download folder is removed only if no other browser with Hallpass is running
+  at that moment (#96).
+- **A failed or cancelled download no longer holds Hallpass up while its folder is removed.** The
+  answer comes within about 2 s; a large folder goes on being removed in the background (#96).
+
 ## 0.28.5 — 2026-12-01
 
 - **Agents no longer offered (Codex, DeepSeek) have their downloads removed.** They used to stay
