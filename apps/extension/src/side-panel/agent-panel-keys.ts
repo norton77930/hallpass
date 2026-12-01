@@ -506,6 +506,8 @@ export const AGENT_PANEL_KEYS: readonly string[] = [
   "conversation.agentMenu.notReady.version",
   // 042 US3, US4, FR-593, FR-599 - FR-601, FR-607: the setup card, the retired view and a failed step's reason.
   "conversation.setup.title",
+  "conversation.setup.chip",
+  "conversation.setup.composer",
   "conversation.setup.panel.title",
   "conversation.setup.panel.lead",
   "conversation.setup.mcp.title",

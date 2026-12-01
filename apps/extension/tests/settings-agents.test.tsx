@@ -266,6 +266,28 @@ describe("T757 the open card and Check again", () => {
     expect(send.mock.calls[0]?.[0]).toEqual({ type: "ui.conversation.check-agents", payload: { agent: "hermes" } });
     expect(await screen.findByText(ui("settings.notice.checked"))).toBeTruthy();
   });
+
+  // #94 item 2 (S5): a card that reads Checking is the one most likely to be stuck, and it offers the same button.
+  it("#94 a card that reads Checking offers Check again, which sends for that agent and answers with the same notice", async () => {
+    const slow = withAgent(prototypeAState(NOW), "claude-code", () => ({
+      agent: "claude-code",
+      availability: "checking",
+      versionTimedOut: true,
+    }));
+    for (const locale of ["en-US", "zh-TW"] as const) {
+      const send = okSend();
+      const { container, unmount } = renderSettings({ state: slow, send, appearance: { theme: "system", language: locale } });
+      send.mockClear();
+      const target = card(container, "claude-code");
+      expect(target.getAttribute("data-state")).toBe("checking");
+      if (disclosure(target).getAttribute("aria-expanded") !== "true") fireEvent.click(disclosure(target));
+      fireEvent.click(within(target).getByRole("button", { name: ui("settings.action.checkAgain", {}, locale) }));
+      expect(send.mock.calls[0]?.[0]).toEqual({ type: "ui.conversation.check-agents", payload: { agent: "claude-code" } });
+      expect(await screen.findByText(ui("settings.notice.checked", {}, locale))).toBeTruthy();
+      expect(target.querySelector('[data-fid="recheck-claude-code"]')).not.toBeNull();
+      unmount();
+    }
+  });
 });
 
 describe("T772 the Enabled switch, Make default and the default mark (FR-382, FR-383)", () => {

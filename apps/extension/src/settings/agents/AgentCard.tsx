@@ -447,6 +447,7 @@ function PrimaryAction(props: {
       </>
     );
   }
-  if (installedByOwner(agent) || kind === "notInstalled" || kind === "needsSignIn") return checkAgain;
+  // #94: a card still reading Checking offers it too - a check that is slow to answer is the one to ask again.
+  if (installedByOwner(agent) || kind === "notInstalled" || kind === "needsSignIn" || kind === "checking") return checkAgain;
   return null;
 }

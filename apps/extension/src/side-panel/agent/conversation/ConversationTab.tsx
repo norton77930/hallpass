@@ -740,12 +740,19 @@ function NewConversation(props: {
   // default is the owner's choice and is kept: while some agent is ready it keeps its own not-ready line,
   // and the card shows only when nothing offered is ready.
   const isReady = (id: ConversationAgent): boolean => props.agents.find((candidate) => candidate.agent === id)?.availability === "ready";
-  // Any offered agent (a first-open candidate, the chosen agent, or another one) still being checked is not
-  // reported yet: no card while it is - its not-ready line says why until the overview with its answer comes.
+  // #94: the card waits only for the agents whose answer decides it - the first-open candidates that are
+  // switched on, and the chosen agent when it is the owner's stored default and switched on. An agent that
+  // is not a candidate (Hermes) or is switched off may still be checking: it holds nothing back, and a
+  // not-ready line says why for the chosen agent once the card is not shown.
   const isChecking = (id: ConversationAgent): boolean => props.agents.find((candidate) => candidate.agent === id)?.availability === "checking";
-  const reported = props.agents.length > 0 && !offeredAgents().some(isChecking) && !isChecking(agent);
+  const decidingAgents = firstOpenAgents().filter((id) => props.enabled.includes(id));
+  if (props.defaultStored && props.enabled.includes(agent) && !decidingAgents.includes(agent)) decidingAgents.push(agent);
+  const reported = props.agents.length > 0 && !decidingAgents.some(isChecking);
   const noFirstOpenReady = reported && !firstOpenAgents().some(isReady);
   const setupNeeded = noFirstOpenReady && (!props.defaultStored || !offeredAgents().some(isReady));
+  // #94: the setup card is up - no agent can start, so the chip and the box name none (variant A); the chip
+  // still opens the agent menu, where a ready agent (Hermes) can be picked.
+  const setupShown = !props.asking && !reachable && !props.held && setupNeeded;
   // 022 FR-336: words or a ready attachment, and nothing still being prepared.
   const sendable = draftSendable(props.composerDraft) && reachable;
   const toggle = (which: "agent" | "folder" | "model") => setOpened((current) => (current === which ? undefined : which));
@@ -769,7 +776,7 @@ function NewConversation(props: {
         onCancel={props.onCancel}
       />
     );
-  } else if (!reachable && !props.held && setupNeeded) {
+  } else if (setupShown) {
     // 042 US3, FR-599: no panel agent can start - one card with both routes (panel agent with its next step; MCP).
     above = (
       <SetupCard
@@ -811,7 +818,7 @@ function NewConversation(props: {
     <section ref={section} className="agent-page agent-conversation-new" data-conversation="new" inert={props.header.drawerOpen}>
       <ConversationHeader
         {...props.header}
-        details={{ title: t("conversation.new"), agentName: name, folder: folderText, ...(folderPath === undefined ? {} : { folderPath }) }}
+        details={{ title: t("conversation.new"), agentName: setupShown ? t("conversation.setup.chip") : name, folder: folderText, ...(folderPath === undefined ? {} : { folderPath }) }}
       />
       {props.notice}
       {props.error === undefined ? null : (
@@ -834,11 +841,12 @@ function NewConversation(props: {
       )}
       <Composer
         t={t}
-        label={t("conversation.composer.label").replace("{agent}", () => name)}
+        label={setupShown ? t("conversation.setup.composer") : t("conversation.composer.label").replace("{agent}", () => name)}
         draft={props.draft}
         onDraft={props.onDraft}
         sendable={sendable}
         readOnly={holding}
+        {...(setupShown ? { disabled: true, placeholder: t("conversation.setup.composer") } : {})}
         autoFocus
         onSend={props.onSend}
         above={above}
@@ -856,8 +864,8 @@ function NewConversation(props: {
             <Chip
               kind="agent"
               ref={agentChip}
-              label={t("conversation.chip.agent").replace("{agent}", () => name)}
-              text={name}
+              label={t("conversation.chip.agent").replace("{agent}", () => (setupShown ? t("conversation.setup.chip") : name))}
+              text={setupShown ? t("conversation.setup.chip") : name}
               popup="menu"
               expanded={opened === "agent"}
               controls={ids.agent}

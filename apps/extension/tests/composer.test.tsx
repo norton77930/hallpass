@@ -120,15 +120,16 @@ describe("T587 the composer comes first", () => {
     expect(isAbove(box(), row!)).toBe(true);
   });
 
-  it("does not start on a ready Hermes when the owner chose no default: Claude Code is on the chip and the setup card shows (scenario 2, 042 FR-599)", async () => {
+  it("does not start on a ready Hermes when the owner chose no default: the setup card shows and the chip asks to choose an agent (scenario 2, 042 FR-599, #94)", async () => {
     await open({ ...CONVERSATION_READY, agents: [{ agent: "claude-code", availability: "needs-install" }, { agent: "hermes", availability: "ready" }] });
-    expect(agentChip().textContent).toContain("Claude Code");
+    expect(agentChip().textContent).toBe(ui("conversation.setup.chip"));
     expect(document.querySelector("[data-setup=no-agent]")).not.toBeNull();
   });
 
-  it("falls back to the first supported agent when none is ready", async () => {
+  it("starts on the first supported agent when none is ready, but while the setup card shows the chip names none (#94)", async () => {
     await open({ ...CONVERSATION_READY, agents: [{ agent: "claude-code", availability: "needs-install" }, { agent: "hermes", availability: "missing" }] });
-    expect(agentChip().textContent).toContain("Claude Code");
+    expect(document.querySelector("[data-setup=no-agent]")).not.toBeNull();
+    expect(agentChip().textContent).toBe(ui("conversation.setup.chip"));
   });
 
   it("does not remember the agent last used: a stored value changes nothing (024 R-380)", async () => {
@@ -333,9 +334,9 @@ describe("T588 the agent menu (scenario 4, FR-313)", () => {
     expect(reasons("usher")).toBe(ui("conversation.agentMenu.notReady.signIn").replace("{agent}", "Usher"));
     expect(reasons("hermes")).toBe(ui("conversation.agentMenu.notReady.missing").replace("{agent}", "Hermes"));
 
-    // None can be chosen: the chip stays where it was, and nothing can be sent.
+    // None can be chosen: the chip stays where it was (the setup card shows, so it asks to choose), and nothing can be sent.
     fireEvent.click(items[1]!);
-    expect(agentChip().textContent).toContain("Claude Code");
+    expect(agentChip().textContent).toBe(ui("conversation.setup.chip"));
     type("hello");
     expect(sendButton().disabled).toBe(true);
     expect(commandsSent(port)).toEqual([]);

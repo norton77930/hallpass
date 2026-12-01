@@ -22,6 +22,8 @@ const state = (agents: ConversationAgentAvailability[]): ConversationPanelState 
   choices: { enabled: { "claude-code": true, usher: false, codex: false, hermes: true, deepseek: false }, default: null },
 });
 const card = () => document.querySelector<HTMLElement>("[data-setup=no-agent]");
+const agentChip = () => document.querySelector<HTMLButtonElement>("button[data-chip=agent]")!;
+const box = () => document.querySelector<HTMLTextAreaElement>(".agent-conversation-composer textarea")!;
 
 describe("T1162 the setup card", () => {
   let port: FakeAgentPort;
@@ -86,7 +88,7 @@ describe("T1162 the setup card", () => {
     // The card lists what still needs setup; a ready agent is not said to be "not ready yet".
     expect(card()!.querySelector("li[data-agent=hermes]")).toBeNull();
     expect(card()!.querySelector("li[data-agent=claude-code]")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^Agent: Claude Code/ }));
+    fireEvent.click(agentChip());
     const hermes = within(screen.getByRole("menu")).getByRole("menuitemradio", { name: /Hermes/ });
     expect(hermes.hasAttribute("disabled")).toBe(false);
 
@@ -100,7 +102,7 @@ describe("T1162 the setup card", () => {
   it("keeps the agent picked in the panel for the next new conversation while no default is stored (FR-599: a later choice is kept)", async () => {
     await open([{ agent: "claude-code", availability: "needs-sign-in" }, { agent: "hermes", availability: "ready" }]);
 
-    fireEvent.click(screen.getByRole("button", { name: /^Agent: Claude Code/ }));
+    fireEvent.click(agentChip());
     fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitemradio", { name: /Hermes/ }));
     fireEvent.change(document.querySelector<HTMLTextAreaElement>(".agent-conversation-composer textarea")!, { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: ui("conversation.composer.send") }));
@@ -174,7 +176,7 @@ describe("T1162 the setup card", () => {
     expect(card()).toBeNull();
   });
 
-  it("a stored default with the setup needed shows no setup card while another offered agent is still being checked (I1)", async () => {
+  it("#94 S6 a stored default with the setup needed shows the card even while Hermes, which is not a first-open candidate, is still being checked", async () => {
     renderShell("en-US");
     project(
       port,
@@ -185,8 +187,49 @@ describe("T1162 the setup card", () => {
     );
     await settle();
 
+    expect(card()).not.toBeNull();
+    expect(document.querySelector("[data-setup=not-ready]")).toBeNull();
+  });
+
+  it("#94 S6 with no default the card shows once Claude Code and Usher have reported, whatever Hermes is doing", async () => {
+    renderShell("en-US");
+    project(
+      port,
+      withConversation({
+        ...state([{ agent: "claude-code", availability: "missing" }, { agent: "usher", availability: "needs-install" }, { agent: "hermes", availability: "checking" }]),
+        choices: { enabled: { "claude-code": true, usher: true, codex: false, hermes: true, deepseek: false }, default: null },
+      }),
+    );
+    await settle();
+
+    expect(card()).not.toBeNull();
+  });
+
+  it("#94 S6 an agent switched off and still being checked does not hold the card back", async () => {
+    renderShell("en-US");
+    // Usher is off in this fixture (state()): its check has not answered, and nobody is waiting for it.
+    project(port, withConversation(state([{ agent: "claude-code", availability: "missing" }, { agent: "usher", availability: "checking" }, { agent: "hermes", availability: "missing" }])));
+    await settle();
+
+    expect(card()).not.toBeNull();
+  });
+
+  it("#94 S6 it still waits while Claude Code is being checked, and for a stored default that is switched on", async () => {
+    renderShell("en-US");
+    project(port, withConversation(state([{ agent: "claude-code", availability: "checking" }, { agent: "hermes", availability: "missing" }])));
+    await settle();
     expect(card()).toBeNull();
-    expect(document.querySelector("[data-setup=not-ready]")).not.toBeNull();
+
+    // The owner's default is Hermes (on) and its check has not answered: the card waits for the chosen agent.
+    project(
+      port,
+      withConversation({
+        ...state([{ agent: "claude-code", availability: "missing" }, { agent: "hermes", availability: "checking" }]),
+        choices: { enabled: { "claude-code": true, usher: false, codex: false, hermes: true, deepseek: false }, default: "hermes" },
+      }),
+    );
+    await settle();
+    expect(card()).toBeNull();
   });
 
   it("first run (no default): Claude Code missing and Usher checking shows the not-ready line, then the chip moves to Usher once it is ready", async () => {
@@ -215,5 +258,72 @@ describe("T1162 the setup card", () => {
     await open([{ agent: "claude-code", availability: "missing" }, { agent: "hermes", availability: "missing" }, { agent: "codex", availability: "ready" }]);
 
     expect(card()).not.toBeNull();
+  });
+
+  describe("#94 item 3 - while the setup card shows, the composer names no agent that cannot run", () => {
+    const waiting: ConversationAgentAvailability[] = [{ agent: "claude-code", availability: "needs-sign-in" }, { agent: "hermes", availability: "ready" }];
+
+    it.each([
+      ["en-US", "Choose an agent", "No agent can start yet"],
+      ["zh-TW", "選擇代理程式", "還沒有可用的代理程式"],
+    ] as const)("%s: the chip reads %s, and the box is disabled reading %s", async (locale, chipText, boxText) => {
+      await open(waiting, locale);
+
+      expect(card()).not.toBeNull();
+      expect(agentChip().textContent).toBe(chipText);
+      expect(agentChip().getAttribute("aria-label")).not.toMatch(/Claude Code|Hermes/);
+      expect(box().disabled).toBe(true);
+      expect(box().placeholder).toBe(boxText);
+      expect(box().getAttribute("aria-label")).not.toMatch(/Claude Code|Hermes/);
+    });
+
+    it.each([
+      ["en-US", "Choose an agent"],
+      ["zh-TW", "選擇代理程式"],
+    ] as const)("%s: the header subtitle reads %s, not an agent that cannot run, and names the agent again once one is picked", async (locale, chipText) => {
+      await open(waiting, locale);
+
+      const subtitle = () => document.querySelector(".agent-conversation-subtitle")?.textContent ?? "";
+      expect(card()).not.toBeNull();
+      expect(subtitle()).toMatch(new RegExp(`^${chipText} · `));
+      expect(subtitle()).not.toMatch(/Claude Code|Hermes/);
+
+      fireEvent.click(agentChip());
+      fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitemradio", { name: /Hermes/ }));
+      await settle();
+      expect(subtitle()).toMatch(/^Hermes · /);
+    });
+
+    it("the chip still opens the agent menu, where a ready Hermes can be picked; picking it makes the box usable and names Hermes", async () => {
+      await open(waiting);
+
+      fireEvent.click(agentChip());
+      expect(within(screen.getByRole("menu")).getByRole("menuitemradio", { name: /Hermes/ }).hasAttribute("disabled")).toBe(false);
+      fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitemradio", { name: /Hermes/ }));
+      await settle();
+
+      expect(card()).toBeNull();
+      expect(agentChip().textContent).toBe("Hermes");
+      expect(box().disabled).toBe(false);
+      expect(box().placeholder).toBe("Message to Hermes");
+    });
+
+    it("with an agent ready the chip and the box are as they were", async () => {
+      await open([{ agent: "claude-code", availability: "ready" }, { agent: "hermes", availability: "missing" }]);
+
+      expect(agentChip().textContent).toBe("Claude Code");
+      expect(box().disabled).toBe(false);
+      expect(box().placeholder).toBe("Message to Claude Code");
+    });
+
+    it("a stored default that is not ready (another agent ready) keeps its own not-ready line and its name", async () => {
+      renderShell("en-US");
+      project(port, withConversation({ ...state(waiting), choices: { enabled: { "claude-code": true, usher: false, codex: false, hermes: true, deepseek: false }, default: "claude-code" } }));
+      await settle();
+
+      expect(card()).toBeNull();
+      expect(agentChip().textContent).toBe("Claude Code");
+      expect(box().placeholder).toBe("Message to Claude Code");
+    });
   });
 });

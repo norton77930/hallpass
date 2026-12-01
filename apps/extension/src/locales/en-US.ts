@@ -1107,6 +1107,9 @@ export const messages = {
   // 042: neutral, per-entry words (the agent's own name and notes come from its entry).
   "conversation.agentMenu.notReady.signIn": "{agent} is installed but not signed in yet.",
   "conversation.setup.title": "Get an agent ready",
+  // #94: while the setup card shows, the composer names no agent that cannot run.
+  "conversation.setup.chip": "Choose an agent",
+  "conversation.setup.composer": "No agent can start yet",
   "conversation.setup.panel.title": "Use an agent in this panel",
   "conversation.setup.panel.lead": "None of these is ready yet:",
   "conversation.setup.mcp.title": "Or use an agent from a terminal",

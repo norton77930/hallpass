@@ -1025,6 +1025,9 @@ export const messages: Record<MessageKey, string> = {
   // 042: neutral, per-entry words (the agent's own name and notes come from its entry).
   "conversation.agentMenu.notReady.signIn": "{agent} 已安裝，但還沒有登入。",
   "conversation.setup.title": "先準備好一個代理程式",
+  // #94: while the setup card shows, the composer names no agent that cannot run.
+  "conversation.setup.chip": "選擇代理程式",
+  "conversation.setup.composer": "還沒有可用的代理程式",
   "conversation.setup.panel.title": "在這個面板使用代理程式",
   "conversation.setup.panel.lead": "下列代理程式都還不能使用：",
   "conversation.setup.mcp.title": "或從終端機使用代理程式",

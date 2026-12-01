@@ -53,7 +53,7 @@ Filed as issues (owner, 2026-11-30):
 - #91 how panel agents may use `file_upload` from `uploadRoots`.
 - #92 `tabs_context` shows a local or internal tab's address and title to a panel agent.
 - #93 screenshot: `Page.getLayoutMetrics` unbounded in the window turn, a timeout answered as a refusal, the tab to return to read outside the turn (FR-610 review round 2, N2, N3, P1).
-- #94 first open: the setup card waits up to 30 s on a checking agent, no Check again on a checking card, the message box names an agent that cannot run.
+- #94 first open: the setup card waits up to 30 s on a checking agent, no Check again on a checking card, the message box names an agent that cannot run. Fixed in 0.28.7: the card waits only for the first-open candidates that are switched on (and the stored default when it is on), a checking card offers Check again, and while the card shows the agent chip and the header read "Choose an agent" and the message box is disabled ("No agent can start yet").
 
 Kept here, no issue:
 

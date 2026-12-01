@@ -5,6 +5,16 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.28.7 — 2026-12-01
+
+- **The setup card appears sooner.** When no agent is ready on first open, the side panel now
+  waits only for Claude Code and Usher to answer their check, not for Hermes or an agent you
+  switched off (#94).
+- **While the setup card shows, the panel no longer names an agent that cannot run.** The agent
+  chip and the conversation header read "Choose an agent" (the chip still opens the agent list),
+  and the message box is off and reads "No agent can start yet" (#94).
+- **An agent stuck on "Checking" in the settings page offers Check again** (#94).
+
 ## 0.28.6 — 2026-12-01
 
 - **Removing old downloads is safer.** When a file in an old download is read-only, Hallpass now
