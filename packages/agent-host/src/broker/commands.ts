@@ -18,20 +18,15 @@ import {
   type ConversationLinkCommand,
   type ConversationEventPayload,
 } from "@hallpass/contracts";
-import { writeLaunchFiles } from "./agent-launch-settings.js";
 import type { ConversationListNotice } from "./index-store.js";
 import { isProcessAlive, writeHostFileAtomically } from "../bridge-link.js";
 import { isWindowsDeviceName } from "../host-paths.js";
 import {
   SIGN_IN_CHECK_BOUND_MS,
-  VERSION_RETRY_BOUND_MS,
   adapterLaunchSpec,
   agentAvailability,
   describeAgent,
   isRetired,
-  launchSettings,
-  hooksUnmet,
-  lockUnmet,
   type AdapterLaunchSpec,
   type AgentPorts,
   type ReadinessAttempt,
@@ -147,13 +142,10 @@ export type AgentLauncher = {
 };
 
 /**
- * Discovery (R-315) turned into a launch: the installed adapter with the owner's CLI, Hermes' own
- * program, or a fetched package, each in its one launch shape - or the reason there is none:
- * `agent-retired` (R-554, before anything is looked up), `agent-missing`, `agent-version` (a version
- * Hallpass cannot use), `install-needed`, `sign-in-needed` (R-559). `testAgent` replaces discovery
- * with one fixed command for every agent; the broker passes it only under `HALLPASS_TEST_MODE=1`
- * (`broker.ts`). The agent's launch settings still apply on top of it (Hermes' managed layer is
- * written and named), so a test sees what a real launch would hand the agent.
+ * The fetched package (Usher) in its one launch shape - or the reason there is none: `agent-retired`
+ * (R-554, 044 R-590: before anything is looked up), `install-needed`, `sign-in-needed` (R-559).
+ * `testAgent` replaces the launch with one fixed command for every offered agent; the broker passes it
+ * only under `HALLPASS_TEST_MODE=1` (`broker.ts`).
  */
 export function createAgentLauncher(options: { ports: AgentPorts; testAgent?: AdapterLaunchSpec }): AgentLauncher {
   const { ports, testAgent } = options;
@@ -166,37 +158,19 @@ export function createAgentLauncher(options: { ports: AgentPorts; testAgent?: Ad
       if (isRetired(agent)) {
         return retiredAgent();
       }
-      // 042 R-558: a lock the host cannot apply refuses the launch - for the test agent too.
-      const unlocked = lockUnmet(agent);
-      if (unlocked !== undefined) return failure("broker-unavailable", unlocked);
-      // T1177 F4: an installed entry without its host hooks is not started with Hermes' rules.
-      const unhooked = hooksUnmet(agent);
-      if (unhooked !== undefined) return failure("broker-unavailable", unhooked);
       const description = describeAgent(agent);
       const label = description.label;
       const tested = description.tested;
-      if (testAgent !== undefined) {
-        const settings = launchSettings(agent, ports.dataDir);
-        try {
-          await writeLaunchFiles(settings.files, ports.fs);
-        } catch (error) {
-          return failure("broker-unavailable", `Hallpass could not prepare ${label}'s settings: ${error instanceof Error ? error.message : ""}`);
-        }
-        const spec = Object.keys(settings.env).length === 0 ? testAgent : { ...testAgent, env: { ...testAgent.env, ...settings.env } };
-        return { ok: true, spec, versions: { agent, tested, found: "0.0.0-test" } };
-      }
+      if (testAgent !== undefined) return { ok: true, spec: testAgent, versions: { agent, tested, found: "0.0.0-test" } };
       const status = await agentAvailability(agent, ports);
       const { availability, version, detail } = status.availability;
       switch (availability) {
         case "missing":
-          return failure("agent-missing", `${label} was not found on this computer. Install it, sign in once, then try again.`);
+          return failure("agent-missing", `${label} was not found on this computer.`);
         case "version-problem":
           return failure("agent-version", detail ?? `${label} was found, but its version could not be read (tested with ${tested}).`);
         case "needs-install":
-          return failure(
-            "install-needed",
-            description.kind === "fetched" ? `${label} has not been downloaded yet.` : `The ${label} connector has not been downloaded yet.`,
-          );
+          return failure("install-needed", `${label} has not been downloaded yet.`);
         case "needs-sign-in":
           return failure("sign-in-needed", detail ?? description.signIn.nextStep["en-US"]);
         case "checking":
@@ -206,15 +180,11 @@ export function createAgentLauncher(options: { ports: AgentPorts; testAgent?: Ad
           break;
       }
       try {
-        const spec = await adapterLaunchSpec(agent, status.cliPath, ports);
+        const spec = await adapterLaunchSpec(agent, ports);
         return { ok: true, spec, versions: { agent, tested, ...(version === undefined ? {} : { found: version }) } };
       } catch (error) {
         const reason = error instanceof Error ? error.message : "";
-        // Hermes downloads nothing: what can fail here is writing its managed settings layer.
-        if (description.kind === "installed") {
-          return failure("broker-unavailable", `Hallpass could not prepare ${label}'s settings: ${reason}`);
-        }
-        return failure("install-needed", `The ${label} connector needs to be downloaded again: ${reason}`);
+        return failure("install-needed", `${label} needs to be downloaded again: ${reason}`);
       }
     },
   };
@@ -263,8 +233,8 @@ export type CommandHandlerOptions = {
   /**
    * 024 R-374: the settings page's readiness check (`checkAgentReadiness`, 5 s per command). When
    * given, it is what the overview's agents come from; `availability` stays the launch's own check.
-   * A result with `versionTimedOut` is checked once more in the background with `attempt` (the
-   * launch bound, and a signal that ends it when a newer check or the shutdown comes first).
+   * A result with `signInTimedOut` is checked once more in the background with `attempt` (the
+   * sign-in check's bound, and a signal that ends it when a newer check or the shutdown comes first).
    */
   checkAgent?: (agent: ConversationAgent, attempt?: ReadinessAttempt) => Promise<ReadinessResult>;
   /**
@@ -303,8 +273,8 @@ export type AgentSkillPort = {
   ) => Promise<{ ok: true; written: boolean } | { ok: false; code: "skill-changed" | "skill-write-failed"; detail: string }>;
 };
 
-/** 024 R-374: one agent's readiness, and whether its found program's `--version` (or, 042, its sign-in check) timed out. */
-export type ReadinessResult = { availability: ConversationAgentAvailability; versionTimedOut?: boolean; signInTimedOut?: boolean };
+/** 024 R-374: one agent's readiness, and whether its sign-in check (042) timed out. */
+export type ReadinessResult = { availability: ConversationAgentAvailability; signInTimedOut?: boolean };
 
 export type SharedStateOptions = {
   /** `%LOCALAPPDATA%\hallpass`. */
@@ -385,8 +355,8 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
   const startedChecks = new Map<ConversationAgent, number>();
   const heldChecks = new Map<ConversationAgent, number>();
   /**
-   * The background retry of each agent whose found program did not answer `--version` in time, or
-   * whose sign-in check did not (042): its stop, its check, and the first check's answer.
+   * The background retry of each agent whose sign-in check did not answer in time (042): its stop,
+   * its check, and the first check's answer.
    */
   const retries = new Map<ConversationAgent, { controller: AbortController; generation: number; settled: ConversationAgentAvailability }>();
   let checksStopped = false;
@@ -428,16 +398,12 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
       const generation = generations[at] ?? 0;
       const result = fresh[at];
       if (result === undefined || generation <= (heldChecks.get(agent) ?? 0)) return;
-      // The overview names a timed-out answer, so the page does not read it as "no version number".
-      const settled = result.versionTimedOut === true ? { ...result.availability, versionTimedOut: true } : result.availability;
-      const timedOut = result.versionTimedOut === true || result.signInTimedOut === true;
-      if (timedOut && !checksStopped) {
+      const settled = result.availability;
+      if (result.signInTimedOut === true && !checksStopped) {
         // A command that ran out of time is no answer yet: `checking` until the retry has one - or,
         // when a newer check is already under way, until that check answers (it retries if it must).
         hold(agent, generation, checking(settled));
-        if (generation === startedChecks.get(agent)) {
-          retryCheck(agent, generation, result.signInTimedOut === true ? SIGN_IN_CHECK_BOUND_MS : VERSION_RETRY_BOUND_MS, settled);
-        }
+        if (generation === startedChecks.get(agent)) retryCheck(agent, generation, SIGN_IN_CHECK_BOUND_MS, settled);
       } else {
         hold(agent, generation, settled);
       }
@@ -458,16 +424,12 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
   };
 
   /**
-   * 024 R-374: a found program whose `--version` did not answer within 5 s (a slow `hermes --version`
-   * takes 6-11 s, T794) is checked once more, in the background, at VERSION_RETRY_BOUND_MS (#25: 30 s;
-   * a busy machine's outlived the launch bound); 042 R-559: likewise a sign-in check that did not
-   * answer within 5 s (Usher 0.1.0's `status --json` took 10.4 s cold; 0.3.0's about 1.4-2.7 s), at SIGN_IN_CHECK_BOUND_MS. Until
-   * it ends the overview holds the agent as `checking`; its answer replaces that only while its check is
-   * still the agent's newest: with an answer, or (#25) timed out again - a `--version` marked
-   * `versionRetried` with the retry's bound in its reason, so the page says the computer may be busy and
-   * to check again; a sign-in check, Needs sign-in "could not check". Still no version, or the retry
-   * failed or was stopped, the first answer (`settled`) stands. Nothing retries after it: Check again
-   * starts a new check. A newer check or `stopChecks` aborts it, which ends its tree.
+   * 024 R-374 / 042 R-559: a sign-in check that did not answer within 5 s (Usher 0.1.0's `status --json`
+   * took 10.4 s cold; 0.3.0's about 1.4-2.7 s) is checked once more, in the background, at
+   * SIGN_IN_CHECK_BOUND_MS. Until it ends the overview holds the agent as `checking`; its answer replaces
+   * that only while its check is still the agent's newest - timed out again, Needs sign-in "could not
+   * check". The retry failed or was stopped, the first answer (`settled`) stands. Nothing retries after
+   * it: Check again starts a new check. A newer check or `stopChecks` aborts it, which ends its tree.
    */
   const retryCheck = (agent: ConversationAgent, generation: number, boundMs: number, settled: ConversationAgentAvailability): void => {
     const controller = new AbortController();
@@ -480,11 +442,7 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
     void check(agent, { boundMs, signal: controller.signal })
       .then(
         (result) => {
-          const next = result.availability;
-          if (!current()) return;
-          if (result.versionTimedOut === true) return answer({ ...next, versionTimedOut: true, versionRetried: true });
-          if (next.availability === "version-problem" && next.version === undefined) return answer(settled);
-          answer(next);
+          if (current()) answer(result.availability);
         },
         () => {
           log("broker.agent-recheck-failed", agent);
@@ -838,9 +796,8 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
       case "ui.conversation.open": {
         const { conversationId } = command.payload;
         const opened = await pool.open(conversationId, consentGate);
-        // 042 R-554: a retired agent's conversation is refused `agent-retired` but still read: its pages follow.
-        const readable = opened.ok || opened.error.code === "agent-retired";
-        return { outcome: opened, ...(readable ? { after: () => sendPages(conversationId) } : {}) };
+        // 044: a refusal (`agent-retired` included - there is no retired view) has no pages to follow.
+        return { outcome: opened, ...(opened.ok ? { after: () => sendPages(conversationId) } : {}) };
       }
       case "ui.conversation.remove":
         return { outcome: await pool.remove(command.payload.conversationId), after: scheduleOverview };
@@ -874,6 +831,8 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
       case "ui.conversation.check-agents": {
         // 024 R-374: the page asks on connect and on Check again; the shared files are watched from now
         // until SHARED_STATE_WATCH_IDLE_MS passes with no check-agents and nothing running here (R-375).
+        // 044 R-590: a retired agent is never checked - an older panel may still name one.
+        if (command.payload.agent !== undefined && isRetired(command.payload.agent)) return { outcome: retiredAgent() };
         startWatching();
         await refreshAgents(command.payload.agent);
         return { outcome: { ok: true }, after: scheduleOverview };
@@ -899,6 +858,8 @@ export function createCommandHandler(options: CommandHandlerOptions): CommandHan
         // 024 R-379: an agent process starts, so the consent applies as to a start (FR-299). The answer
         // comes at once; the result reaches the page in the overview (`testing`, then `lastTest`).
         if (options.tests === undefined) return { outcome: failure("broker-unavailable", "Hallpass cannot test agents here.") };
+        // 044 R-590: a retired agent is never started, a Test's copy included.
+        if (isRetired(command.payload.agent)) return { outcome: retiredAgent() };
         if ((await consent.read()) !== "granted") return { outcome: needsConsent() };
         options.tests.start(command.payload.agent, scheduleOverview);
         return { outcome: { ok: true }, after: scheduleOverview };

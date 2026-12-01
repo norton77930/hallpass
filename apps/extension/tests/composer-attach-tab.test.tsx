@@ -168,7 +168,7 @@ describe("022 US2/US3 the tab entries of the + menu", () => {
     fireEvent.click(plus());
     const shot = entry("conversation.attach.screenshot");
     expect(shot.getAttribute("aria-disabled")).toBe("true");
-    expect(shot.textContent).toContain(ui("conversation.attach.noImages").replace("{agent}", "Claude Code"));
+    expect(shot.textContent).toContain(ui("conversation.attach.noImages").replace("{agent}", "Usher"));
     expect(entry("conversation.attach.tab").getAttribute("aria-disabled")).toBeNull();
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     const input = document.querySelector<HTMLInputElement>("input[type=file][data-attach-input]")!;
@@ -176,7 +176,7 @@ describe("022 US2/US3 the tab entries of the + menu", () => {
     fireEvent.change(input, { target: { files: [new File([new Uint8Array(4)], "shot.png", { type: "image/png" })] } });
     await settle();
     expect(chips().map((chip) => chip.getAttribute("data-attachment-kind"))).toEqual(["file"]);
-    expect(refusal()).toContain(ui("conversation.attach.noImages").replace("{agent}", "Claude Code"));
+    expect(refusal()).toContain(ui("conversation.attach.noImages").replace("{agent}", "Usher"));
   });
 
   it("023 FR-365: an agent that takes no page context still offers 'Attach this tab' - a page goes as a tab chip, a PDF is refused", async () => {
@@ -184,7 +184,7 @@ describe("022 US2/US3 the tab entries of the + menu", () => {
     const noContext = {
       ...CONVERSATION_READY,
       agents: [
-        { agent: "claude-code" as const, availability: "ready" as const, version: "2.1.0", accepts: { image: true, context: false } },
+        { agent: "usher" as const, availability: "ready" as const, version: "2.1.0", accepts: { image: true, context: false } },
         { agent: "codex" as const, availability: "ready" as const, version: "0.50.0" },
       ],
     };
@@ -215,7 +215,7 @@ describe("022 US2/US3 the tab entries of the + menu", () => {
     installActiveTab({ id: TAB_ID, url: "chrome://extensions/" });
     const noContext = {
       ...CONVERSATION_READY,
-      agents: [{ agent: "claude-code" as const, availability: "ready" as const, version: "2.1.0", accepts: { image: true, context: false } }],
+      agents: [{ agent: "usher" as const, availability: "ready" as const, version: "2.1.0", accepts: { image: true, context: false } }],
     };
     await open(port, noContext);
     fireEvent.click(plus());

@@ -5,7 +5,6 @@ import { join, win32 } from "node:path";
 import { CONVERSATION_AGENTS, type ConversationAgent, type ConversationError } from "@hallpass/contracts";
 import { isProcessAlive } from "../bridge-link.js";
 import {
-  ADAPTER_NPM_CI_ARGS,
   INSTALL_TREE_PREFIX,
   READ_RETRY,
   UnreadableInstallFileError,
@@ -20,7 +19,7 @@ import {
   type ReadRetry,
 } from "./agents.js";
 import { redactedTail } from "./redact.js";
-import { markInterruptedInstalls } from "./shared-agent-state.js";
+import { INSTALL_STATE_FILE, LAST_TEST_FILE, markInterruptedInstalls } from "./shared-agent-state.js";
 import type { runCommand } from "./run-command.js";
 import { joinUnder, pathFor } from "./data-path.js";
 import { conversationIndexPath } from "./index-store.js";
@@ -68,9 +67,6 @@ import { conversationIndexPath } from "./index-store.js";
  * 024 R-377: an install can be cancelled (`InstallControl.signal`): npm's whole process tree is ended
  * and its folder removed as after any failure.
  */
-
-/** The adapters' `npm ci` command line (R-314); a fetched agent's is its own (R-357). */
-export const NPM_CI_ARGS: readonly string[] = ADAPTER_NPM_CI_ARGS;
 
 const STAGING_PREFIX = ".staging-";
 const DETAIL_MAX = 600;
@@ -352,8 +348,8 @@ export async function installAgent(
   const description = describeAgent(agent);
   const { signal } = control;
   const cancelled = (): boolean => signal?.aborted === true;
-  // 021 R-345: an installed program (Hermes) comes from its own installer; Hallpass downloads nothing for it.
-  if (description.kind === "installed") return failure(`${description.label} is installed with its own installer; Hallpass downloads nothing for it.`);
+  // 044 R-590: only a fetched agent (Usher) is downloaded; the other kinds are retired ones, refused before this.
+  if (description.kind !== "fetched") return failure(`${description.label} is no longer offered in the side panel; Hallpass downloads nothing for it.`);
   const pin = { package: description.package, version: description.version };
   onProgress?.({ phase: "preparing" });
   const agentDir = joinUnder(ports.dataDir, "agents", agent);
@@ -746,8 +742,23 @@ async function letGoOfInstalls(dataDir: string, options: AgentFolderCleanupOptio
   const removed: LetGo[] = [];
   for (const agent of CONVERSATION_AGENTS) {
     const pin = (options.pinOf ?? packagePin)(agent);
-    if (pin === undefined) continue;
     const retired = isRetired(agent);
+    if (pin === undefined) {
+      // 044 R-593: a retired installed-kind entry (Hermes) has no download, only what Hallpass wrote for
+      // it - its managed settings layer, install state and last test: the whole folder goes, one call at
+      // a time, a link in it removed as a link and never followed. It is small, so it goes now.
+      if (!retired) continue;
+      const folder = joinUnder(dataDir, "agents", agent);
+      if (!(await isPresent(folder))) continue;
+      if (await anotherBrokerMayRun(dataDir, isAlive, selfPid)) return removed;
+      try {
+        await (options.removeTree ?? ((path: string) => removeTreeOneAtATime(path)))(folder);
+        removed.push({ path: folder, folder: false, retired });
+      } catch {
+        // Held open by something: the next start tries again.
+      }
+      continue;
+    }
     const letsGo = (version: string): boolean => (retired ? VERSION_NAME.test(version) : isEarlierThanPin(version, pin.version));
     const agentDir = joinUnder(dataDir, "agents", agent);
     let entries;
@@ -771,6 +782,14 @@ async function letGoOfInstalls(dataDir: string, options: AgentFolderCleanupOptio
       } catch {
         // Held open by something: the next start tries again.
       }
+    }
+    // 044 R-593: a retired entry's shared state files (its last download, its last Test) say nothing any more.
+    if (!retired) continue;
+    for (const name of [INSTALL_STATE_FILE, LAST_TEST_FILE]) {
+      const path = joinUnder(agentDir, name);
+      if (!(await isPresent(path))) continue;
+      if (await anotherBrokerMayRun(dataDir, isAlive, selfPid)) return removed;
+      await rm(path, { force: true }).catch(() => undefined);
     }
   }
   return removed;

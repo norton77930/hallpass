@@ -4,7 +4,7 @@ import { conversationDiagnosticsFrameSchema, type ConversationAgent } from "@hal
 import { createAgentTestRunner, type AgentTestRunner } from "../src/broker/agent-test.js";
 import { createCommandHandler, type ConsentStore } from "../src/broker/commands.js";
 import type { FolderActions } from "../src/broker/folders.js";
-import { NO_USER_ENVIRONMENT, fakeAgentSpec, killLoggedPids, poolHarness, waitFor } from "./conversation-harness.js";
+import { fakeAgentSpec, killLoggedPids, poolHarness, waitFor } from "./conversation-harness.js";
 
 /**
  * 024 T783 (R-387, FR-387): the settings page asks for an agent's diagnostics by agent, not by
@@ -43,7 +43,6 @@ async function setup() {
       versions: { agent, tested: "1.0.0", found: "1.0.0" },
     }),
     browserTools: async () => "available",
-    userEnvironment: NO_USER_ENVIRONMENT,
   });
   cleanups.push(async () => {
     await tests.shutdown();
@@ -87,12 +86,12 @@ async function setup() {
 describe("024 T783 diagnostics by agent", () => {
   it("answers with the latest run, conversation or test, read now, the profile folder and every secret gone", async () => {
     const { h, tests, ask } = await setup();
-    const conversationId = await h.start("claude-code");
+    const conversationId = await h.start("usher");
     await waitFor(() => h.pool.diagnostics(conversationId).length === 2, "the conversation's two lines");
 
     const before = Date.now();
-    const fromConversation = await ask("claude-code");
-    expect(fromConversation).toMatchObject({ agent: "claude-code", conversationId });
+    const fromConversation = await ask("usher");
+    expect(fromConversation).toMatchObject({ agent: "usher", conversationId });
     expect(Date.parse(fromConversation.readAt)).toBeGreaterThanOrEqual(before - 1000);
     expect(fromConversation.lines).toHaveLength(2);
     expect(fromConversation.lines[0]).toMatch(new RegExp(`^line 1 at %USERPROFILE%/AppData/agent\.log setting=%${VARIABLE}% key `, "u"));
@@ -103,8 +102,8 @@ describe("024 T783 diagnostics by agent", () => {
     expect(all).not.toContain(VENDOR_KEY);
 
     // A Test after it is the latest run: its lines, and no conversation named.
-    await tests.run("claude-code");
-    const fromTest = await ask("claude-code");
+    await tests.run("usher");
+    const fromTest = await ask("usher");
     expect(fromTest).not.toHaveProperty("conversationId");
     expect(fromTest.lines.length).toBeGreaterThan(0);
     expect(fromTest.lines.every((line) => line.startsWith("test run line "))).toBe(true);
@@ -114,7 +113,7 @@ describe("024 T783 diagnostics by agent", () => {
 
   it("answers by conversation with the lines by agent gives: the profile folder is gone where the lines are kept", async () => {
     const { h, ask, askConversation } = await setup();
-    const conversationId = await h.start("claude-code");
+    const conversationId = await h.start("usher");
     await waitFor(() => h.pool.diagnostics(conversationId).length === 2, "the conversation's two lines");
 
     const byConversation = await askConversation(conversationId);
@@ -122,7 +121,7 @@ describe("024 T783 diagnostics by agent", () => {
     expect(byConversation.lines).toHaveLength(2);
     expect(byConversation.lines[0]).toMatch(new RegExp(`^line 1 at %USERPROFILE%/AppData/agent\\.log setting=%${VARIABLE}% key `, "u"));
     expect(byConversation.lines.join("\n").toLowerCase()).not.toContain("profile owner");
-    expect(byConversation.lines).toEqual((await ask("claude-code")).lines);
+    expect(byConversation.lines).toEqual((await ask("usher")).lines);
   }, 120_000);
 
   it("gives an agent that has not run here no lines", async () => {

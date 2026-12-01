@@ -10,8 +10,8 @@ import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ConversationAgent, PanelAgentEntry } from "@hallpass/contracts";
 import {
+  FETCHED_NPM_CI_ARGS,
   packagePin,
-  AGENT_DESCRIPTIONS,
   adapterDirectory,
   injectTestAgentEntry,
   installPointerPath,
@@ -20,7 +20,6 @@ import {
   type AgentPorts,
 } from "../src/broker/agents.js";
 import {
-  NPM_CI_ARGS,
   cleanStaging,
   installAgent,
   shippedManifestsDirectory,
@@ -40,7 +39,7 @@ import { runCommand, type RunResult } from "../src/broker/run-command.js";
  */
 
 const SHIPPED = resolve(dirname(fileURLToPath(import.meta.url)), "..", "agents");
-const AGENT = "claude-code" as const;
+const AGENT = "usher" as const;
 const ADAPTER = packagePin(AGENT)!;
 
 let root: string;
@@ -128,14 +127,9 @@ function ports(
 /** What launch and the availability check read the install through: the real file system under `data`. */
 const realAgentPorts = (): AgentPorts => ({
   dataDir: data,
-  env: {},
   nodePath: process.execPath,
   fs: {
-    exists,
     readText: (path) => readFile(path, "utf8"),
-    writeText: async () => {
-      throw new Error("not written in these tests");
-    },
   },
   exec: async () => ({ code: 1, stdout: "", stderr: "" }),
 });
@@ -145,8 +139,8 @@ const installedDir = () => adapterDirectory(data, AGENT);
 /** Where an install of this process with the random suffix `suffix` runs `npm ci`, and stays. */
 const treeDir = (agent: ConversationAgent = AGENT, suffix = "abc123", pid = process.pid) =>
   join(data, "agents", agent, `.install-${pid}-${suffix}`);
-const pointerName = (agent: "claude-code" = AGENT) => `${AGENT_DESCRIPTIONS[agent].version}.installed.json`;
-const readPointer = async (agent: "claude-code" = AGENT) =>
+const pointerName = (agent: ConversationAgent = AGENT) => `${packagePin(agent)!.version}.installed.json`;
+const readPointer = async (agent: ConversationAgent = AGENT) =>
   JSON.parse(await readFile(installPointerPath(data, agent), "utf8")) as { folder: string };
 
 /** What a real-time file scanner holding a file open makes a read fail with. */
@@ -174,13 +168,13 @@ describe("installAgent with an injected npm (T532, T533, R-314)", () => {
     expect(result).toEqual({ ok: true, directory: treeDir() });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.file).toBe("npm.cmd");
-    expect(calls[0]!.args).toEqual(["ci", "--omit=optional", "--ignore-scripts", "--no-audit", "--no-fund"]);
-    expect(NPM_CI_ARGS).toEqual(calls[0]!.args);
+    expect(calls[0]!.args).toEqual(["ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
+    expect(FETCHED_NPM_CI_ARGS).toEqual(calls[0]!.args);
     expect(calls[0]!.cwd).toBe(treeDir());
     expect(calls[0]!.staged.sort()).toEqual(["package-lock.json", "package.json"]);
     expect(calls[0]!.lock).toBe(await readFile(join(SHIPPED, AGENT, "package-lock.json"), "utf8"));
 
-    expect(await exists(join(treeDir(), "node_modules", "@agentclientprotocol", "claude-agent-acp", "package.json"))).toBe(true);
+    expect(await exists(join(treeDir(), "node_modules", ...ADAPTER.package.split("/"), "package.json"))).toBe(true);
     expect((await list(join(data, "agents", AGENT))).sort()).toEqual([`.install-${process.pid}-abc123`, pointerName()].sort());
     expect(await readPointer()).toEqual({ folder: `.install-${process.pid}-abc123` });
     expect(phases).toEqual(["preparing", "downloading", "finishing"]);
@@ -465,7 +459,7 @@ describe("installAgent when the file system will not let a file be read (021 R-3
 });
 
 describe("installAgent per agent (021 T646, R-345, R-346)", () => {
-  it.runIf(process.platform === "win32")("bounds an adapter's npm ci at 10 minutes", async () => {
+  it.runIf(process.platform === "win32")("bounds Usher's npm ci at its entry's 10 minutes", async () => {
     const { ports: p, calls } = ports(async (cwd) => {
       await writeAdapterTree(cwd);
       return {};
@@ -474,7 +468,7 @@ describe("installAgent per agent (021 T646, R-345, R-346)", () => {
     expect(calls[0]!.timeoutMs).toBe(10 * 60 * 1000);
   });
 
-  it("downloads nothing for Hermes, which the owner installs with its own installer", async () => {
+  it("044: downloads nothing for Hermes, retired and installed by its owner", async () => {
     const { ports: p, calls } = ports(() => ({}));
     const result = await installAgent("hermes", p);
     expect(result).toMatchObject({ ok: false, error: { code: "install-failed" } });
@@ -484,8 +478,8 @@ describe("installAgent per agent (021 T646, R-345, R-346)", () => {
 });
 
 /**
- * 042 R-553, R-559: no shipped entry is fetched any more (DeepSeek is retired), so an injected one is
- * the only thing that reaches the fetched branch of the install - through the same lookup as launch.
+ * 042 R-553, R-559: an injected fetched entry reaches the fetched branch of the install through the same
+ * lookup as launch, with its own pin and bound (044: Usher, the one shipped fetched entry, is above).
  */
 describe("installAgent for an injected fetched entry (042)", () => {
   const FETCHED = "fetched-install-test" as ConversationAgent;
@@ -706,7 +700,7 @@ describe("installAgent with the real npm against a loopback tarball (T532)", () 
       "package/package.json": JSON.stringify({
         name: ADAPTER.package,
         version: ADAPTER.version,
-        bin: { "claude-agent-acp": "index.js" },
+        bin: { usher: "index.js" },
       }),
       "package/index.js": "console.log('adapter');\n",
     });
@@ -734,7 +728,7 @@ describe("installAgent with the real npm against a loopback tarball (T532)", () 
             version: ADAPTER.version,
             resolved: url,
             integrity,
-            bin: { "claude-agent-acp": "index.js" },
+            bin: { usher: "index.js" },
           },
         },
       }),
@@ -756,7 +750,7 @@ describe("installAgent with the real npm against a loopback tarball (T532)", () 
     const result = await installAgent(AGENT, real(await project(false)), (progress) => phases.push(progress.phase));
     const directory = join(data, "agents", AGENT, (await readPointer()).folder);
     expect(result).toEqual({ ok: true, directory });
-    expect(await exists(join(directory, "node_modules", "@agentclientprotocol", "claude-agent-acp", "index.js"))).toBe(true);
+    expect(await exists(join(directory, "node_modules", ...ADAPTER.package.split("/"), "index.js"))).toBe(true);
     expect(await list(join(data, "agents", AGENT))).toHaveLength(2);
     expect(phases).toEqual(["preparing", "downloading", "finishing"]);
   }, 90_000);

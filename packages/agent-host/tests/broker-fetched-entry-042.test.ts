@@ -69,16 +69,11 @@ function ports(installed: boolean, status?: StatusAnswer) {
   const machine: AgentPorts & { calls: typeof calls } = {
     calls,
     dataDir: DATA,
-    env: { USERPROFILE: "C:\\Users\\someone" },
     nodePath: NODE,
     fs: {
-      exists: async (path) => path in files,
       readText: async (path) => {
         if (!(path in files)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
         return files[path]!;
-      },
-      writeText: async (path, text) => {
-        files[path] = text;
       },
     },
     exec: async (file, args, options) => {
@@ -111,7 +106,7 @@ describe("an injected fetched entry with the browser tools (T1145, R-559)", () =
   it("launches its package's bin entry with the entry's launch arguments", async () => {
     undo = injectTestAgentEntry(ENTRY);
     const { machine, binEntry } = ports(true);
-    const spec = await adapterLaunchSpec(AGENT, undefined, machine);
+    const spec = await adapterLaunchSpec(AGENT, machine);
     expect(spec).toEqual({ command: NODE, args: [binEntry, "acp"], env: {} });
   });
 });
@@ -267,12 +262,10 @@ describe("042 the agents overview with a slow Usher status command", () => {
   type Check = NonNullable<Parameters<typeof createCommandHandler>[0]["checkAgent"]>;
 
   const usherFiles: AgentPorts["fs"] = {
-    exists: async () => false,
     readText: async (path) => {
       if (path.endsWith("package.json")) return JSON.stringify({ ...pin, bin: { usher: "./dist/cli.js" } });
       throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
     },
-    writeText: async () => undefined,
   };
 
   function usherMachine() {
@@ -281,7 +274,6 @@ describe("042 the agents overview with a slow Usher status command", () => {
     let quick: string | undefined;
     const machine: AgentPorts = {
       dataDir: DATA,
-      env: { USERPROFILE: "C:\\Users\\someone" },
       nodePath: NODE,
       fs: usherFiles,
       exec: async (file, args, options) => {
@@ -295,9 +287,7 @@ describe("042 the agents overview with a slow Usher status command", () => {
     };
     const check: Check = async (agent, attempt) => {
       if (agent === "usher") return checkAgentReadiness(agent, machine, attempt === undefined ? {} : { boundMs: attempt.boundMs, signal: attempt.signal });
-      return agent === "claude-code"
-        ? { availability: { agent, availability: "ready", version: "2.1.330" } }
-        : { availability: { agent, availability: "missing" } };
+      return { availability: { agent, availability: "missing" } };
     };
     return {
       calls,
@@ -342,13 +332,12 @@ describe("042 the agents overview with a slow Usher status command", () => {
 
   const SIGNED_IN = JSON.stringify({ providers: [{ name: "anthropic", usable: true }] });
 
-  it("the first overview names Claude Code ready while Usher's status command still runs, and Usher is checking, not Needs sign-in", async () => {
+  it("the first overview goes while Usher's status command still runs, and Usher is checking, not Needs sign-in", async () => {
     const { calls, check } = usherMachine();
     const { handler, overviews, entryOf, pool } = handlerWith(check);
     try {
       void handler.sendOverview();
       await waitFor(() => overviews().length > 0, "the first overview, before the status command answers");
-      expect(entryOf("claude-code")).toMatchObject({ availability: "ready" });
       expect(entryOf("usher")).toMatchObject({ availability: "checking", version: pin.version });
       expect(entryOf("usher")?.detail).toBeUndefined();
       expect(conversationOverviewFrameSchema.safeParse(overviews().at(-1)).success).toBe(true);
@@ -387,7 +376,6 @@ describe("042 the agents overview with a slow Usher status command", () => {
     const { check } = usherMachine();
     const timesOut: AgentPorts = {
       dataDir: DATA,
-      env: {},
       nodePath: NODE,
       fs: usherFiles,
       exec: async () => ({ code: null, stdout: "", stderr: "", timedOut: true }),

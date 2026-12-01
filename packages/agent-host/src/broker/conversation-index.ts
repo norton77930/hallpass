@@ -3,6 +3,8 @@ import {
   type ConversationEntry,
   type ConversationFolderEntry,
 } from "@hallpass/contracts";
+import { isProcessAlive } from "../bridge-link.js";
+import { isRetired } from "./agents.js";
 // A value import only this way: `folders.ts` imports nothing of this module but a type.
 import { normalizeFolderPath } from "./folders.js";
 
@@ -21,6 +23,29 @@ export interface ConversationIndex {
   /** Insert or replace by `conversationId`. */
   put(entry: ConversationEntry): Promise<void>;
   remove(conversationId: string): Promise<void>;
+  /** 044 R-591: drops every entry `drop` names in one change, written only when one went; answers how many went. */
+  removeWhere(drop: (entry: ConversationEntry) => boolean): Promise<number>;
+}
+
+/**
+ * 044 R-591 (FR-641/642): at every broker start, before the first overview, the entries of retired
+ * agents leave the index - Hallpass's own records (title, folder, agent, times), not the agent's own
+ * session files, which are left alone. No marker: a start that finds none writes nothing.
+ *
+ * Review I3: an entry whose lease names a live pid other than this broker's (R-319) stays - another
+ * browser's earlier broker may be running that conversation now, and that lease is one of the marks
+ * `anotherBrokerMayRun` (install.ts) waits on. A later start, after the holder is gone, prunes it.
+ * The listing never shows it meanwhile (`ConversationPool.views`).
+ */
+export function pruneRetiredConversations(
+  index: ConversationIndex,
+  options: { selfPid?: number; isAlive?: (pid: number) => boolean } = {},
+): Promise<number> {
+  const selfPid = options.selfPid ?? process.pid;
+  const isAlive = options.isAlive ?? isProcessAlive;
+  const heldElsewhere = (entry: ConversationEntry) =>
+    entry.lease !== undefined && entry.lease.pid !== selfPid && isAlive(entry.lease.pid);
+  return index.removeWhere((entry) => isRetired(entry.agent) && !heldElsewhere(entry));
 }
 
 export function memoryConversationIndex(initial: ConversationEntry[] = []): ConversationIndex {
@@ -36,6 +61,11 @@ export function memoryConversationIndex(initial: ConversationEntry[] = []): Conv
     },
     remove: async (conversationId) => {
       entries.delete(conversationId);
+    },
+    removeWhere: async (drop) => {
+      const gone = [...entries.values()].filter((entry) => drop(entry));
+      for (const entry of gone) entries.delete(entry.conversationId);
+      return gone.length;
     },
   };
 }

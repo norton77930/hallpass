@@ -32,7 +32,7 @@ function entry(n: number, lastUsedAt = new Date(NOW - n * 60_000).toISOString())
   const conversationId = `conv-${String(n).padStart(16, "0")}`;
   return {
     conversationId,
-    agent: "claude-code",
+    agent: "usher",
     agentSessionId: `session-${n}`,
     title: `Conversation ${n}`,
     folder: { kind: "scratch" },
@@ -161,8 +161,8 @@ describe("T559 the index under the pool", () => {
     const index = fileConversationIndex({ path });
     const h = await poolHarness({ dir, index });
     try {
-      const removed = await h.start("claude-code");
-      const kept = await h.start("hermes");
+      const removed = await h.start("usher");
+      const kept = await h.start("usher");
       const scratch = join(dir, "data", "scratch", removed);
       expect((await stat(scratch)).isDirectory()).toBe(true);
 

@@ -67,7 +67,7 @@ from the registry tarball the lockfile names.
 ### The side-panel conversation: the fake agent
 
 The conversation broker (`packages/agent-host/src/broker.ts`, started by the relay, one per browser
-run) drives the owner's own Claude Code or Codex over the Agent Client Protocol. Its tests and its
+run) drives Usher, the one agent the side panel offers (044), over the Agent Client Protocol. Its tests and its
 gate never need a real agent: `tests/harness/fake-acp-agent.ts` is a small stand-in that speaks the
 ACP subset the broker uses (streamed text, permission requests, modes, session load, a crash, child
 processes, calls to Hallpass's browser tools). It is not a model: each behaviour is chosen by a
@@ -83,8 +83,10 @@ To put the fake agent behind the broker in the packaged gate, set these for the 
 
 - `HALLPASS_TEST_MODE=1` - without it the two variables below are ignored, so an installed host can
   never be pointed at a fake agent;
-- `HALLPASS_BROKER_TEST_AGENT` - a JSON argv that replaces every agent launch, for example
-  `["node","--experimental-strip-types","<checkout>/tests/harness/fake-acp-agent.ts"]`;
+- `HALLPASS_BROKER_TEST_AGENT` - a JSON argv that replaces the agent launch, for example
+  `["node","--experimental-strip-types","<checkout>/tests/harness/fake-acp-agent.ts"]`. The broker
+  answers as `usher` under this seam: ready, version `0.0.0-test`, so the panel shows its ordinary
+  new-conversation view with no first-open card and no download;
 - `HALLPASS_BROKER_TEST_IDLE_MS` - shortens the 10-minute idle stop.
 
 Then run the conversation spec, which skips itself unless all of this is in place:
@@ -94,8 +96,8 @@ npx playwright test --config playwright.extension.config.ts tests/e2e/packaged/a
 ```
 
 The same variables are honoured by the broker tests under `packages/agent-host/tests/broker-*.test.ts`
-(for example `broker-job.test.ts`, which proves that no agent process outlives the broker). Real-agent runs (Claude Code and Codex, signed
-in) are acceptance probes: they cost API calls and are run for a release, not for a change.
+(for example `broker-job.test.ts`, which proves that no agent process outlives the broker). Real-agent runs (Usher, downloaded and signed in to a
+provider) are acceptance probes: they cost API calls and are run for a release, not for a change.
 
 A change to product behaviour comes with the test that would have caught its absence: one focused
 failing test first, then the smallest change that makes it pass.

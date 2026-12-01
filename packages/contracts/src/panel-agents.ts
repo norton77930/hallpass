@@ -68,7 +68,12 @@ export const panelAgentEntrySchema = z.strictObject({
   /** Every offered entry takes them; a retired entry keeps its old value. */
   takesBrowserTools: z.boolean(),
   /** R-559: how readiness learns the agent is signed in, and what the owner is told to do when it is not. */
-  signIn: z.strictObject({ check: z.enum(["usher-status", "none"]), nextStep: localeSchema(text) }),
+  signIn: z.strictObject({
+    check: z.enum(["usher-status", "none"]),
+    nextStep: localeSchema(text),
+    /** 044 R-596: the terminal command the first-open card shows and copies; the same in every locale. */
+    command: z.string().min(1).max(200).optional(),
+  }),
   /**
    * 042 R-560, FR-599: the entry is a first-open candidate - on a first open the panel selects the first
    * such entry, in entry order, that is ready, else shows the setup card. Compile-time data only: it is
@@ -122,6 +127,8 @@ export const PANEL_AGENT_ENTRIES = defineEntries([
         "zh-TW": "請在終端機登入 Claude Code（執行 claude），然後再檢查一次。",
       },
     },
+    // 044 R-590: Claude Code reaches Hallpass over MCP; the side panel runs Usher alone.
+    retired: { since: "0.29.0", route: "mcp" },
   },
   {
     id: "usher",
@@ -152,6 +159,7 @@ export const PANEL_AGENT_ENTRIES = defineEntries([
     firstOpen: true,
     signIn: {
       check: "usher-status",
+      command: "npx @norton77930/usher@0.3.0 login anthropic",
       nextStep: {
         "en-US":
           "Give Usher a model key: in a terminal run npx @norton77930/usher@0.3.0 login anthropic (or openai, google), or set that provider's API key variable, then check again.",
@@ -209,6 +217,8 @@ export const PANEL_AGENT_ENTRIES = defineEntries([
         "zh-TW": "請在終端機用 hermes model 設定 Hermes 的模型，然後再檢查一次。",
       },
     },
+    // 044 R-590: Hermes reaches Hallpass over MCP; the side panel runs Usher alone.
+    retired: { since: "0.29.0", route: "mcp" },
   },
   {
     id: "deepseek",

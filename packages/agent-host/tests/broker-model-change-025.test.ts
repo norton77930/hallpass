@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Every test here starts real fake-agent processes: seconds alone, far longer under the full parallel run.
 vi.setConfig({ testTimeout: 60_000 });
@@ -8,7 +8,16 @@ import { createCommandHandler } from "../src/broker/commands.js";
 import type { AdapterLaunchSpec } from "../src/broker/agents.js";
 import { CONVERSATION_IDLE_MS, spawnAgentProcess } from "../src/broker/conversation.js";
 import type { FolderActions } from "../src/broker/folders.js";
-import { poolHarness, waitFor, type FakeLogLine } from "./conversation-harness.js";
+import { injectModedAgent, MODED, poolHarness, waitFor, type FakeLogLine } from "./conversation-harness.js";
+
+// 044: Usher sets no mode; these tests need an agent the broker sets `default` on, as Claude Code was (an injected entry).
+let undoModed: (() => void) | undefined;
+beforeEach(() => {
+  undoModed = injectModedAgent();
+});
+afterEach(() => {
+  undoModed?.();
+});
 
 /**
  * 025 T811 - changing the model or effort between turns (R-402, R-405, R-406; FR-403 - FR-405,
@@ -39,7 +48,7 @@ const current = async (harness: Harness, id: string) => (await harness.pool.view
 describe("T811 set-model between turns", () => {
   it("a model change: one request, one line with the model's name and no effort; entry, store and view follow", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     expect(await h.pool.setModel(id, { model: "model-beta" })).toEqual({ ok: true });
 
     expect(sets(await h.requests())).toEqual([expect.objectContaining({ configId: "model", value: "model-beta" })]);
@@ -48,12 +57,12 @@ describe("T811 set-model between turns", () => {
     expect(conversationEventSchema.safeParse(lines[0]).success).toBe(true);
     expect(await current(h, id)).toEqual({ model: "model-beta", effort: "default" });
     expect((await h.index.get(id))?.model).toEqual({ model: "model-beta", effort: "default" });
-    expect((await h.models.read())["claude-code"]?.choice).toEqual({ model: "model-beta", effort: "default" });
+    expect((await h.models.read())[MODED]?.choice).toEqual({ model: "model-beta", effort: "default" });
   });
 
   it("SC-182: choosing a model and an effort makes no model call - no session/prompt reaches the agent", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code", { model: "model-beta", effort: "high" });
+    const id = await startWith(h, MODED, { model: "model-beta", effort: "high" });
     expect(await h.pool.setModel(id, { model: "model-gamma" })).toEqual({ ok: true });
     expect(await h.pool.setModel(id, { effort: "low" })).toEqual({ ok: true });
     const methods = (await h.requests()).map((line) => line.method);
@@ -63,7 +72,7 @@ describe("T811 set-model between turns", () => {
 
   it("an effort change: the line names the model and the effort, without effortChanged", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     expect(await h.pool.setModel(id, { effort: "high" })).toEqual({ ok: true });
     expect(sets(await h.requests())).toEqual([expect.objectContaining({ configId: "effort", value: "high" })]);
     expect(events(h, id, "model")).toEqual([{ type: "model", model: "Default (recommended)", effort: "High" }]);
@@ -71,7 +80,7 @@ describe("T811 set-model between turns", () => {
 
   it("D-025-12: a model change that moves the effort names the effort now reported, with effortChanged", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "effort-moves" } });
-    const id = await startWith(h, "claude-code", { model: "default", effort: "high" });
+    const id = await startWith(h, MODED, { model: "default", effort: "high" });
     expect(await h.pool.setModel(id, { model: "model-gamma" })).toEqual({ ok: true });
     expect(events(h, id, "model")).toEqual([{ type: "model", model: "Model Gamma", effort: "Medium", effortChanged: true }]);
     expect(await current(h, id)).toEqual({ model: "model-gamma", effort: "medium" });
@@ -79,7 +88,7 @@ describe("T811 set-model between turns", () => {
 
   it("Hermes' older list: session/set_model, and the asked model becomes current", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "models" } });
-    const id = await startWith(h, "hermes");
+    const id = await startWith(h, MODED);
     expect(await h.pool.setModel(id, { model: "zenith:model-three" })).toEqual({ ok: true });
     expect(sets(await h.requests())).toEqual([expect.objectContaining({ modelId: "zenith:model-three" })]);
     expect(events(h, id, "model")).toEqual([{ type: "model", model: "Model Three" }]);
@@ -90,48 +99,48 @@ describe("T811 set-model between turns", () => {
     h = await poolHarness({
       env: { FAKE_ACP_MODELS: "refuse", FAKE_ACP_MODELS_ERROR: "not on this plan {env:FAKE_MODEL_SECRET}", FAKE_MODEL_SECRET: "sk-model-secret-654321" },
     });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     const refused = await h.pool.setModel(id, { model: "model-beta", effort: "high" });
     expect(refused).toEqual({ ok: false, error: { code: "model-refused", detail: expect.stringContaining("not on this plan") } });
     expect(JSON.stringify(refused)).not.toContain("sk-model-secret-654321");
     expect(sets(await h.requests())).toHaveLength(1);
     const notices = events(h, id, "notice");
     expect(notices).toEqual([
-      { type: "notice", code: "model-refused", agent: "claude-code", text: expect.stringMatching(/^Claude Code kept Default \(recommended\): it refused Model Beta \(.*not on this plan.*\)\.$/u) },
+      { type: "notice", code: "model-refused", agent: MODED, text: expect.stringMatching(/^Moded Test kept Default \(recommended\): it refused Model Beta \(.*not on this plan.*\)\.$/u) },
     ]);
     expect(JSON.stringify(notices)).not.toContain("sk-model-secret-654321");
     expect(events(h, id, "model")).toEqual([]);
     expect(await current(h, id)).toEqual({ model: "default", effort: "default" });
-    expect((await h.models.read())["claude-code"]?.choice).toBeUndefined();
+    expect((await h.models.read())[MODED]?.choice).toBeUndefined();
     expect(h.pool.state(id)).toBe("idle");
   });
 
   it("model-unknown for a value the live offer does not list, or an agent that reports none; nothing is sent", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     expect(await h.pool.setModel(id, { model: "model-zeta" })).toMatchObject({ ok: false, error: { code: "model-unknown" } });
     expect(await h.pool.setModel(id, { effort: "extreme" })).toMatchObject({ ok: false, error: { code: "model-unknown" } });
     expect(sets(await h.requests())).toEqual([]);
     await h.cleanup();
 
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "none" } });
-    const quiet = await startWith(h, "claude-code");
+    const quiet = await startWith(h, MODED);
     expect(await h.pool.setModel(quiet, { model: "model-alpha" })).toMatchObject({ ok: false, error: { code: "model-unknown" } });
   });
 
   it("busy while a turn runs and while a question waits; behind a switch in flight four changes queue and a fifth is busy", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const running = await startWith(h, "claude-code");
+    const running = await startWith(h, MODED);
     expect((await h.pool.send(running, "hang")).ok).toBe(true);
     await waitFor(() => h!.pool.state(running) === "running", "the turn");
     expect(await h.pool.setModel(running, { model: "model-beta" })).toMatchObject({ ok: false, error: { code: "busy" } });
 
-    const waiting = await startWith(h, "claude-code");
+    const waiting = await startWith(h, MODED);
     expect((await h.pool.send(waiting, "ask:form:kinds")).ok).toBe(true);
     await waitFor(() => h!.pool.state(waiting) === "waiting-for-owner", "the waiting question");
     expect(await h.pool.setModel(waiting, { model: "model-beta" })).toMatchObject({ ok: false, error: { code: "busy" } });
 
-    const idle = await startWith(h, "claude-code");
+    const idle = await startWith(h, MODED);
     const outcomes = await Promise.all([
       h.pool.setModel(idle, { model: "model-beta" }),
       h.pool.setModel(idle, { model: "model-gamma" }),
@@ -155,7 +164,7 @@ describe("T811 set-model between turns", () => {
 
   it("a set-model while another is in flight queues behind it: model then effort, two lines, both ok", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     const [model, effort] = await Promise.all([h.pool.setModel(id, { model: "model-beta" }), h.pool.setModel(id, { effort: "high" })]);
     expect(model).toEqual({ ok: true });
     expect(effort).toEqual({ ok: true });
@@ -174,7 +183,7 @@ describe("T811 set-model between turns", () => {
   it("changes queued when the agent exits all resolve agent-exited, and none is sent", async () => {
     // The kill ends the wait long before the delay does; a long one keeps a slow parallel run from racing it.
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config", FAKE_ACP_SET_DELAY_MS: "30000" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     const pending = Promise.all([
       h.pool.setModel(id, { model: "model-beta" }),
       h.pool.setModel(id, { effort: "high" }),
@@ -193,7 +202,7 @@ describe("T811 set-model between turns", () => {
 
   it("a message is refused busy while a switch is in flight", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     const [switched, sent] = await Promise.all([h.pool.setModel(id, { model: "model-beta" }), h.pool.send(id, "chunks:1")]);
     expect(switched).toEqual({ ok: true });
     expect(sent).toMatchObject({ ok: false, error: { code: "busy" } });
@@ -201,7 +210,7 @@ describe("T811 set-model between turns", () => {
 
   it("R-406: the agent's own config_option_update moves the live state with no line", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     await h.turn(id, "self-model:model-gamma chunks:1");
     expect(await current(h, id)).toEqual({ model: "model-gamma", effort: "default" });
     expect(events(h, id, "model")).toEqual([]);
@@ -209,7 +218,7 @@ describe("T811 set-model between turns", () => {
 
   it("goes through ui.conversation.set-model, with a schema-valid result", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     const sent: Record<string, unknown>[] = [];
     const handler = createCommandHandler({
       sessionId: "broker-test",
@@ -239,7 +248,7 @@ describe("T811 set-model between turns", () => {
 
   it("a stopped conversation: agent-exited, and the entry keeps the choice for when it continues", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     await h.pool.shutdown();
     expect(await h.pool.setModel(id, { model: "model-beta" })).toMatchObject({ ok: false, error: { code: "agent-exited" } });
     expect((await h.index.get(id))?.model).toEqual({ model: "model-beta", effort: "default" });
@@ -255,7 +264,7 @@ describe("#23 the model change queue", () => {
   it("the idle stop waits while a change is in flight and one queued", async () => {
     // The jumps past the idle limit must not end the sets on their own bound.
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "models", FAKE_ACP_SET_DELAY_MS: "1500" }, modelSetBoundMs: 10 * CONVERSATION_IDLE_MS });
-    const id = await startWith(h, "hermes");
+    const id = await startWith(h, MODED);
     const pending = Promise.all([h.pool.setModel(id, { model: "acme:model-two" }), h.pool.setModel(id, { model: "zenith:model-three" })]);
     await waitFor(async () => sets(await h!.requests()).length === 1, "the first set in flight");
 
@@ -301,7 +310,7 @@ describe("#23 the model change queue", () => {
       return child;
     };
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config", FAKE_ACP_EXIT_AFTER_SET: "1" }, spawnAgent });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     holding = true;
     const changing = h.pool.setModel(id, { model: "model-beta" });
     await waitFor(() => exitHeld, "the answer and the exit held");

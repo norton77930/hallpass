@@ -28,7 +28,7 @@ const box = () => document.querySelector<HTMLTextAreaElement>(".agent-conversati
 const area = () => document.querySelector<HTMLElement>(".agent-conversation-composer")!;
 const sendButton = () => screen.getByRole("button", { name: ui("conversation.composer.send") }) as HTMLButtonElement;
 const chips = () => screen.queryAllByRole("listitem").filter((item) => item.closest("[data-attachments]") !== null);
-const firstUse = () => screen.getByRole("region", { name: ui("conversation.firstUse.title").replace("{agent}", "Claude Code") });
+const firstUse = () => screen.getByRole("region", { name: ui("conversation.firstUse.title").replace("{agent}", "Usher") });
 
 type Sent = { type: string; commandId?: string; payload: Record<string, unknown> };
 const sentOf = (port: FakeAgentPort, type: string): Sent[] => (port.sent as Sent[]).filter((message) => message.type === type);
@@ -39,7 +39,7 @@ function drop(files: File[]): void {
 }
 const csv = (name = "data.csv") => new File([new Uint8Array(12).fill(66)], name, { type: "text/csv" });
 
-const CONSENT_ONLY: ConversationPanelState = { ...CONVERSATION_READY, consent: "unknown", agents: [{ agent: "claude-code", availability: "ready" }] };
+const CONSENT_ONLY: ConversationPanelState = { ...CONVERSATION_READY, consent: "unknown", agents: [{ agent: "usher", availability: "ready" }] };
 const opened = (base: ConversationPanelState): ConversationPanelState => ({
   ...base,
   consent: "granted",
@@ -76,7 +76,7 @@ describe("022 US5 attachments are held and kept like the words", () => {
 
     fireEvent.click(within(firstUse()).getByRole("button", { name: ui("conversation.firstUse.allow") }));
     project(port, withConversation({ ...CONSENT_ONLY, consent: "granted" }));
-    expect(commandsSent(port).at(-1)).toEqual({ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } });
+    expect(commandsSent(port).at(-1)).toEqual({ type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } });
     project(port, withConversation(opened(CONSENT_ONLY)));
     await settle();
     const piece = sentOf(port, "ui.conversation.attach")[0]!;

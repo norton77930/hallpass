@@ -43,7 +43,6 @@ import { ensureScratchFolder, isDirectory, scratchFolderPath } from "./folders.j
 import { redact, withoutEnvironmentValues, withoutUserProfile, withSecrets } from "./redact.js";
 import { checkReply, questionFromRequest, summarize } from "./questions.js";
 import { killTree } from "./run-command.js";
-import { defaultUserEnvironmentPorts, keyNameOnlyInUserSettings, type UserEnvironmentPorts } from "./user-environment.js";
 
 /**
  * One conversation with the owner's own coding agent, and the broker's pool of them (019 T539;
@@ -129,18 +128,6 @@ export const systemClock: Clock = {
   },
 };
 
-/**
- * 042 R-556 / R-557: what a `session/new` / `session/load` / `session/resume` carries for this agent: an entry locked by
- * Claude Code's tool list gets `tools: []` (none of its own tools) and `strictMcpConfig` (no MCP
- * server but the session's own `hallpass`), on every session of every run. Passed as session options:
- * nothing in the owner's Claude settings or installation is written. M1 measured both are needed:
- * `tools: []` alone still ran a user-level MCP tool. Any other lock is not a session option.
- */
-export function sessionMeta(agent: ConversationAgent): { _meta: Record<string, unknown> } | undefined {
-  if (describeAgent(agent).lock.kind !== "claude-tool-list") return undefined;
-  return { _meta: { claudeCode: { options: { tools: [], strictMcpConfig: true } } } };
-}
-
 export type CommandOutcome<T = undefined> = { ok: true; value?: T } | { ok: false; error: ConversationError };
 /** Whether an agent run may start - a new conversation's, or a stopped one's again (the broker's consent check, FR-299). */
 export type ResumeGate = () => Promise<CommandOutcome>;
@@ -223,38 +210,19 @@ function toolKind(kind: unknown): ToolKind {
 }
 
 /**
- * The adapter's own name for the tool, when it gives one: the Claude adapter's `_meta.claudeCode.toolName`
- * only (042 review: no other namespace is read, so another agent's `_meta` cannot name a browser tool).
- */
-function adapterToolName(meta: unknown): string | undefined {
-  if (!meta || typeof meta !== "object") return undefined;
-  const claudeCode = (meta as { claudeCode?: unknown }).claudeCode;
-  if (!claudeCode || typeof claudeCode !== "object") return undefined;
-  const name = (claudeCode as { toolName?: unknown }).toolName;
-  return typeof name === "string" && name.length > 0 ? name : undefined;
-}
-
-/**
  * 042 R-555 (contracts/permission-answers.md): the browser tool a permission request names, when it
  * names one of the session's own `hallpass` server - `serverName` is this run's entry name - and only
- * then. A tool name the adapter gives (`_meta.claudeCode.toolName`, the Claude adapter's
- * `mcp__<server>__<tool>`) decides when there is one; otherwise the title `<server> - <tool> (MCP)`.
- * Both are matched whole and `<tool>` must be in the contracts' tool list, so `hallpass - evil (MCP)`
- * or `mcp__hallpass_x__click` names none.
+ * then: the title `<server> - <tool> (MCP)`, matched whole, and `<tool>` must be in the contracts' tool
+ * list, so `hallpass - evil (MCP)` names none. 044 (R-590): no `_meta` names a tool - the Claude
+ * adapter's `_meta.claudeCode.toolName` went with Claude Code's panel path.
  */
 export function requestedBrowserTool(toolCall: { title?: string | null; _meta?: unknown }, serverName: string): AgentToolName | undefined {
-  const named = adapterToolName(toolCall._meta);
-  const prefix = `mcp__${serverName}__`;
   const titled = `${serverName} - `;
   const suffix = " (MCP)";
   const tool =
-    named !== undefined
-      ? named.startsWith(prefix)
-        ? named.slice(prefix.length)
-        : undefined
-      : typeof toolCall.title === "string" && toolCall.title.startsWith(titled) && toolCall.title.endsWith(suffix)
-        ? toolCall.title.slice(titled.length, -suffix.length)
-        : undefined;
+    typeof toolCall.title === "string" && toolCall.title.startsWith(titled) && toolCall.title.endsWith(suffix)
+      ? toolCall.title.slice(titled.length, -suffix.length)
+      : undefined;
   return tool !== undefined && (AGENT_TOOL_NAMES as readonly string[]).includes(tool) ? (tool as AgentToolName) : undefined;
 }
 
@@ -450,8 +418,6 @@ export type ConversationDeps = {
   /** S6 (T552, R-321/R-322): the browser connection handed to each agent run. None: no `mcpServers`. */
   browser?: ConversationBrowserAccess;
   log?: (code: string, detail?: string) => void;
-  /** 023 R-369: what the key-name check reads; the machine's own by default. */
-  userEnvironment?: UserEnvironmentPorts;
   /** 025 R-406: the agent itself reported other models or values (`config_option_update`); the overview follows. */
   onModelChange?: (conversation: Conversation) => void;
   /** 025: the bound on each model or effort set request (MODEL_SET_BOUND_MS). */
@@ -506,8 +472,6 @@ export function spawnAgentProcess(spec: AdapterLaunchSpec, cwd: string): ChildPr
     env: { ...process.env, ...spec.env },
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
-    // 021: a batch-file agent (Hermes' hermes-acp.cmd) comes as one command line quoted for cmd.exe.
-    ...(spec.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
   });
 }
 
@@ -598,12 +562,6 @@ export class Conversation {
   private browserCheck: ClockTimer | undefined;
   /** 023 R-365 (data-model `browserNoticeSent`): one `browser-tools-missing` per conversation, restarts included. */
   private browserNoticeSent = false;
-  /** 023 R-369: a turn of this run went through - a later failure is not the "first message" any more. */
-  private turnWentThrough = false;
-  /** 023 R-369: this run already looked for a key the browser cannot see. */
-  private keyNameChecked = false;
-  /** 024 R-379: that look, once begun: resolves with the variable it named, if any. */
-  private keyNameCheck: Promise<string | undefined> | undefined;
   /**
    * 023 R-367 (FR-371/372): the last lines the latest run printed about itself, scrubbed and cut.
    * Memory only - never logged, never written; a new run starts a new list, removal drops it.
@@ -725,9 +683,6 @@ export class Conversation {
     // 023 R-365: a new run, a new greeting to wait for (it may come before `session/new` answers).
     this.browserAttachedRun = false;
     this.cancelBrowserCheck();
-    this.turnWentThrough = false;
-    this.keyNameChecked = false;
-    this.keyNameCheck = undefined;
     // 025: a new run reports its models afresh (R-406).
     this.modelStateValue = undefined;
     this.openedOfferValue = undefined;
@@ -806,8 +761,7 @@ export class Conversation {
         step = "session/resume";
         this.sessionId = request.resume;
         const resumed = await this.request(() =>
-          // 042 R-557: a resume carries the lock as a new session and a load do.
-          connection.agent.request("session/resume", { sessionId: request.resume!, cwd: request.cwd, mcpServers, ...sessionMeta(this.agent) }),
+          connection.agent.request("session/resume", { sessionId: request.resume!, cwd: request.cwd, mcpServers }),
         );
         await settle();
         if (!this.contentShown) this.replayNoneValue = true;
@@ -818,14 +772,8 @@ export class Conversation {
         if (init.agentCapabilities?.loadSession !== true) throw new Error("the agent cannot load a conversation");
         this.sessionId = request.resume;
         this.replay = this.contentShown ? "drop" : "show";
-        // 042 R-557: every load carries the lock, as every new session does (Claude Code).
         const loaded = await this.request(() =>
-          connection.agent.request("session/load", {
-            sessionId: request.resume!,
-            cwd: request.cwd,
-            mcpServers,
-            ...sessionMeta(this.agent),
-          }),
+          connection.agent.request("session/load", { sessionId: request.resume!, cwd: request.cwd, mcpServers }),
         );
         await settle();
         this.flushText();
@@ -834,9 +782,7 @@ export class Conversation {
         opened = loaded;
       } else {
         step = "session/new";
-        const created = await this.request(() =>
-          connection.agent.request("session/new", { cwd: request.cwd, mcpServers, ...sessionMeta(this.agent) }),
-        );
+        const created = await this.request(() => connection.agent.request("session/new", { cwd: request.cwd, mcpServers }));
         this.sessionId = created.sessionId;
         modes = created.modes;
         opened = created;
@@ -888,16 +834,7 @@ export class Conversation {
       }
       const failedAt = step === "initialize" || step === "session/set_mode" ? step : "session/new";
       const refused = startFailure(this.agent, failedAt, error, request.versions, this.runEnv());
-      if (refused.code === MODEL_UNREACHABLE_NOTICE) {
-        this.deps.log?.("conversation.model-unreachable", `${this.conversationId} ${refused.detail}`);
-        // 023 R-369: said before the start's own failure goes back, so it is in the conversation's log first.
-        const variable = await this.sayKeyOnlyInUserSettings();
-        // 023 R-369 (FR-369): a first start's conversation is dropped with its failure, so the notice
-        // never reaches the panel; the same hint goes in the failure the panel does show. Name only.
-        if (variable !== undefined && request.resume === undefined) {
-          return { ok: false, error: startFailure(this.agent, failedAt, error, request.versions, this.runEnv(), keyEnvHint(this.agent, variable)) };
-        }
-      }
+      if (refused.code === MODEL_UNREACHABLE_NOTICE) this.deps.log?.("conversation.model-unreachable", `${this.conversationId} ${refused.detail}`);
       return { ok: false, error: refused };
     }
 
@@ -1261,35 +1198,6 @@ export class Conversation {
     }, BROWSER_CHECK_MS);
   }
 
-  /**
-   * 023 R-369 (D-023-6, FR-369/370): after a start or first turn failed for the agent's model or key,
-   * whether the variable its settings name as its key source is in the owner's user settings but not in
-   * what this run got (nor in the agent's own `.env`) - the browser started before it was set. Once per
-   * run, only for an agent whose description says where that name is. Names only: no value is read
-   * into Hallpass, and nothing of it goes to the broker log. Gives the variable's name when it said so.
-   */
-  private sayKeyOnlyInUserSettings(): Promise<string | undefined> {
-    if (this.keyNameChecked || describeAgent(this.agent).keyNameSource !== "hermes-config") return Promise.resolve(undefined);
-    this.keyNameChecked = true;
-    this.keyNameCheck = (async () => {
-      const variable = await keyNameOnlyInUserSettings(this.runEnv(), this.deps.userEnvironment ?? defaultUserEnvironmentPorts).catch(
-        () => undefined,
-      );
-      if (variable === undefined) return undefined;
-      this.enqueue({ type: "notice", code: "key-env-not-in-browser", agent: this.agent, variable, text: keyEnvHint(this.agent, variable) });
-      return variable;
-    })();
-    return this.keyNameCheck;
-  }
-
-  /**
-   * 024 R-379: this run's key-name check (023 R-369) once a failure began it - its notice said when it
-   * resolves, with the variable's name if it found one; none when no check began.
-   */
-  get keyNameCheckDone(): Promise<string | undefined> | undefined {
-    return this.keyNameCheck;
-  }
-
   private sayBrowserToolsMissing(): void {
     if (this.browserNoticeSent) return;
     this.browserNoticeSent = true;
@@ -1504,7 +1412,6 @@ export class Conversation {
       .then(
         async (response) => {
           await settle();
-          this.turnWentThrough = true;
           // R-316: the turn is over only once a drifted mode is set back.
           await this.modeReset;
           if (response.stopReason !== "end_turn" && response.stopReason !== "cancelled") {
@@ -1532,8 +1439,6 @@ export class Conversation {
             // R-356 / FR-355: where the agent's own setting lives.
             this.deps.log?.("conversation.model-unreachable", `${this.conversationId} ${clip(clean, 600)}`);
             this.enqueue({ type: "notice", code: MODEL_UNREACHABLE_NOTICE, text: shown(`${modelSetupHint(this.agent)} The agent said: ${clean}`, 2048) });
-            // 023 R-369: the first message of the run - said when the check is done, the turn ends now.
-            if (!this.turnWentThrough) void this.sayKeyOnlyInUserSettings();
           } else {
             this.enqueue({ type: "notice", code: "turn-failed", text: shown(`The agent's turn failed: ${clean}`, 2048) });
           }
@@ -2073,8 +1978,6 @@ const MODEL_UNREACHABLE: readonly RegExp[] = [
   /\b40[13]\b|unauthori[sz]ed|forbidden|authentication failed|invalid[ _-]?api[ _-]?key|incorrect api key/iu,
   /\b[A-Z][A-Z0-9_]*_(?:API_KEY|KEY|TOKEN)\b[^\n]{0,40}\b(?:not set|missing|unset|required|empty)\b/u,
   /\b(?:missing|no)\b[^\n]{0,20}\bapi[ _-]?key\b/iu,
-  // R-358: Hermes with no model chosen yet ("not connected to any AI provider yet. Run `hermes model`").
-  /not connected to any (?:ai )?provider|\bno (?:ai |model )?provider\b|\bhermes model\b/iu,
 ];
 
 export function isModelUnreachable(text: string): boolean {
@@ -2092,11 +1995,10 @@ export { withoutEnvironmentValues };
 
 /**
  * T692 (R-356, FR-355): a start the agent refused because its model is out of reach (a 401, a refused
- * connection, R-358: no provider chosen yet) says where the agent's own setting lives, as a turn does;
- * any other refusal is `classifyStartFailure`'s - a version problem only when another version than the
- * tested one was found, or the modes it offers do not fit (`session/set_mode`, said as `session/new`).
- * `env` is everything the agent ran with: no value of it is said (SC-161). 023 R-369: `keyHint`, when
- * given, follows the setup hint - before the agent's own words, so the 600-character cut never reaches it.
+ * connection) says where the agent's own setting lives, as a turn does; any other refusal is
+ * `classifyStartFailure`'s - a version problem only when another version than the tested one was
+ * found, or the modes it offers do not fit (`session/set_mode`, said as `session/new`). `env` is
+ * everything the agent ran with: no value of it is said (SC-161).
  */
 function startFailure(
   agent: ConversationAgent,
@@ -2104,23 +2006,12 @@ function startFailure(
   error: unknown,
   versions: StartFailureVersions,
   env: Readonly<Record<string, string | undefined>>,
-  keyHint?: string,
 ): ConversationError {
   const shownStep = step === "initialize" ? "initialize" : "session/new";
   const classified = classifyStartFailure(shownStep, error, versions, env, step === "session/set_mode");
   const said = errorMessage(error);
   if (classified.code === "agent-missing" || !isModelUnreachable(said)) return classified;
-  const hints = keyHint === undefined ? modelSetupHint(agent) : `${modelSetupHint(agent)} ${keyHint}`;
-  return failure(MODEL_UNREACHABLE_NOTICE, `${hints} The agent said (${shownStep}): ${withoutEnvironmentValues(said, env)}`).error;
-}
-
-/**
- * 023 R-369 (D-023-6, FR-369/370): the variable named as the agent's key source is in the owner's user
- * settings, but this browser started before it was. `variable` is a name (`conversationEnvNameSchema`),
- * never a value.
- */
-function keyEnvHint(agent: ConversationAgent, variable: string): string {
-  return `${variable} is set in your Windows user settings, but this browser started before it was, so ${describeAgent(agent).label} did not get it. Quit the browser completely (also when it keeps running in the background), then open it again.`;
+  return failure(MODEL_UNREACHABLE_NOTICE, `${modelSetupHint(agent)} The agent said (${shownStep}): ${withoutEnvironmentValues(said, env)}`).error;
 }
 
 /** R-319: a `session/load` refused for an unknown session marks the entry "cannot continue" (FR-304). */
@@ -2158,8 +2049,6 @@ export type ConversationPoolOptions = {
   folderExists?: (path: string) => Promise<boolean>;
   newConversationId?: () => string;
   log?: (code: string, detail?: string) => void;
-  /** 023 R-369: what the key-name check reads (Hermes' files, the user's variable names); the machine's own by default. */
-  userEnvironment?: UserEnvironmentPorts;
   /** 025 R-401: each agent's last offer and the owner's last choice (`agent-models.json`); in memory by default. */
   models?: ModelStore;
 };
@@ -2557,7 +2446,8 @@ export class ConversationPool {
   }
 
   async views(): Promise<ConversationView[]> {
-    const entries = await this.options.index.list();
+    // 044 review N1: Usher alone is listed, whatever the index holds (the start prune is hygiene).
+    const entries = (await this.options.index.list()).filter((entry) => !isRetired(entry.agent));
     this.watchReleases(entries.filter((entry) => this.foreign(entry)).map((entry) => entry.conversationId));
     // R-354: a first start under way, listed (newest first, as the index lists) until it ends.
     const listed = new Set(entries.map((entry) => entry.conversationId));
@@ -2714,7 +2604,6 @@ export class ConversationPool {
       ...(this.options.spawnAgent === undefined ? {} : { spawnAgent: this.options.spawnAgent }),
       ...(this.options.browser === undefined ? {} : { browser: this.options.browser }),
       ...(this.options.log === undefined ? {} : { log: this.options.log }),
-      ...(this.options.userEnvironment === undefined ? {} : { userEnvironment: this.options.userEnvironment }),
     });
     this.conversations.set(conversationId, conversation);
     return conversation;

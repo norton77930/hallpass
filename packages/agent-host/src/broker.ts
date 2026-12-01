@@ -18,6 +18,7 @@ import { checkAgentReadiness, defaultAgentPorts, type ReadinessAttempt } from ".
 import { watchBrowserProcess } from "./broker/browser-process.js";
 import { createBrowserAccess } from "./broker/browser-token.js";
 import { createAgentLauncher, createCommandHandler, fileConsentStore, type CommandHandler, type ReadinessResult } from "./broker/commands.js";
+import { pruneRetiredConversations } from "./broker/conversation-index.js";
 import { createFolderActions, fileFolderList, folderListPath } from "./broker/folders.js";
 import { conversationIndexPath, fileConversationIndex } from "./broker/index-store.js";
 import { agentModelsPath, fileModelStore } from "./broker/model-store.js";
@@ -28,7 +29,6 @@ import { installSkill, readSkillStates, type SkillEnvironment } from "./agent-sk
 import { createBrokerLifetime } from "./broker/lifetime.js";
 import { redact } from "./broker/redact.js";
 import { runCommand } from "./broker/run-command.js";
-import { readTestMachine, testMachinePorts, testMachineReadinessEnv } from "./broker/test-machine.js";
 import { readBrokerTestOverrides, testInstallRun } from "./broker/test-mode.js";
 import { ensurePrivateDirectorySync, HOST_FILE_MODE } from "./host-files.js";
 import { hostDataDirectory, isWindowsDeviceName } from "./host-paths.js";
@@ -59,8 +59,7 @@ import { hostDataDirectory, isWindowsDeviceName } from "./host-paths.js";
  * `HALLPASS_BROKER_TEST_AGENT` (a JSON argv) replaces every adapter launch - so the relay-process
  * tests can put a real tree under the job without an installed agent - and
  * `HALLPASS_BROKER_TEST_IDLE_MS` shortens the idle limit for the packaged gate (`broker/test-mode.ts`);
- * for the settings page's gate (024), `HALLPASS_BROKER_TEST_MACHINE` makes up the machine the readiness
- * check looks at and `HALLPASS_BROKER_TEST_INSTALL` runs in place of `npm ci`; for the model picker's
+ * for the settings page's gate (024), `HALLPASS_BROKER_TEST_INSTALL` runs in place of `npm ci`; for the model picker's
  * (025), `HALLPASS_BROKER_TEST_MODEL_SET_MS` shortens the 30 s bound on a model or effort set request.
  */
 
@@ -202,6 +201,12 @@ async function main(): Promise<void> {
     // T563: the store logged it and keeps the code; the panel hears it in the next overview.
     onNotice: () => handler?.scheduleOverview(),
   });
+  // 044 R-591: retired agents' conversations leave the list before the relay dial, so before any overview.
+  const pruned = await pruneRetiredConversations(index, { selfPid: process.pid }).catch(() => {
+    log("broker.prune-failed");
+    return 0;
+  });
+  if (pruned > 0) log("broker.conversations-pruned", String(pruned));
   const folders = fileFolderList({ path: folderListPath(dataDir), log });
   const folderActions = createFolderActions({ folders, log });
   const ports = defaultAgentPorts();
@@ -211,18 +216,14 @@ async function main(): Promise<void> {
   const testInstall = testMode.install === undefined ? runCommand : testInstallRun(testMode.install);
   const launcher = createAgentLauncher({ ports, ...(testAgent === undefined ? {} : { testAgent }) });
   /**
-   * 024 R-374 (T755): the settings page's check - bounded at 5 s per command, with version, time,
-   * browser tools and Hermes' setup steps. Under the test agent every agent is the test agent - ready,
-   * unless `HALLPASS_BROKER_TEST_MACHINE` names a machine file: then the same check runs on the
-   * machine it describes (`broker/test-machine.ts`), read again for every check. `attempt` is the
-   * background retry of a `--version` that timed out (the launch bound, and its stop).
+   * 024 R-374 (T755): the settings page's check - bounded at 5 s per command, with version, time and
+   * browser tools. Under the test agent every agent is the test agent - ready. `attempt` is the
+   * background retry of a sign-in check that timed out (its bound, and its stop).
    */
   const checkAgent = async (agent: ConversationAgent, attempt?: ReadinessAttempt): Promise<ReadinessResult> => {
     const retry = attempt === undefined ? {} : { boundMs: attempt.boundMs, signal: attempt.signal };
-    if (testAgent === undefined) return checkAgentReadiness(agent, ports, { env: process.env, ...retry });
-    const machine = testMode.machineFile === undefined ? undefined : await readTestMachine(testMode.machineFile);
-    if (machine === undefined) return { availability: { ...(await launcher.availability(agent)), checkedAt: new Date().toISOString(), browserTools: "available" } };
-    return checkAgentReadiness(agent, testMachinePorts(ports, machine), { env: testMachineReadinessEnv(process.env, dataDir), ...retry });
+    if (testAgent === undefined) return checkAgentReadiness(agent, ports, retry);
+    return { availability: { ...(await launcher.availability(agent)), checkedAt: new Date().toISOString(), browserTools: "available" } };
   };
   /**
    * 026 (R-411): the Hallpass skill's folders - the owner's profile, or under the test agent a profile in

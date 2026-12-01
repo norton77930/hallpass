@@ -7,7 +7,6 @@ import type { AgentTestRunnerPort } from "./commands.js";
 import { Conversation, systemClock, type Clock, type LaunchResolution } from "./conversation.js";
 import { killTreeAsync } from "./run-command.js";
 import { writeLastTest } from "./shared-agent-state.js";
-import type { UserEnvironmentPorts } from "./user-environment.js";
 import { joinUnder } from "./data-path.js";
 
 /**
@@ -20,9 +19,9 @@ import { joinUnder } from "./data-path.js";
  * `last-test.json` (R-375), where every browser's settings page reads it.
  *
  * The result says how the start went, whether the model answered (and how fast, or why not in the
- * agent's redacted words), whether the agent's runs get the browser tools (from the local check), and
- * for Hermes the *name* of its key variable when 023 R-369 found it outside the browser's environment.
- * No prompt text, answer or key value is kept.
+ * agent's redacted words), and whether the agent's runs get the browser tools (from the local check).
+ * No prompt text, answer or key value is kept. 044: 023 R-369's key-variable name (`keyHint`, Hermes
+ * only) is no longer looked for.
  */
 
 /** The one prompt; a word any model can say back. */
@@ -39,7 +38,6 @@ export type AgentTestRunnerOptions = {
   /** From the local check (R-374): whether this agent's runs get the browser tools. */
   browserTools: (agent: ConversationAgent) => Promise<AgentTestResult["browserTools"]>;
   spawnAgent?: (spec: AdapterLaunchSpec, cwd: string) => ChildProcess;
-  userEnvironment?: UserEnvironmentPorts;
   log?: (code: string, detail?: string) => void;
   clock?: Clock;
   boundMs?: number;
@@ -87,7 +85,6 @@ export function createAgentTestRunner(options: AgentTestRunnerOptions): AgentTes
     const browserTools = options.browserTools(agent).catch((): AgentTestResult["browserTools"] => "missing-component");
     let start: AgentTestResult["start"] = "ok";
     let model: AgentTestResult["model"] = { answered: false, reason: "The agent did not answer." };
-    let keyHint: string | undefined;
     let conversation: Conversation | undefined;
     try {
       await mkdir(folder, { recursive: true });
@@ -106,7 +103,6 @@ export function createAgentTestRunner(options: AgentTestRunnerOptions): AgentTes
           },
           ...(options.spawnAgent === undefined ? {} : { spawnAgent: options.spawnAgent }),
           ...(options.log === undefined ? {} : { log: options.log }),
-          ...(options.userEnvironment === undefined ? {} : { userEnvironment: options.userEnvironment }),
         });
         conversation = testConversation;
         live.add(testConversation);
@@ -126,29 +122,6 @@ export function createAgentTestRunner(options: AgentTestRunnerOptions): AgentTes
               done(true);
             };
           });
-        /** `work`'s value, or none once the deadline comes first. */
-        const withinDeadline = <T>(work: Promise<T>): Promise<T | undefined> =>
-          new Promise<T | undefined>((done) => {
-            const left = deadline - clock.now();
-            if (left <= 0) return done(undefined);
-            const timer = clock.setTimer(() => done(undefined), left);
-            work.then(
-              (value) => {
-                timer.cancel();
-                done(value);
-              },
-              () => {
-                timer.cancel();
-                done(undefined);
-              },
-            );
-          });
-        const keyNotice = () => {
-          for (const { event } of events) {
-            if (event.type === "notice" && event.code === "key-env-not-in-browser" && event.variable !== undefined) return event.variable;
-          }
-          return undefined;
-        };
         let lateTimer: { cancel(): void } | undefined;
         const timeLeft = new Promise<"late">((done) => {
           lateTimer = clock.setTimer(() => done("late"), Math.max(deadline - clock.now(), 0));
@@ -181,7 +154,6 @@ export function createAgentTestRunner(options: AgentTestRunnerOptions): AgentTes
               for (const { event } of events.splice(from)) {
                 if (event.type === "text" && event.role === "agent" && event.text.trim().length > 0) answered = true;
                 if (event.type === "notice" && (event.code === "agent-model-unreachable" || event.code === "turn-failed")) failedReason = event.text;
-                if (event.type === "notice" && event.code === "key-env-not-in-browser" && event.variable !== undefined) keyHint = event.variable;
                 if (event.type === "state") {
                   if (event.state === "running" || event.state === "waiting-for-owner") sawRunning = true;
                   else if (sawRunning) ended = true;
@@ -205,13 +177,6 @@ export function createAgentTestRunner(options: AgentTestRunnerOptions): AgentTes
             }
           }
         }
-        // 023 R-369: the key-name check is said (as a notice) when the model or key failed; names only.
-        // A first turn that failed so begins it as the turn ends, and its query may take seconds: the
-        // result waits for it, within the Test's bound. (A start that failed so has already waited.)
-        const keyCheck = testConversation.keyNameCheckDone;
-        if (keyCheck !== undefined) keyHint ??= await withinDeadline(keyCheck);
-        await new Promise<void>((done) => setImmediate(done));
-        keyHint ??= keyNotice();
       }
     } catch (error) {
       options.log?.("broker.agent-test-failed", `${agent} ${error instanceof Error ? error.name : "unknown"}`);
@@ -237,7 +202,6 @@ export function createAgentTestRunner(options: AgentTestRunnerOptions): AgentTes
       start,
       model,
       browserTools: tools,
-      ...(keyHint === undefined ? {} : { keyHint }),
       ranAt: new Date(clock.now()).toISOString(),
     };
     await writeLastTest(options.dataDir, agent, result);

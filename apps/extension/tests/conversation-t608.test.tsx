@@ -37,13 +37,10 @@ const result = (port: FakeAgentPort, payload: Record<string, unknown>) =>
 const chipOf = (kind: string) => document.querySelector<HTMLElement>(`[data-chip=${kind}]`)!;
 const notice = () => document.querySelector<HTMLElement>(".agent-conversation-notice")!;
 
-const BROKER_UNREADABLE = "Claude Code was found, but `--version` did not print a version number.";
+const BROKER_UNREADABLE = "Usher was found, but `--version` did not print a version number.";
 const UNREADABLE: ConversationPanelState = {
   ...CONVERSATION_READY,
-  agents: [
-    { agent: "claude-code", availability: "version-problem", detail: BROKER_UNREADABLE },
-    { agent: "hermes", availability: "ready", version: "0.22.2" },
-  ],
+  agents: [{ agent: "usher", availability: "version-problem", detail: BROKER_UNREADABLE }],
 };
 
 describe("T608 the Conversation tab", () => {
@@ -66,18 +63,16 @@ describe("T608 the Conversation tab", () => {
   }
 
   describe("M1 an agent whose version cannot be read", () => {
-    // 024 D-024-3: the panel says only that the version does not fit and links to the agent's card; the
-    // worker's own sentence (and the unreadable-version words) are on the settings page now.
-    it.each(["en-US", "zh-TW"] as const)("in %s says so in the panel's words in the menu row, without the broker's English", async (locale) => {
+    // 024 D-024-3: the worker's own sentence (and the unreadable-version words) are on the settings page.
+    // 044 R-596: a version that cannot be read is put right by the download, so the panel shows the first-open
+    // card's download step in its own words and never the broker's English.
+    it.each(["en-US", "zh-TW"] as const)("in %s shows the first-open card's download step, without the broker's English", async (locale) => {
       await open(UNREADABLE, locale);
-      const said = lookup("conversation.agentMenu.notReady.version", locale).replace("{agent}", "Claude Code");
 
-      fireEvent.click(chipOf("agent"));
-      // The menu's row: the setup card (042 FR-599) lists the agent in an `li[data-agent]` of its own.
-      const row = screen.getByRole("menu").querySelector<HTMLElement>("li[data-agent=claude-code]")!;
-      expect(row.querySelector(".agent-conversation-reason")?.textContent).toBe(said);
-      expect(row.textContent).not.toContain("--version");
-      expect(row.querySelector("[role=menuitemradio]")?.hasAttribute("disabled")).toBe(true);
+      const card = document.querySelector<HTMLElement>("[data-usher-card]")!;
+      expect(card.getAttribute("data-usher-card")).toBe("needs-download");
+      expect(within(card).getByRole("button", { name: lookup("conversation.usher.download", locale) })).toBeTruthy();
+      expect(card.textContent).not.toContain("--version");
     });
   });
 

@@ -174,5 +174,21 @@ export function fileConversationIndex(options: FileConversationIndexOptions): Fi
       change((entries) => [...entries.filter((item) => item.conversationId !== entry.conversationId), structuredClone(entry)]),
     // FR-304: the entry and nothing else - not the scratch folder, not the agent's own record.
     remove: (conversationId) => change((entries) => entries.filter((item) => item.conversationId !== conversationId)),
+    // 044 R-591: one change for all of them, and no write at all when none goes (a start after the first).
+    removeWhere: (drop) => {
+      const run = async (): Promise<number> => {
+        const entries = await read();
+        const kept = entries.filter((item) => !drop(item));
+        const gone = entries.length - kept.length;
+        if (gone === 0) return 0;
+        const raisedBefore = notice !== undefined;
+        await writeHostFileAtomically(path, { version: 1, entries: pruneEntries(kept, now()) });
+        if (raisedBefore) notice = undefined;
+        return gone;
+      };
+      const result = queue.then(run, run);
+      queue = result.catch(() => undefined);
+      return result;
+    },
   };
 }

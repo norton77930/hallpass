@@ -38,10 +38,7 @@ const log = () => document.querySelector<HTMLElement>(".agent-conversation-log")
 const NEEDS: ConversationPanelState = {
   ...CONVERSATION_READY,
   consent: "unknown",
-  agents: [
-    { agent: "claude-code", availability: "ready" },
-    { agent: "codex", availability: "missing" },
-  ],
+  agents: [{ agent: "usher", availability: "ready" }],
 };
 
 describe("T606 the Conversation tab", () => {
@@ -84,7 +81,7 @@ describe("T606 the Conversation tab", () => {
     expect(screen.queryByRole("region", { name: t("conversation.welcome.title") })).toBeNull();
     expect(box().value).toBe("");
     // The card still sits above the box.
-    expect(screen.getByRole("region", { name: t("conversation.firstUse.title").replace("{agent}", "Claude Code") })).toBeTruthy();
+    expect(screen.getByRole("region", { name: t("conversation.firstUse.title").replace("{agent}", "Usher") })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: t("conversation.firstUse.cancel") }));
     expect(document.querySelector(".agent-conversation-held")).toBeNull();
@@ -111,7 +108,7 @@ describe("T606 the Conversation tab", () => {
   it.each(["en-US", "zh-TW"] as const)("A3: in %s the box asks for the answer above while a card waits", async (locale) => {
     await open(CONVERSATION_OPEN, locale);
     const t = (key: string) => lookup(key, locale);
-    const name = t("conversation.composer.label").replace("{agent}", "Claude Code");
+    const name = t("conversation.composer.label").replace("{agent}", "Usher");
     expect(box().placeholder).toBe(name);
     emitEvent(port, 1, { type: "question", requestId: "q-1", message: "Pick one", fields: [{ key: "note", kind: "text", label: "Note", required: false, maxLength: 50 }] });
     expect(box().placeholder).toBe(t("conversation.composer.waiting"));
@@ -181,36 +178,24 @@ describe("T606 the Conversation tab", () => {
     }
   });
 
-  // 024 R-380: the panel no longer remembers the agent used last - the owner's default is on the settings page.
-  it.each(["en-US", "zh-TW"] as const)("C8: in %s says Ready for each ready agent and never which was used last", async (locale) => {
-    installTabStorage("codex");
-    await open(CONVERSATION_READY, locale);
-    fireEvent.click(document.querySelector<HTMLButtonElement>("[data-chip=agent]")!);
-    const items = ["claude-code", "hermes"].map((agent) => document.querySelector<HTMLElement>(`li[data-agent=${agent}] [role=menuitemradio]`)!);
-    for (const item of items) {
-      expect(item.querySelector(".agent-conversation-availability")?.textContent).toBe(lookup("conversation.availability.ready", locale));
-    }
-    expect(screen.getByRole("menu").textContent).not.toContain(locale === "zh-TW" ? "可以使用 · 上次使用" : "Ready · last used");
-  });
-
   it("C9: marks each drawer row with its agent's badge and the open conversation as current", async () => {
     const other = { ...VIEW, conversationId: "conv-fedcba9876543210", agent: "codex" as const, title: "Other" };
     await open({ ...CONVERSATION_OPEN, conversations: [VIEW, other] });
     fireEvent.click(screen.getByRole("button", { name: ui("conversation.header.list") }));
 
     const row = (id: string) => document.querySelector(`li[data-conversation-id="${id}"]`)!;
-    expect(row(CONVERSATION_ID).querySelector(".agent-conversation-agent-badge")?.textContent).toBe("C");
+    expect(row(CONVERSATION_ID).querySelector(".agent-conversation-agent-badge")?.textContent).toBe("U");
     expect(row("conv-fedcba9876543210").querySelector(".agent-conversation-agent-badge")?.textContent).toBe("X");
     expect(row("conv-fedcba9876543210").querySelector(".agent-conversation-agent-badge")?.getAttribute("aria-hidden")).toBe("true");
     expect(row(CONVERSATION_ID).querySelector(".agent-conversation-entry")?.getAttribute("aria-current")).toBe("true");
     expect(row("conv-fedcba9876543210").querySelector(".agent-conversation-entry")?.hasAttribute("aria-current")).toBe(false);
   });
 
-  it("C10: a press on the popup's own padding leaves the menu open", async () => {
+  it("C10: a press on the popup's own padding leaves the popup open", async () => {
     await open(CONVERSATION_READY);
-    fireEvent.click(document.querySelector<HTMLButtonElement>("[data-chip=agent]")!);
+    fireEvent.click(document.querySelector<HTMLButtonElement>("[data-chip=folder]")!);
     fireEvent.pointerDown(document.querySelector(".agent-conversation-popup")!);
-    expect(screen.getByRole("menu")).toBeTruthy();
+    expect(document.querySelector(".agent-conversation-popup [id]")).not.toBeNull();
   });
 });
 

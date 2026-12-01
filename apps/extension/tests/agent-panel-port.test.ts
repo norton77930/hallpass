@@ -200,8 +200,6 @@ describe("T019 agent panel port", () => {
           conversations: [],
           agents: [],
           folders: [],
-          // 024 R-380: the owner's agent choices; before any broker, all on and no default.
-          choices: { enabled: { "claude-code": true, usher: true, codex: false, hermes: true, deepseek: false }, default: null },
         },
       },
     });
@@ -234,6 +232,24 @@ describe("T019 agent panel port", () => {
         payload: { commandId: "p-1", ok: false, error: { code: "broker-unavailable", detail: expect.any(String) } },
       });
     }
+  });
+
+  it("044 R-596: hands the first-open card's check-agents and install-cancel to the runtime; test stays refused", () => {
+    const diagnostics: string[] = [];
+    const { panel, runtime } = setup({ reportDiagnostic: (code) => diagnostics.push(code) });
+    const forwarded = vi.spyOn(runtime.conversation, "command");
+    const port = fakePanelPort();
+    panel.accept(port);
+
+    port.emit({ type: "ui.conversation.check-agents", payload: { agent: "usher" }, commandId: "p-2" });
+    port.emit({ type: "ui.conversation.install-cancel", payload: { agent: "usher" }, commandId: "p-3" });
+    port.emit({ type: "ui.conversation.test", payload: { agent: "usher" }, commandId: "p-4" });
+
+    expect(forwarded.mock.calls.map(([command]) => command)).toEqual([
+      { type: "ui.conversation.check-agents", payload: { agent: "usher" }, commandId: "p-2" },
+      { type: "ui.conversation.install-cancel", payload: { agent: "usher" }, commandId: "p-3" },
+    ]);
+    expect(diagnostics).toEqual(["agent.panel.command-rejected"]);
   });
 
   /**

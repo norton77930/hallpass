@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { killTree, TASKKILL } from "../src/broker/run-command.js";
 import { FOLDER_DIALOG_COMMAND } from "../src/broker/folders.js";
-import { EXPLORER_EXE, taskKillCommand, WHERE_EXE, WINDOWS_POWERSHELL } from "../src/broker/windows-programs.js";
+import { EXPLORER_EXE, taskKillCommand, WINDOWS_POWERSHELL } from "../src/broker/windows-programs.js";
 
 /**
  * Security review 2026-11-05 S7 — a Windows program the broker starts is named by its absolute path.
@@ -15,8 +15,8 @@ import { EXPLORER_EXE, taskKillCommand, WHERE_EXE, WINDOWS_POWERSHELL } from "..
  * the System32 path; `killTree` - the shim's and `cancelStart`'s - used the bare name.
  */
 describe("S7 Windows programs are run by absolute path", () => {
-  it("names taskkill, where, explorer and PowerShell under %SystemRoot%", () => {
-    for (const program of [TASKKILL, WHERE_EXE, EXPLORER_EXE, WINDOWS_POWERSHELL, FOLDER_DIALOG_COMMAND]) {
+  it("names taskkill, explorer and PowerShell under %SystemRoot%", () => {
+    for (const program of [TASKKILL, EXPLORER_EXE, WINDOWS_POWERSHELL, FOLDER_DIALOG_COMMAND]) {
       expect(win32.isAbsolute(program), program).toBe(true);
       expect(program.toLowerCase()).toContain("\\windows\\");
     }
@@ -30,7 +30,7 @@ describe("S7 Windows programs are run by absolute path", () => {
   });
 
   it("no broker source spawns a system program by its bare name", () => {
-    const sources = ["run-command.ts", "folders.ts", "agents.ts", "user-environment.ts"].map((name) =>
+    const sources = ["run-command.ts", "folders.ts", "agents.ts"].map((name) =>
       readFileSync(fileURLToPath(new URL(`../src/broker/${name}`, import.meta.url)), "utf8"),
     );
     for (const source of sources) {

@@ -14,7 +14,7 @@ export const CONVERSATION_ID = "conv-0123456789abcdef";
 
 export const VIEW: ConversationView = {
   conversationId: CONVERSATION_ID,
-  agent: "claude-code",
+  agent: "usher",
   title: "Summarise this table",
   folder: { kind: "scratch" },
   mode: "strict",
@@ -24,15 +24,12 @@ export const VIEW: ConversationView = {
   state: "idle",
 };
 
-/** Both offered agents ready (042: Claude Code and Hermes), consent given, nothing open: the picker. */
+/** The one offered agent ready (044: Usher), consent given, nothing open: the new-conversation box. */
 export const CONVERSATION_READY: ConversationPanelState = {
   available: true,
   consent: "granted",
   conversations: [],
-  agents: [
-    { agent: "claude-code", availability: "ready", version: "2.1.0" },
-    { agent: "hermes", availability: "ready", version: "0.50.0" },
-  ],
+  agents: [{ agent: "usher", availability: "ready", version: "0.3.0" }],
   folders: [],
 };
 

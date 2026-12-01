@@ -3,7 +3,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { refusedSend, renderSettings, ui } from "./fixtures/settings-harness.js";
+import { NOW, refusedSend, renderSettings, ui, withAgent } from "./fixtures/settings-harness.js";
+import { prototypeAState } from "./fixtures/settings-prototype-a.js";
 
 
 /**
@@ -47,17 +48,18 @@ describe("T788 keyboard reach and names", () => {
   });
 
   it("gives every switch its state and every disclosure its expanded state", () => {
-    renderSettings();
+    renderSettings({ route: "tools" });
     for (const toggle of screen.getAllByRole("switch")) expect(["true", "false"]).toContain(toggle.getAttribute("aria-checked"));
+    renderSettings();
     const disclosures = document.querySelectorAll<HTMLElement>("button[aria-controls][aria-expanded]");
-    expect(disclosures.length).toBe(3); // 042: one card per offered agent (Claude Code, Usher, Hermes)
+    expect(disclosures.length).toBe(1); // 044: one card, Usher's
     for (const disclosure of disclosures) expect(["true", "false"]).toContain(disclosure.getAttribute("aria-expanded"));
   });
 
   it("opens and closes a card from the keyboard (a native button: Enter and Space click it)", () => {
     renderSettings();
-    const claude = document.querySelector<HTMLElement>("[data-agent='claude-code']") as HTMLElement;
-    const disclosure = claude.querySelector("button[aria-expanded]") as HTMLButtonElement;
+    const usher = document.querySelector<HTMLElement>("[data-agent='usher']") as HTMLElement;
+    const disclosure = usher.querySelector("button[aria-expanded]") as HTMLButtonElement;
     disclosure.focus();
     expect(document.activeElement).toBe(disclosure);
     expect(disclosure.tagName).toBe("BUTTON");
@@ -104,13 +106,14 @@ describe("T788 landmarks and headings", () => {
 
 describe("T788 notices are announced politely", () => {
   it("has a polite live region from the start, and a notice appears inside it", async () => {
-    renderSettings({ send: refusedSend() });
+    // Check again on a card that needs sign-in is a command the worker refuses here.
+    renderSettings({ send: refusedSend(), state: withAgent(prototypeAState(NOW), "usher", () => ({ agent: "usher", availability: "needs-sign-in", version: "0.1.0" })) });
     const region = document.querySelector(".toast-region") as HTMLElement;
     expect(region.getAttribute("role")).toBe("status");
     expect(region.getAttribute("aria-live")).toBe("polite");
     expect(region.textContent).toBe("");
     await act(async () => {
-      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Hermes" }) }));
+      fireEvent.click(screen.getByRole("button", { name: ui("settings.action.checkAgain") }));
     });
     expect(within(region).getByText(ui("settings.error.generic"))).toBeTruthy();
     fireEvent.click(within(region).getByRole("button", { name: ui("settings.toast.dismiss") }));

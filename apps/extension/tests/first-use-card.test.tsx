@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentPanelCommandSchema, type ConversationPanelState } from "@hallpass/contracts";
+import { agentNotesOf } from "../src/agent-entries.js";
 import {
   installAgentPort,
   project,
@@ -15,8 +16,8 @@ import { CONVERSATION_READY, commandsSent, installTabStorage, withConversation }
  * 019/T548 - the first-use card (US3, FR-299 - FR-302, D-019-5, D-019-7, R-314), as 024 leaves it.
  *
  * 024 FR-384, D-024-2: nothing is downloaded or installed from a conversation any more - the card has
- * no Download, no size and no registry line, and an agent that is not ready never reaches it (its
- * reason and the link to the settings page are covered in conversation-agents-024.test.tsx). What is
+ * no Download, no size and no registry line, and an agent that is not ready never reaches it (it gets
+ * the 044 first-open card instead, covered in usher-setup-card-044.test.tsx). What is
  * left is the one-time consent for an agent that is ready: the card says the agent runs with the
  * owner's own settings and that it will use this browser under the site rules; Allow sends the
  * consent, Cancel sends nothing.
@@ -28,10 +29,7 @@ import { CONVERSATION_READY, commandsSent, installTabStorage, withConversation }
 const FIRST_USE: ConversationPanelState = {
   ...CONVERSATION_READY,
   consent: "unknown",
-  agents: [
-    { agent: "claude-code", availability: "ready" },
-    { agent: "codex", availability: "missing" },
-  ],
+  agents: [{ agent: "usher", availability: "ready" }],
 };
 
 const settle = async () => {
@@ -45,7 +43,7 @@ const sendWords = (words = "what is on this page?") => {
   fireEvent.change(box(), { target: { value: words } });
   fireEvent.click(sendButton());
 };
-const card = () => screen.getByRole("region", { name: ui("conversation.firstUse.title").replace("{agent}", "Claude Code") });
+const card = () => screen.getByRole("region", { name: ui("conversation.firstUse.title").replace("{agent}", "Usher") });
 
 describe("T548 the first-use card", () => {
   let port: FakeAgentPort;
@@ -71,7 +69,8 @@ describe("T548 the first-use card", () => {
     sendWords();
 
     const text = card().textContent ?? "";
-    expect(text).toContain(ui("conversation.firstUse.settings").replace("{agent}", "Claude Code"));
+    // 042: an entry with notes says them instead of the general sentence about the agent's own settings.
+    expect(text).toContain(agentNotesOf("usher", "en-US")[0]);
     expect(text).toContain(ui("conversation.firstUse.browser"));
     expect(text).not.toContain("npm registry your own npm is set up for");
     expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
@@ -88,7 +87,7 @@ describe("T548 the first-use card", () => {
 
     project(port, withConversation({ ...FIRST_USE, consent: "granted" }));
     expect(commandsSent(port).filter((command) => (command as { type: string }).type === "ui.conversation.start")).toEqual([
-      { type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } },
+      { type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } },
     ]);
   });
 
@@ -96,7 +95,7 @@ describe("T548 the first-use card", () => {
     await open({ ...FIRST_USE, consent: "granted" });
     sendWords();
 
-    expect(screen.queryByRole("region", { name: /Claude Code/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Usher/ })).toBeNull();
     expect(commandsSent(port).map((command) => (command as { type: string }).type)).toEqual(["ui.conversation.start"]);
   });
 
@@ -106,12 +105,12 @@ describe("T548 the first-use card", () => {
     fireEvent.click(screen.getByRole("button", { name: ui("conversation.firstUse.cancel") }));
 
     expect(commandsSent(port)).toEqual([]);
-    expect(screen.queryByRole("region", { name: /Claude Code/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Usher/ })).toBeNull();
     expect(box().value).toBe("what is on this page?");
   });
 
   it("does not offer the card for an agent that is not ready: Send stays off and nothing is sent", async () => {
-    await open({ ...FIRST_USE, agents: [{ agent: "claude-code", availability: "needs-install", version: "2.1.0" }, FIRST_USE.agents[1]!] });
+    await open({ ...FIRST_USE, agents: [{ agent: "usher", availability: "needs-install", version: "2.1.0" }] });
     fireEvent.change(box(), { target: { value: "what is on this page?" } });
 
     expect(sendButton().disabled).toBe(true);
@@ -123,7 +122,7 @@ describe("T548 the first-use card", () => {
   it("reads in zh-TW", async () => {
     await open(FIRST_USE, "zh-TW");
     sendWords();
-    expect(screen.getByRole("region", { name: "為側欄設定 Claude Code" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "為側欄設定 Usher" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "允許" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "取消" })).toBeTruthy();
   });

@@ -45,6 +45,28 @@
       "createdAt": "2026-11-12T16:00:00.000Z",
       "lastUsedAt": "2026-11-12T16:10:00.000Z",
       "resumable": true
+    },
+    {
+      "conversationId": "live042-hermes-0005",
+      "agent": "hermes",
+      "agentSessionId": "hermes-session-0-26-e",
+      "title": "Find the cheapest flight",
+      "folder": { "kind": "scratch" },
+      "mode": "strict",
+      "createdAt": "2026-11-14T07:30:00.000Z",
+      "lastUsedAt": "2026-11-14T07:50:00.000Z",
+      "resumable": true
+    },
+    {
+      "conversationId": "live042-usher-0006",
+      "agent": "usher",
+      "agentSessionId": "usher-session-0-26-f",
+      "title": "Read the pricing page aloud",
+      "folder": { "kind": "scratch" },
+      "mode": "strict",
+      "createdAt": "2026-11-16T11:00:00.000Z",
+      "lastUsedAt": "2026-11-16T11:20:00.000Z",
+      "resumable": true
     }
   ]
 }

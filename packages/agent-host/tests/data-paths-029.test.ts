@@ -2,20 +2,15 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  adapterDirectory,
-  installedAdapterDirectory,
-  installPointerPath,
-  defaultAgentPorts,
-} from "../src/broker/agents.js";
+import { adapterDirectory, installedAdapterDirectory, installPointerPath } from "../src/broker/agents.js";
 import { joinUnder } from "../src/broker/data-path.js";
-import { hermesManagedDirectory } from "../src/broker/agent-launch-settings.js";
 import { scratchFolderPath } from "../src/broker/folders.js";
 import {
   agentStateDirectory,
   installLockPath,
   installStatePath,
   lastTestPath,
+  writeLastTest,
 } from "../src/broker/shared-agent-state.js";
 
 /**
@@ -42,27 +37,33 @@ const inside = (path: string): void => {
 
 describe("#29 paths under the data folder are this computer's paths", () => {
   it("the shared agent state files", () => {
-    inside(agentStateDirectory(data, "hermes"));
-    inside(installStatePath(data, "claude-code"));
-    inside(lastTestPath(data, "claude-code"));
-    inside(installLockPath(data, "claude-code"));
+    inside(agentStateDirectory(data, "usher"));
+    inside(installStatePath(data, "usher"));
+    inside(lastTestPath(data, "usher"));
+    inside(installLockPath(data, "usher"));
   });
 
-  it("the Hermes managed folder, and a conversation's scratch folder", () => {
-    inside(hermesManagedDirectory(data));
+  it("a conversation's scratch folder", () => {
     inside(scratchFolderPath(data, "3031de63-e966-4b6c-aac0-be7f5f54d5c5"));
   });
 
-  it("an adapter's install folders", async () => {
-    inside(adapterDirectory(data, "claude-code"));
-    inside(installPointerPath(data, "claude-code"));
-    inside(await installedAdapterDirectory(data, "claude-code", async () => `{"folder":".install-1-abc"}`));
+  it("a fetched agent's install folders", async () => {
+    inside(adapterDirectory(data, "usher"));
+    inside(installPointerPath(data, "usher"));
+    inside(await installedAdapterDirectory(data, "usher", async () => `{"folder":".install-1-abc"}`));
   });
 
-  it("a write through the real file port lands in the data folder, not the current folder", async () => {
+  it("a real write of an agent's state lands in the data folder, not the current folder", async () => {
     const before = new Set(await readdir(process.cwd()));
-    await defaultAgentPorts().fs.writeText(lastTestPath(data, "hermes"), "{}\n");
-    expect(await readdir(join(data, "agents", "hermes"))).toContain("last-test.json");
+    // 044: the ports no longer write; the shared state file is what the broker writes under an agent's folder.
+    await writeLastTest(data, "usher", {
+      outcome: "failed",
+      start: "agent-exited",
+      model: { answered: false, reason: "test" },
+      browserTools: "available",
+      ranAt: "2026-12-01T00:00:00.000Z",
+    });
+    expect(await readdir(join(data, "agents", "usher"))).toContain("last-test.json");
     expect((await readdir(process.cwd())).filter((name) => !before.has(name) && name.includes("hallpass-paths-029-"))).toEqual([]);
   });
 

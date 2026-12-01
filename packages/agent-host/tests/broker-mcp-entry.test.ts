@@ -75,7 +75,7 @@ function setup() {
     }),
   });
   pools.push(pool);
-  const start = async (agent: "claude-code"): Promise<string> => {
+  const start = async (agent: "usher"): Promise<string> => {
     const started = await pool.start(agent, { kind: "scratch" });
     if (!started.ok) throw new Error(`start failed: ${started.error.code} ${started.error.detail}`);
     return started.value!.conversationId!;
@@ -103,7 +103,7 @@ const identityEnv = (token: string, conversationId: string) => [
 describe("T565 Claude", () => {
   it("gets an entry named exactly `hallpass`, every field the adapter takes set", async () => {
     const h = setup();
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
 
     const [created] = requests(await readFakeLog(logPath), "session/new");
     expect(serversOf(created)).toEqual([{ name: "hallpass", ...LAUNCH, env: identityEnv(h.tokenOf(id), id) }]);

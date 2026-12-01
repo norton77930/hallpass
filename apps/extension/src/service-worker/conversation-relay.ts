@@ -11,6 +11,7 @@ import type {
   SettingsCommand,
   SettingsMessage,
 } from "@hallpass/contracts";
+import { offeredAgents } from "../agent-entries.js";
 
 /**
  * 019 R-312, T527: the worker's one broker session per relay run.
@@ -224,6 +225,12 @@ export function createConversationRelay(options: {
    * until the owner tries to open it again.
    */
   const refusedResume = new Set<string>();
+  /**
+   * 044 FR-632: the conversations of a removed agent that the last overview listed and the worker left
+   * out of the projection (a 0.28.x host still lists them). An open for one is refused here, never
+   * forwarded: to that host it is a resume of the removed agent.
+   */
+  const retiredListed = new Set<string>();
   /** The last seq forwarded per conversation: a number, never the event (R-318). */
   const lastSeq = new Map<string, number>();
   /**
@@ -299,7 +306,7 @@ export function createConversationRelay(options: {
 
   /**
    * T692 (021 R-354, FR-354): the broker lists a new conversation as `starting` as soon as its start
-   * begins, but answers the start only once the agent is up - minutes for DeepSeek - and the panel can
+   * begins, but answers the start only once the agent is up - minutes for a slow first start - and the panel can
    * stop a start only from the open conversation. So an entry listed `starting` that was not listed
    * when a start left, with that start's agent and folder, is opened at once, as an open is (T610).
    * The overview names no command, so two starts of one agent in one folder under way together cannot
@@ -388,8 +395,8 @@ export function createConversationRelay(options: {
     if (command.type === "ui.conversation.open") {
       // T610: the panel switched when the open left; an answer only ends its `starting` - or, refused,
       // shows the chosen conversation's end (cannot-resume) or goes back to the one open before.
-      // 042 R-554: `agent-retired` stays too - the panel shows that conversation's retired view.
-      if (!frame.ok && (frame.error.code === "cannot-resume" || frame.error.code === "agent-retired")) {
+      // 044: an open the broker refuses as `agent-retired` goes back like any other refusal - there is no retired view.
+      if (!frame.ok && frame.error.code === "cannot-resume") {
         refusedResume.add(command.conversationId!);
       }
       else if (!frame.ok) switchBack(command);
@@ -462,6 +469,7 @@ export function createConversationRelay(options: {
       if (broker === undefined || broker !== sessionId) return false;
       broker = undefined;
       overview = undefined;
+      retiredListed.clear();
       refusedResume.clear();
       attachedUnder.clear();
       failPending();
@@ -471,6 +479,7 @@ export function createConversationRelay(options: {
     relayStarted() {
       broker = undefined;
       overview = undefined;
+      retiredListed.clear();
       refusedResume.clear();
       greetedThisRun = false;
       attachedUnder.clear();
@@ -490,7 +499,12 @@ export function createConversationRelay(options: {
       if (frame.type !== "conversation-browser-token" && frame.type !== "conversation-diagnostics") options.deliver?.(frame);
       switch (frame.type) {
         case "conversation-overview": {
-          const { conversations, agents, folders, consent, notice, skills } = frame;
+          const { agents, folders, consent, notice, skills } = frame;
+          // 044 FR-632 / SC-285: the mirror of the host's views() filter, for a host that predates it.
+          const offered = new Set<string>(offeredAgents());
+          const conversations = frame.conversations.filter((entry) => offered.has(entry.agent));
+          retiredListed.clear();
+          for (const entry of frame.conversations) if (!offered.has(entry.agent)) retiredListed.add(entry.conversationId);
           // T610: a refusal the broker now shows itself (or an entry no longer listed) needs no stand-in.
           for (const conversationId of refusedResume) {
             const listed = conversations.find((entry) => entry.conversationId === conversationId);
@@ -563,6 +577,8 @@ export function createConversationRelay(options: {
     command(command, page) {
       if (command.type === "ui.conversation.resync") {
         const { conversationId, fromSeq } = command.payload;
+        // 044 FR-632: a removed agent's conversation is not shown, so it is not paged or made the open one.
+        if (retiredListed.has(conversationId)) return;
         // The panel is showing it: a worker that restarted has forgotten which one was open.
         if (active === undefined) {
           active = conversationId;
@@ -578,6 +594,13 @@ export function createConversationRelay(options: {
         return;
       }
       const payload = forwarded.payload as { conversationId?: string; granted?: boolean; agent?: ConversationAgent; folder?: ConversationFolder };
+      // 044 FR-632 / SC-285: to a host that predates the retirement an open is a resume of the removed agent.
+      if (forwarded.type === "ui.conversation.open" && retiredListed.has(payload.conversationId!)) {
+        const error = { code: "agent-retired" as const, detail: "That conversation's agent no longer runs in the side panel." };
+        if (page === undefined) toPanels({ type: "conversation-result", payload: { commandId, ok: false, error } });
+        else page.result({ commandId, ok: false, error });
+        return;
+      }
       // 024 R-387: a page asking for an agent's last output waits for the reply that names that agent.
       if (page !== undefined && forwarded.type === "ui.conversation.diagnostics" && payload.agent !== undefined) {
         pruneClosedWaits();

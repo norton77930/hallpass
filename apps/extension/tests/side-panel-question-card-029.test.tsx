@@ -58,7 +58,7 @@ describe("029 the question card", () => {
     project(port, withConversation(CONVERSATION_OPEN));
     await settle();
   }
-  const card = () => screen.getByRole("group", { name: ui("conversation.question.title").replace("{agent}", "Claude Code") });
+  const card = () => screen.getByRole("group", { name: ui("conversation.question.title").replace("{agent}", "Usher") });
   const button = (key: string) => within(card()).getByRole("button", { name: ui(key) }) as HTMLButtonElement;
   const heading = () => within(card()).getByRole("heading").textContent;
   const page = (n: number, total: number) => ui("conversation.question.page").replace("{n}", String(n)).replace("{total}", String(total));
@@ -218,12 +218,12 @@ describe("029 the question card", () => {
   it("says the agent asks, the tool call only when it carries one, where the answer goes, and the agent's own waiting time", async () => {
     await open();
     emitEvent(port, 1, question());
-    expect(card().textContent).toContain(ui("conversation.question.goesTo").replace("{agent}", "Claude Code"));
+    expect(card().textContent).toContain(ui("conversation.question.goesTo").replace("{agent}", "Usher"));
     expect(card().textContent).not.toContain(ui("conversation.question.during").replace("{tool}", ""));
     emitEvent(port, 2, { type: "question-closed", requestId: "q-1", ending: "cancelled" });
     emitEvent(port, 3, question({ requestId: "q-2", toolCallId: "call-1", toolTitle: "mcp__github__create_issue", waitsMs: 60_000 }));
     expect(card().textContent).toContain(ui("conversation.question.during").replace("{tool}", "mcp__github__create_issue"));
-    expect(card().textContent).toContain(ui("conversation.question.waitsFor").replace("{agent}", "Claude Code").replace("{seconds}", "60"));
+    expect(card().textContent).toContain(ui("conversation.question.waitsFor").replace("{agent}", "Usher").replace("{seconds}", "60"));
   });
 
   it("while a question waits the box sends nothing", async () => {
@@ -248,7 +248,7 @@ describe("029 the question card", () => {
       const requestId = `q-${ending}`;
       emitEvent(port, ++seq, question({ requestId, message: `Asked ${ending}` }));
       emitEvent(port, ++seq, { type: "question-closed", requestId, ending, ...(ending === "answered" ? { summary: "Colour: Red" } : {}) });
-      expect(screen.queryByRole("group", { name: ui("conversation.question.title").replace("{agent}", "Claude Code") })).toBeNull();
+      expect(screen.queryByRole("group", { name: ui("conversation.question.title").replace("{agent}", "Usher") })).toBeNull();
       const line = ui(key).replace("{summary}", "Colour: Red").replace("{message}", `Asked ${ending}`);
       expect(screen.getByRole("log").textContent).toContain(line);
     }
@@ -269,7 +269,7 @@ describe("029 the question card", () => {
   it("speaks zh-TW", async () => {
     await open("zh-TW");
     emitEvent(port, 1, question());
-    const title = lookup("conversation.question.title", "zh-TW").replace("{agent}", "Claude Code");
+    const title = lookup("conversation.question.title", "zh-TW").replace("{agent}", "Usher");
     const shown = screen.getByRole("group", { name: title });
     expect(shown.textContent).toContain(lookup("conversation.question.page", "zh-TW").replace("{n}", "1").replace("{total}", "5"));
     expect(within(shown).getByRole("button", { name: lookup("conversation.question.next", "zh-TW") })).toBeTruthy();

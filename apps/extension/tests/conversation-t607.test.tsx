@@ -119,13 +119,9 @@ describe("T607 the Conversation tab", () => {
   // 042 R-556: the A2 tests (one name per permission mode, the mode chip words) were deleted with the mode chip.
 
   describe("A3 ready is one word in zh-TW", () => {
-    it("renders no agent's ready state as 就緒", async () => {
+    // 044: there is no agent menu listing states any more; the catalogue is what is left to pin.
+    it("renders no agent's ready state as 就緒", () => {
       expect(Object.values(zhMessages).filter((words) => words.includes("就緒"))).toEqual([]);
-      installTabStorage("codex");
-      await open(CONVERSATION_READY, "zh-TW");
-      fireEvent.click(chipOf("agent"));
-      const states = [...document.querySelectorAll(".agent-conversation-availability")].map((node) => node.textContent);
-      expect(states).toEqual(["可以使用", "可以使用"]);
     });
   });
 
@@ -161,7 +157,7 @@ describe("T607 the Conversation tab", () => {
   });
 
   describe("K1 a crashed agent is said once, in the panel's language", () => {
-    const CRASH = "Claude Code ended unexpectedly (exit 3). Send a message to continue.";
+    const CRASH = "Usher ended unexpectedly (exit 3). Send a message to continue.";
     const crash = (seq: number, text = CRASH) => {
       emitEvent(port, seq, { type: "notice", code: "agent-exited", text } as ConversationEvent);
       emitEvent(port, seq + 1, { type: "state", state: "crashed" });
@@ -184,7 +180,7 @@ describe("T607 the Conversation tab", () => {
 
     it("has no detail when the agent was ended by a signal, and still says it once", async () => {
       await open(CONVERSATION_OPEN);
-      crash(1, "Claude Code ended unexpectedly. Send a message to continue.");
+      crash(1, "Usher ended unexpectedly. Send a message to continue.");
       const notice = log().querySelector("[data-notice-code='agent-exited']")!;
       expect(notice.querySelector(".agent-conversation-detail")).toBeNull();
       expect(notice.textContent).toBe(ui("conversation.error.agent-exited"));

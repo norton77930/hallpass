@@ -1,10 +1,19 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Every test here starts real fake-agent processes: seconds alone, far longer under the full parallel run.
 vi.setConfig({ testTimeout: 60_000 });
 import type { ConversationAgent, ConversationModelChoice } from "@hallpass/contracts";
 import { CONVERSATION_IDLE_MS, MODEL_SET_BOUND_MS } from "../src/broker/conversation.js";
-import { poolHarness, waitFor, type FakeLogLine } from "./conversation-harness.js";
+import { injectModedAgent, MODED, poolHarness, waitFor, type FakeLogLine } from "./conversation-harness.js";
+
+// 044: Usher sets no mode; these tests need an agent the broker sets `default` on, as Claude Code was (an injected entry).
+let undoModed: (() => void) | undefined;
+beforeEach(() => {
+  undoModed = injectModedAgent();
+});
+afterEach(() => {
+  undoModed?.();
+});
 
 /**
  * 025 (0.17.0, owner 2026-10-26) - every model or effort set request the broker sends is bounded at
@@ -32,7 +41,7 @@ const events = (harness: Harness, id: string, type: string) => harness.rec.of(id
 const refusals = (harness: Harness, id: string) => events(harness, id, "notice").filter((notice) => notice.type === "notice" && notice.code === "model-refused");
 const current = async (harness: Harness, id: string) => (await harness.pool.views()).find((view) => view.conversationId === id)?.models?.current;
 const timedOut = (kept: string, asked: string) =>
-  `Claude Code did not answer within 2 s, so the model is unchanged: it keeps ${kept} and did not switch to ${asked}.`;
+  `Moded Test did not answer within 2 s, so the model is unchanged: it keeps ${kept} and did not switch to ${asked}.`;
 
 async function startWith(harness: Harness, agent: ConversationAgent, model?: ConversationModelChoice): Promise<string> {
   const started = await harness.pool.start(agent, { kind: "scratch" }, undefined, "strict", model);
@@ -47,9 +56,9 @@ describe("025 the bound on a model or effort set request", () => {
 
   it("a set past the bound answers model-refused with the timeout text; model, entry and store are kept; a message goes right after", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config", FAKE_ACP_SET_DELAY_MS: NEVER_MS }, modelSetBoundMs: BOUND_MS });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     const entryBefore = (await h.index.get(id))?.model;
-    const storeBefore = (await h.models.read())["claude-code"]?.choice;
+    const storeBefore = (await h.models.read())[MODED]?.choice;
 
     const asked = Date.now();
     const outcome = await h.pool.setModel(id, { model: "model-beta" });
@@ -58,11 +67,11 @@ describe("025 the bound on a model or effort set request", () => {
     expect(took).toBeGreaterThanOrEqual(BOUND_MS - 100);
     expect(took).toBeLessThan(15_000);
 
-    expect(refusals(h, id)).toEqual([{ type: "notice", code: "model-refused", agent: "claude-code", text: timedOut("Default (recommended)", "Model Beta") }]);
+    expect(refusals(h, id)).toEqual([{ type: "notice", code: "model-refused", agent: MODED, text: timedOut("Default (recommended)", "Model Beta") }]);
     expect(events(h, id, "model")).toEqual([]);
     expect(await current(h, id)).toEqual({ model: "default", effort: "default" });
     expect((await h.index.get(id))?.model).toEqual(entryBefore);
-    expect((await h.models.read())["claude-code"]?.choice).toEqual(storeBefore);
+    expect((await h.models.read())[MODED]?.choice).toEqual(storeBefore);
     expect(h.pool.state(id)).toBe("idle");
 
     // Not `busy`: the switch was released, though the agent still has not answered.
@@ -72,7 +81,7 @@ describe("025 the bound on a model or effort set request", () => {
 
   it("changes queued behind a timed-out one still run, in order, each bounded", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config", FAKE_ACP_SET_DELAY_MS: NEVER_MS }, modelSetBoundMs: BOUND_MS });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     const [model, effort] = await Promise.all([h.pool.setModel(id, { model: "model-beta" }), h.pool.setModel(id, { effort: "high" })]);
     expect(model).toMatchObject({ ok: false, error: { code: "model-refused", detail: timedOut("Default (recommended)", "Model Beta") } });
     expect(effort).toMatchObject({ ok: false, error: { code: "model-refused", detail: timedOut("Default", "High") } });
@@ -87,8 +96,8 @@ describe("025 the bound on a model or effort set request", () => {
   it("the late answer resolves nothing - no second notice, no line - and what it reports is followed; a later update is too", async () => {
     // Late but inside the test: well past the bound, long before the test's own limit.
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config", FAKE_ACP_SET_DELAY_MS: "7000" }, modelSetBoundMs: BOUND_MS });
-    const id = await startWith(h, "claude-code");
-    const storeBefore = (await h.models.read())["claude-code"]?.choice;
+    const id = await startWith(h, MODED);
+    const storeBefore = (await h.models.read())[MODED]?.choice;
     expect(await h.pool.setModel(id, { model: "model-beta" })).toMatchObject({ ok: false, error: { code: "model-refused" } });
     expect(await current(h, id)).toEqual({ model: "default", effort: "default" });
 
@@ -97,7 +106,7 @@ describe("025 the bound on a model or effort set request", () => {
     await waitFor(async () => (await h!.index.get(id))?.model?.model === "model-beta", "the entry follows the agent");
     expect(refusals(h, id)).toHaveLength(1);
     expect(events(h, id, "model")).toEqual([]);
-    expect((await h.models.read())["claude-code"]?.choice).toEqual(storeBefore);
+    expect((await h.models.read())[MODED]?.choice).toEqual(storeBefore);
 
     // With no switch in flight, the agent's own config_option_update is followed as before.
     await h.turn(id, "self-model:model-gamma chunks:1");
@@ -108,8 +117,8 @@ describe("025 the bound on a model or effort set request", () => {
 
   it("Hermes' late session/set_model success ({}) is followed: view and entry end on the asked model, the store is unchanged", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "models", FAKE_ACP_SET_DELAY_MS: "7000" }, modelSetBoundMs: BOUND_MS });
-    const id = await startWith(h, "hermes");
-    const storeBefore = (await h.models.read()).hermes?.choice;
+    const id = await startWith(h, MODED);
+    const storeBefore = (await h.models.read())[MODED]?.choice;
     expect(await h.pool.setModel(id, { model: "zenith:model-three" })).toMatchObject({ ok: false, error: { code: "model-refused" } });
     expect(await current(h, id)).toEqual({ model: "acme:model-one" });
 
@@ -117,7 +126,7 @@ describe("025 the bound on a model or effort set request", () => {
     await waitFor(async () => (await h!.index.get(id))?.model?.model === "zenith:model-three", "the entry follows the agent");
     expect(refusals(h, id)).toHaveLength(1);
     expect(events(h, id, "model")).toEqual([]);
-    expect((await h.models.read()).hermes?.choice).toEqual(storeBefore);
+    expect((await h.models.read())[MODED]?.choice).toEqual(storeBefore);
   });
 
   it("a late success does not overwrite a newer change of that part the agent accepted meanwhile", async () => {
@@ -125,7 +134,7 @@ describe("025 the bound on a model or effort set request", () => {
       env: { FAKE_ACP_MODELS: "models", FAKE_ACP_SET_DELAY_MS: "6000", FAKE_ACP_SET_DELAY_COUNT: "1" },
       modelSetBoundMs: BOUND_MS,
     });
-    const id = await startWith(h, "hermes");
+    const id = await startWith(h, MODED);
     expect(await h.pool.setModel(id, { model: "zenith:model-three" })).toMatchObject({ ok: false, error: { code: "model-refused" } });
     expect(await h.pool.setModel(id, { model: "acme:model-two" })).toEqual({ ok: true });
     // Past the late answer of the first: it arrived and changed nothing.
@@ -140,7 +149,7 @@ describe("025 the bound on a model or effort set request", () => {
       env: { FAKE_ACP_MODELS: "models", FAKE_ACP_SET_DELAY_MS: "4000", FAKE_ACP_SET_DELAY_COUNT: "2" },
       modelSetBoundMs: BOUND_MS,
     });
-    const id = await startWith(h, "hermes");
+    const id = await startWith(h, MODED);
     expect(await h.pool.setModel(id, { model: "zenith:model-three" })).toMatchObject({ ok: false, error: { code: "model-refused" } });
     expect(await h.pool.setModel(id, { model: "acme:model-two" })).toMatchObject({ ok: false, error: { code: "model-refused" } });
     await waitFor(async () => (await current(h!, id))?.model === "acme:model-two", "the second late success followed", 20_000);
@@ -156,7 +165,7 @@ describe("025 the bound on a model or effort set request", () => {
       env: { FAKE_ACP_MODELS: "config", FAKE_ACP_SET_DELAY_MS: "6000", FAKE_ACP_SET_DELAY_COUNT: "1" },
       modelSetBoundMs: BOUND_MS,
     });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     expect(await h.pool.setModel(id, { model: "model-beta" })).toMatchObject({ ok: false, error: { code: "model-refused" } });
     expect(await h.pool.setModel(id, { model: "model-gamma" })).toEqual({ ok: true });
     await new Promise((done) => setTimeout(done, 6_000));
@@ -170,7 +179,7 @@ describe("025 the bound on a model or effort set request", () => {
       env: { FAKE_ACP_MODELS: "config", FAKE_ACP_SET_DELAY_MS: "6000", FAKE_ACP_SET_DELAY_COUNT: "1", FAKE_ACP_SET_SNAPSHOT_EARLY: "1" },
       modelSetBoundMs: BOUND_MS,
     });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     expect(await h.pool.setModel(id, { model: "model-beta" })).toMatchObject({ ok: false, error: { code: "model-refused" } });
     expect(await h.pool.setModel(id, { effort: "high" })).toEqual({ ok: true });
     expect(await current(h, id)).toEqual({ model: "model-beta", effort: "high" });
@@ -183,16 +192,16 @@ describe("025 the bound on a model or effort set request", () => {
   it("the timeout notice names what is current when it is said, not what was current when the request went", async () => {
     // The first set's late answer (at 4.5 s) lands while the second waits (3 s - 6 s) and moves the model.
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config", FAKE_ACP_SET_DELAY_MS: "4500" }, modelSetBoundMs: 3_000 });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     const [first, second] = await Promise.all([h.pool.setModel(id, { model: "model-beta" }), h.pool.setModel(id, { model: "model-gamma" })]);
-    const late = "Claude Code did not answer within 3 s, so the model is unchanged: it keeps";
+    const late = "Moded Test did not answer within 3 s, so the model is unchanged: it keeps";
     expect(first).toMatchObject({ ok: false, error: { code: "model-refused", detail: `${late} Default (recommended) and did not switch to Model Beta.` } });
     expect(second).toMatchObject({ ok: false, error: { code: "model-refused", detail: `${late} Model Beta and did not switch to Model Gamma.` } });
   });
 
   it("an exit during the wait says agent-exited, not the timeout, and nothing follows it", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config", FAKE_ACP_SET_DELAY_MS: NEVER_MS }, modelSetBoundMs: 5_000 });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     const pending = Promise.all([h.pool.setModel(id, { model: "model-beta" }), h.pool.setModel(id, { effort: "high" })]);
     await waitFor(async () => sets(await h!.requests()).length === 1, "the first set in flight");
     process.kill(h.pool.agentPid(id)!);
@@ -208,21 +217,21 @@ describe("025 the bound on a model or effort set request", () => {
   it("at a start, the first prompt goes after the bound, not after the agent's delay", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config", FAKE_ACP_SET_DELAY_MS: NEVER_MS }, modelSetBoundMs: BOUND_MS });
     const began = Date.now();
-    const id = await startWith(h, "claude-code", { model: "model-beta" });
+    const id = await startWith(h, MODED, { model: "model-beta" });
     await h.turn(id, "chunks:1");
     expect(Date.now() - began).toBeLessThan(20_000);
-    expect(refusals(h, id)).toEqual([{ type: "notice", code: "model-refused", agent: "claude-code", text: timedOut("Default (recommended)", "Model Beta") }]);
+    expect(refusals(h, id)).toEqual([{ type: "notice", code: "model-refused", agent: MODED, text: timedOut("Default (recommended)", "Model Beta") }]);
     const log = await h.requests();
     expect(log.map((line) => line.method).indexOf("session/prompt")).toBeGreaterThan(log.findIndex(isSet));
     // The agent did not say no: the entry keeps the start's choice for the next opening (the effort it
     // did not ask for is what the agent reported); the store is untouched.
     expect((await h.index.get(id))?.model).toEqual({ model: "model-beta", effort: "default" });
-    expect((await h.models.read())["claude-code"]?.choice).toBeUndefined();
+    expect((await h.models.read())[MODED]?.choice).toBeUndefined();
   });
 
   it("at a resume, the first prompt goes after the bound, not after the agent's delay", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config", FAKE_ACP_SET_DELAY_MS: NEVER_MS }, modelSetBoundMs: BOUND_MS });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     h.clock.advance(CONVERSATION_IDLE_MS);
     await waitFor(() => h!.pool.state(id) === "stopped", "the idle stop");
     await waitFor(async () => (await h!.index.get(id))?.lease === undefined, "the lease cleared");
@@ -235,7 +244,7 @@ describe("025 the bound on a model or effort set request", () => {
     const log = await h.requests();
     const opening = log.map((line) => line.method).lastIndexOf("session/load");
     expect(log.slice(opening).map((line) => line.method)).toEqual(["session/load", "session/set_mode", "session/set_config_option", "session/prompt"]);
-    expect(refusals(h, id)).toEqual([{ type: "notice", code: "model-refused", agent: "claude-code", text: timedOut("Default (recommended)", "Model Beta") }]);
+    expect(refusals(h, id)).toEqual([{ type: "notice", code: "model-refused", agent: MODED, text: timedOut("Default (recommended)", "Model Beta") }]);
     // The agent did not say no: the entry keeps the remembered choice (the effort it names none of is
     // what the agent reported), and the next resume asks again.
     expect((await h.index.get(id))?.model).toEqual({ model: "model-beta", effort: "default" });

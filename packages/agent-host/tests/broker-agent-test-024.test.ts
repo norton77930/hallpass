@@ -6,9 +6,7 @@ import { AGENT_TEST_BOUND_MS, AGENT_TEST_PROMPT, createAgentTestRunner, type Age
 import { createCommandHandler, type ConsentStore } from "../src/broker/commands.js";
 import type { FolderActions } from "../src/broker/folders.js";
 import { lastTestPath, readLastTest } from "../src/broker/shared-agent-state.js";
-import type { UserEnvironmentPorts } from "../src/broker/user-environment.js";
 import {
-  NO_USER_ENVIRONMENT,
   TestClock,
   fakeAgentSpec,
   fakeBrowserAccess,
@@ -26,8 +24,8 @@ import {
  * that is not a conversation: outside the pool (the running cap, the index and the browser tokens
  * untouched), strict, in `agent-tests\<id>\`, within 90 s; its process and folder are gone before
  * `last-test.json` says how it went - passed, partial (the model answered, the browser tools are
- * missing) or failed, with the start code, the model's time or reason, the browser tools and, for
- * Hermes, the key variable's name.
+ * missing) or failed, with the start code, the model's time or reason, and the browser tools (044: no key
+ * variable name any more - that was Hermes').
  */
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -44,7 +42,7 @@ const lines = async (path: string) => (await readFile(path, "utf8").catch(() => 
 
 /** A pool with a fake-agent conversation, and a test runner over the same fake agent in its own log. */
 async function setup(
-  options: { env?: Record<string, string>; browserTools?: AgentTestRunnerOptions["browserTools"]; userEnvironment?: UserEnvironmentPorts; boundMs?: number; cap?: number; clock?: TestClock } = {},
+  options: { env?: Record<string, string>; browserTools?: AgentTestRunnerOptions["browserTools"]; boundMs?: number; cap?: number; clock?: TestClock } = {},
 ) {
   const browser = fakeBrowserAccess();
   const harness = await poolHarness({ store: false, browser: browser.access, ...(options.cap === undefined ? {} : { cap: options.cap }) });
@@ -60,14 +58,13 @@ async function setup(
         spec: fakeAgentSpec({
           FAKE_ACP_LOG: testLog,
           FAKE_ACP_COUNT_PROMPTS: prompts,
-          FAKE_ACP_SCENARIO: agent === "hermes" ? "hermes" : agent === "codex" ? "codex" : agent === "deepseek" ? "deepseek" : "claude",
+          FAKE_ACP_SCENARIO: agent === "codex" ? "codex" : agent === "deepseek" ? "deepseek" : "claude",
           ...options.env,
         }),
         versions: { agent, tested: "1.0.0", found: "1.0.0" },
       };
     },
     browserTools: options.browserTools ?? (async () => "available"),
-    userEnvironment: options.userEnvironment ?? NO_USER_ENVIRONMENT,
     ...(options.boundMs === undefined ? {} : { boundMs: options.boundMs }),
     ...(options.clock === undefined ? {} : { clock: options.clock }),
   });
@@ -105,20 +102,20 @@ describe("024 T766 a test run", () => {
   it("passes outside the pool: cap, index and tokens untouched, one prompt, folder and process gone before the result", async () => {
     const { harness, runner, browser, testLog, prompts, testPids } = await setup({ cap: 1 });
     // The cap of one is taken by the owner's conversation, which has a turn behind it.
-    const conversationId = await harness.start("claude-code");
+    const conversationId = await harness.start("usher");
     await harness.turn(conversationId, "hello before the test");
     const historyBefore = harness.pool.page(conversationId, 0);
     const grantsBefore = browser.grants.length;
 
-    const watch = watchResultWrite(harness.dataDir, "claude-code", testPids);
-    const result = await runner.run("claude-code");
+    const watch = watchResultWrite(harness.dataDir, "usher", testPids);
+    const result = await runner.run("usher");
     watch.stop();
     const atWrite = await watch.seen;
 
     expect(agentTestResultSchema.safeParse(result).success).toBe(true);
     expect(result).toMatchObject({ outcome: "passed", start: "ok", model: { answered: true, ms: expect.any(Number) }, browserTools: "available" });
     expect(result).not.toHaveProperty("keyHint");
-    expect(await readLastTest(harness.dataDir, "claude-code")).toEqual(result);
+    expect(await readLastTest(harness.dataDir, "usher")).toEqual(result);
     // When last-test.json first existed, the folder and the process were already gone.
     expect(atWrite).toEqual({ folders: [], alive: [] });
 
@@ -127,7 +124,7 @@ describe("024 T766 a test run", () => {
     const log = await readFakeLog(testLog);
     expect(JSON.stringify(requests(log, "session/prompt"))).toContain("connection test");
     expect(requests(log, "session/new")[0]?.params).toMatchObject({ servers: [] });
-    expect(requests(log, "session/set_mode").map((line) => (line.params as { modeId?: string }).modeId)).toEqual(["default"]);
+    expect(requests(log, "session/set_mode").map((line) => (line.params as { modeId?: string }).modeId)).toEqual([]);
     expect(AGENT_TEST_PROMPT).toMatch(/OK/u);
 
     // Not a conversation: no new list entry, no token, the owner's conversation as it was and still live.
@@ -141,64 +138,21 @@ describe("024 T766 a test run", () => {
 
   it("is partial when the model answered and the browser tools are missing, and one test per agent runs at a time", async () => {
     const { runner, prompts } = await setup({ browserTools: async () => "missing-component" });
-    const first = runner.run("hermes");
-    const second = runner.run("hermes");
-    expect(runner.running("hermes")).toBe(true);
+    const first = runner.run("usher");
+    const second = runner.run("usher");
+    expect(runner.running("usher")).toBe(true);
     expect(second).toBe(first);
     const result = await first;
     expect(result).toMatchObject({ outcome: "partial", start: "ok", model: { answered: true }, browserTools: "missing-component" });
-    expect(runner.running("hermes")).toBe(false);
+    expect(runner.running("usher")).toBe(false);
     expect(await lines(prompts)).toHaveLength(1);
-  }, 120_000);
-
-  it.runIf(process.platform === "win32")("fails with the model's reason and, for Hermes, only the key variable's name", async () => {
-    const home = "C:\\hermes-home-for-test";
-    const userEnvironment: UserEnvironmentPorts = {
-      readText: async (path) => {
-        if (path === join(home, "config.yaml")) return "model:\n  key_env: HALLPASS_TEST_HERMES_KEY\n";
-        throw Object.assign(new Error("not there"), { code: "ENOENT" });
-      },
-      run: async () => ({ code: 0, stdout: "Path\r\nHALLPASS_TEST_HERMES_KEY\r\n" }),
-    };
-    const { runner, testPids } = await setup({
-      env: { HERMES_HOME: home, FAKE_ACP_FAIL_AT: "new", FAKE_ACP_FAIL_MESSAGE: "401 Unauthorized: invalid api key" },
-      userEnvironment,
-    });
-    const result = await runner.run("hermes");
-    expect(agentTestResultSchema.safeParse(result).success).toBe(true);
-    // The fake's message is itself a value of its environment, so the agent's words arrive scrubbed (SC-161).
-    expect(result).toMatchObject({ outcome: "failed", start: "ok", model: { answered: false, reason: expect.stringMatching(/could not reach its model/u) }, keyHint: "HALLPASS_TEST_HERMES_KEY" });
-    expect(JSON.stringify(result)).not.toContain("invalid api key");
-    for (const pid of await testPids()) expect(isAlive(pid)).toBe(false);
-  }, 120_000);
-
-  it.runIf(process.platform === "win32")("waits for Hermes' key-name check when the prompt fails for the model: the variable's name is in last-test.json", async () => {
-    const home = "C:\\hermes-home-for-test";
-    const userEnvironment: UserEnvironmentPorts = {
-      readText: async (path) => {
-        if (path === join(home, "config.yaml")) return "model:\n  key_env: HALLPASS_TEST_HERMES_KEY\n";
-        throw Object.assign(new Error("not there"), { code: "ENOENT" });
-      },
-      // The names-only query takes a while on a real machine (up to its 10 s bound).
-      run: async () => {
-        await sleep(1_500);
-        return { code: 0, stdout: "Path\r\nHALLPASS_TEST_HERMES_KEY\r\n" };
-      },
-    };
-    const { runner, harness } = await setup({
-      env: { HERMES_HOME: home, FAKE_ACP_FAIL_AT: "prompt", FAKE_ACP_FAIL_MESSAGE: "401 Unauthorized: invalid api key" },
-      userEnvironment,
-    });
-    const result = await runner.run("hermes");
-    expect(result).toMatchObject({ outcome: "failed", start: "ok", model: { answered: false, reason: expect.stringMatching(/could not reach its model/u) }, keyHint: "HALLPASS_TEST_HERMES_KEY" });
-    expect(await readLastTest(harness.dataDir, "hermes")).toEqual(result);
   }, 120_000);
 
   it("says an answer whose turn did not end within the bound answered but did not finish", async () => {
     // The bound is passed on the test's clock once the answer is said, however slow the start was.
     const clock = new TestClock();
     const { runner, testLog } = await setup({ env: { FAKE_ACP_HANG_AT: "prompt" }, clock });
-    const running = runner.run("claude-code");
+    const running = runner.run("usher");
     await waitFor(async () => (await readFakeLog(testLog)).some((line) => line.event === "hang"), "the answer said and the turn left open", 90_000);
     // The answer's text reaches the test run (it is coalesced for 50 ms first).
     await sleep(1_000);
@@ -210,7 +164,7 @@ describe("024 T766 a test run", () => {
 
   it.runIf(process.platform === "win32")("fails with the start code when the agent cannot start or is not there", async () => {
     const { runner, harness } = await setup({ env: { FAKE_ACP_FAIL_AT: "initialize" } });
-    expect(await runner.run("claude-code")).toMatchObject({ outcome: "failed", start: "agent-exited", model: { answered: false } });
+    expect(await runner.run("usher")).toMatchObject({ outcome: "failed", start: "agent-exited", model: { answered: false } });
 
     const missing = createAgentTestRunner({
       dataDir: harness.dataDir,
@@ -224,7 +178,7 @@ describe("024 T766 a test run", () => {
   it.runIf(process.platform === "win32")("gives up at its bound with the process and folder gone", async () => {
     const { runner, harness, testPids } = await setup({ env: { FAKE_ACP_HANG_AT: "new" }, boundMs: 3_000 });
     const started = Date.now();
-    const result = await runner.run("claude-code");
+    const result = await runner.run("usher");
     expect(Date.now() - started).toBeLessThan(15_000);
     expect(result).toMatchObject({ outcome: "failed", model: { answered: false, reason: expect.stringMatching(/within 3 s/u) } });
     for (const pid of await testPids()) expect(isAlive(pid)).toBe(false);
@@ -251,11 +205,11 @@ describe("024 T767 the test command", () => {
       tests: runner,
     });
     const agentIn = (frame: Record<string, unknown> | undefined) =>
-      (frame?.agents as ConversationAgentAvailability[] | undefined)?.find((entry) => entry.agent === "claude-code");
+      (frame?.agents as ConversationAgentAvailability[] | undefined)?.find((entry) => entry.agent === "usher");
     const overviews = () => sent.filter((frame) => frame.type === "conversation-overview");
-    await handler.handle({ type: "conversation-command", sessionId: "broker-test", commandId: "t-1", command: { type: "ui.conversation.test", payload: { agent: "claude-code" } } });
+    await handler.handle({ type: "conversation-command", sessionId: "broker-test", commandId: "t-1", command: { type: "ui.conversation.test", payload: { agent: "usher" } } });
     expect(sent.find((frame) => frame.commandId === "t-1")).toMatchObject({ ok: true });
-    expect(runner.running("claude-code")).toBe(true);
+    expect(runner.running("usher")).toBe(true);
     await waitFor(() => agentIn(overviews().at(-1))?.testing === true, "an overview saying testing");
     await waitFor(() => agentIn(overviews().at(-1))?.lastTest !== undefined, "an overview with the result", 90_000);
     const last = overviews().at(-1)!;

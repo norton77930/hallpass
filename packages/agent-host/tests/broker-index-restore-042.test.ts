@@ -87,7 +87,7 @@ afterEach(async () => {
   await removeDir(dir);
 });
 
-const entry = (n: number, agent: ConversationEntry["agent"] = "claude-code"): ConversationEntry => {
+const entry = (n: number, agent: ConversationEntry["agent"] = "usher"): ConversationEntry => {
   const at = new Date(NOW - n * 60_000).toISOString();
   return {
     conversationId: `conv-${String(n).padStart(16, "0")}`,

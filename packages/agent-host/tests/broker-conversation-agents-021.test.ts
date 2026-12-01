@@ -1,5 +1,3 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Every test here starts real fake-agent processes: seconds alone, far longer under the full parallel run.
@@ -8,20 +6,19 @@ import { conversationEventSchema, type ConversationAgent, type PanelAgentEntry }
 import { injectTestAgentEntry } from "../src/broker/agents.js";
 import { spawnAgentProcess } from "../src/broker/conversation.js";
 import {
+  injectModedAgent,
   isAlive,
-  makeTempDir,
+  MODED,
   poolHarness,
-  removeDir,
-  requests,
   turnEnded,
   waitFor,
   type FakeLogLine,
 } from "./conversation-harness.js";
 
 /**
- * 021 S2 - Hermes in the broker (R-352..R-354, R-356; FR-353..FR-357), and the paths a fetched agent
- * takes. The fake agent's `hermes` scenario answers the way the measured agent does (T653): Hermes
- * sets its own mode after `session/new` and asks with a title and kind. 042: DeepSeek is retired
+ * 021 S2 - the paths a panel agent takes in the broker (R-352..R-354, R-356; FR-353..FR-357). 044:
+ * Hermes is retired; its managed layer and own-mode tests went with it, and Usher (continued with
+ * `session/load`) takes the places Claude Code and Hermes had. 042: DeepSeek is retired
  * (R-554) and never started; the `session/resume` continuation it used is driven through an injected
  * fetched entry run by the fake agent's `deepseek` scenario. Modes, restarts and permission cards are
  * gone (R-555, R-556): the broker answers permission requests itself.
@@ -42,8 +39,6 @@ afterEach(async () => {
 });
 
 const methods = (log: FakeLogLine[]) => log.filter((line) => line.method !== undefined).map((line) => line.method);
-const modeIds = (log: FakeLogLine[]) => requests(log, "session/set_mode").map((line) => line.params?.modeId);
-const answers = (log: FakeLogLine[]) => log.filter((line) => line.event === "permission-answer");
 const starts = (log: FakeLogLine[]) => log.filter((line) => line.event === "start");
 
 /** A fetched entry continued with `session/resume`, run by the fake agent's `deepseek` scenario. */
@@ -62,32 +57,13 @@ const RESUMING_ENTRY: PanelAgentEntry = {
 };
 const DEEPSEEK_SCENARIO = { FAKE_ACP_SCENARIO: "deepseek" };
 
-describe("T654 Hermes (042 R-555, R-558)", () => {
-  it.runIf(process.platform === "win32")("starts with the one managed layer named in its environment, sets `default`; an edit is refused with `deny`, no card", async () => {
-    h = await poolHarness();
-    const id = await h.start("hermes");
-    expect(h.pool.state(id)).toBe("idle");
-
-    const managed = join(h.dataDir, "agents", "hermes", "managed", "browser-only");
-    const log = await h.log();
-    expect(starts(log)[0]?.launch).toEqual({ HERMES_MANAGED_DIR: managed });
-    expect(await readFile(join(managed, "config.yaml"), "utf8")).toBe('platform_toolsets:\n  acp: ["no_mcp"]\n');
-    expect(methods(log)).toEqual(["initialize", "session/new", "session/set_mode"]);
-    expect(modeIds(log)).toEqual(["default"]);
-
-    await h.turn(id, "tool:edit");
-    expect(h.rec.of(id).some((entry) => entry.event.type === "permission")).toBe(false);
-    expect(answers(await h.log())).toMatchObject([{ outcome: "selected", optionId: "deny", optionKind: "reject_once" }]);
-  });
-});
-
 describe("T658 stop while starting (R-354, SC-159)", () => {
   it.runIf(process.platform === "win32")("kills the starting agent's process tree, ends the start `start-cancelled`, frees the cap slot; nothing is left within 5 s", async () => {
     // Read at each launch: the first start hangs at `session/new` with a child process; later ones do not.
     const env: Record<string, string> = { FAKE_ACP_HANG_AT: "new", FAKE_ACP_SPAWN_CHILD: "1" };
     h = await poolHarness({ cap: 1, env });
     let outcome: Awaited<ReturnType<Harness["pool"]["start"]>> | undefined;
-    void h.pool.start("claude-code", { kind: "scratch" }).then((result) => (outcome = result));
+    void h.pool.start("usher", { kind: "scratch" }).then((result) => (outcome = result));
 
     let id = "";
     await waitFor(() => {
@@ -118,7 +94,7 @@ describe("T658 stop while starting (R-354, SC-159)", () => {
     // The slot is free: with a cap of one, the next start goes.
     delete env.FAKE_ACP_HANG_AT;
     delete env.FAKE_ACP_SPAWN_CHILD;
-    const next = await h.pool.start("claude-code", { kind: "scratch" });
+    const next = await h.pool.start("usher", { kind: "scratch" });
     expect(next.ok).toBe(true);
   });
 });
@@ -129,8 +105,6 @@ describe("T660 model unreachable (R-356, FR-355, SC-161)", () => {
 
   it.each([
     [RESUMING, "connect ECONNREFUSED 127.0.0.1:8443 (key {env:DEEPSEEK_API_KEY})", /Resume Test's own settings/u],
-    // T692: the same place the panel names (%LOCALAPPDATA%\hermes, or HERMES_HOME if set).
-    ["hermes", "HTTP 401 Unauthorized: the key {env:DEEPSEEK_API_KEY} was refused", /Hermes' own settings \(run `hermes model` in a terminal; they live in %LOCALAPPDATA%\\hermes, or HERMES_HOME if set\)/u],
     [RESUMING, "upstream answered 403 Forbidden", /Resume Test's own settings/u],
     [RESUMING, "DEEPSEEK_API_KEY is not set", /Resume Test's own settings/u],
   ] as const)("%s: %s -> agent-model-unreachable, where its setting lives, no value of any variable", async (agent, said, hint) => {
@@ -156,18 +130,18 @@ describe("T660 model unreachable (R-356, FR-355, SC-161)", () => {
 
   it("any other turn error stays `turn-failed`", async () => {
     h = await poolHarness({ env: { FAKE_ACP_TURN_ERROR: "the tool crashed" } });
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     await h.turn(id, "fail:turn");
     const codes = h.rec.of(id).flatMap((entry) => (entry.event.type === "notice" ? [entry.event.code] : []));
     expect(codes).toEqual(["turn-failed"]);
   });
 });
 
-describe("FR-356 what Hermes and a fetched agent say they accept reaches the + menu, and the broker holds to it", () => {
+describe("FR-356 what a fetched agent says they accept reaches the + menu, and the broker holds to it", () => {
   const b64 = (text: string) => Buffer.from(text).toString("base64");
 
   // 023 D-023-3 (R-366): the page is no longer refused - it goes as a text file, like the file beside it.
-  it.each(["hermes", RESUMING] as const)("%s: pictures yes, the page no, as said at initialize; the page goes as a file, a file goes", async (agent) => {
+  it.each([RESUMING] as const)("%s: pictures yes, the page no, as said at initialize; the page goes as a file, a file goes", async (agent) => {
     undo = injectTestAgentEntry(RESUMING_ENTRY);
     h = await poolHarness(agent === RESUMING ? { env: DEEPSEEK_SCENARIO } : {});
     const id = await h.start(agent);
@@ -229,16 +203,16 @@ describe("T665 reopening an old conversation (R-352, FR-357)", () => {
     expect(methods(await extra.log())).toContain("session/resume");
   });
 
-  it("Hermes continues with session/load and replays the earlier turns; no `replay: none`", async () => {
+  it("Usher continues with session/load and replays the earlier turns; no `replay: none`", async () => {
     h = await poolHarness({ browserRunId: "run-a" });
-    const id = await h.start("hermes");
+    const id = await h.start("usher");
     await h.turn(id, "first");
     await h.pool.shutdown();
 
     extra = await poolHarness({ dir: h.dir, index: h.index, browserRunId: "run-b" });
     expect((await extra.pool.open(id)).ok).toBe(true);
     const log = await extra.log();
-    expect(methods(log).slice(methods(log).lastIndexOf("initialize"))).toEqual(["initialize", "session/load", "session/set_mode"]);
+    expect(methods(log).slice(methods(log).lastIndexOf("initialize"))).toEqual(["initialize", "session/load"]);
     // Text goes out at most once per 50 ms (R-318): the replayed reply follows the replayed message.
     await waitFor(() => texts(extra!, id).join("") === "firstecho:first", "the replayed turn");
     const view = (await extra.pool.views()).find((entry) => entry.conversationId === id);
@@ -251,14 +225,14 @@ describe("R-354 a new conversation is listed while its first start runs", () => 
     let changes = 0;
     h = await poolHarness({ env: { FAKE_ACP_HANG_AT: "new" }, onChange: () => (changes += 1) });
     let outcome: Awaited<ReturnType<Harness["pool"]["start"]>> | undefined;
-    void h.pool.start("claude-code", { kind: "scratch" }).then((result) => (outcome = result));
+    void h.pool.start("usher", { kind: "scratch" }).then((result) => (outcome = result));
     await waitFor(async () => (await h!.log()).some((line) => line.event === "hang"), "the agent to hang at session/new");
 
     // The panel knows the conversation only from the list (the overview), not from the start's result.
     expect(changes).toBeGreaterThan(0);
     const views = await h.pool.views();
     expect(views).toHaveLength(1);
-    expect(views[0]).toMatchObject({ agent: "claude-code", folder: { kind: "scratch" }, mode: "strict", state: "starting", resumable: false });
+    expect(views[0]).toMatchObject({ agent: "usher", folder: { kind: "scratch" }, mode: "strict", state: "starting", resumable: false });
     const id = views[0]!.conversationId;
     const pid = starts(await h.log())[0]!.pid as number;
 
@@ -274,7 +248,7 @@ describe("R-354 a new conversation is listed while its first start runs", () => 
 
   it("a first start that fails leaves nothing in the list", async () => {
     h = await poolHarness({ env: { FAKE_ACP_FAIL_AT: "new" } });
-    const started = await h.pool.start("claude-code", { kind: "scratch" });
+    const started = await h.pool.start("usher", { kind: "scratch" });
     expect(started.ok).toBe(false);
     expect(await h.pool.views()).toEqual([]);
     expect(await h.index.list()).toEqual([]);
@@ -282,34 +256,9 @@ describe("R-354 a new conversation is listed while its first start runs", () => 
 
   it("a first start that succeeds is listed once, from the index", async () => {
     h = await poolHarness();
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     const views = await h.pool.views();
     expect(views.map((view) => [view.conversationId, view.state, view.resumable])).toEqual([[id, "idle", true]]);
-  });
-});
-
-describe("installed agents behind a batch file (Hermes' hermes-acp.cmd)", () => {
-  it.runIf(process.platform === "win32")("spawnAgentProcess keeps a verbatim cmd.exe command line as it is, a path with a space included", async () => {
-    const dir = await makeTempDir("hallpass-verbatim-");
-    try {
-      const folder = join(dir, "with space");
-      await mkdir(folder);
-      const file = join(folder, "agent.cmd");
-      await writeFile(file, "@echo off\r\necho arg=%1\r\n", "utf8");
-      // As agents.ts builds it for a .cmd: cmd.exe /d /s /c "<file> <args>" with verbatim arguments.
-      const child = spawnAgentProcess(
-        { command: process.env.ComSpec ?? "cmd.exe", args: ["/d", "/s", "/c", `""${file}" acp"`], env: {}, windowsVerbatimArguments: true },
-        dir,
-      );
-      child.stdin?.end();
-      let out = "";
-      child.stdout?.on("data", (chunk: Buffer) => (out += chunk.toString("utf8")));
-      const code = await new Promise<number | null>((done) => child.once("exit", done));
-      expect(out.trim()).toBe("arg=acp");
-      expect(code).toBe(0);
-    } finally {
-      await removeDir(dir);
-    }
   });
 });
 
@@ -329,11 +278,11 @@ describe("T668 review: Stop on a listed first start that waits for its slot (R-3
         return child;
       },
     });
-    const victim = await h.start("claude-code");
+    const victim = await h.start("usher");
     expect(starts(await h.log())).toHaveLength(1);
 
     let outcome: Awaited<ReturnType<Harness["pool"]["start"]>> | undefined;
-    void h.pool.start("claude-code", { kind: "scratch" }).then((result) => (outcome = result));
+    void h.pool.start("usher", { kind: "scratch" }).then((result) => (outcome = result));
     let id = "";
     await waitFor(async () => {
       id = (await h!.pool.views()).find((view) => view.conversationId !== victim)?.conversationId ?? "";
@@ -361,7 +310,7 @@ describe("T668 review: an ordinary turn error shows no value of any variable (SC
       env: { FAKE_ACP_TURN_ERROR: "the tool crashed reading {env:HALLPASS_TEST_SECRET}", HALLPASS_TEST_SECRET: VALUE },
       log: (code, detail) => lines.push(`${code} ${detail ?? ""}`),
     });
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     await h.turn(id, "fail:turn");
     const notices = h.rec.of(id).flatMap((entry) => (entry.event.type === "notice" ? [entry.event] : []));
     expect(notices.map((notice) => notice.code)).toEqual(["turn-failed"]);
@@ -378,7 +327,8 @@ describe("T692 re-review: a failed mode reset shows no value of any variable (SC
       env: { FAKE_ACP_RESET_ERROR: "mode locked by key {env:HALLPASS_TEST_SECRET}", HALLPASS_TEST_SECRET: VALUE },
     });
     h = harness;
-    const id = await harness.start("claude-code");
+    undo = injectModedAgent();
+    const id = await harness.start(MODED);
     await harness.turn(id, "drift:auto chunks:1");
     await vi.waitFor(() => {
       const codes = harness.rec.of(id).flatMap((entry) => (entry.event.type === "notice" ? [entry.event.code] : []));
@@ -402,12 +352,12 @@ describe("T692 review: a start that fails shows no value of any variable, and a 
   it("a 401 at session/new is agent-model-unreachable with where the agent's setting lives, the variable named, never its value", async () => {
     const lines: string[] = [];
     h = await poolHarness({ ...failingWith("new", `HTTP 401 Unauthorized: key ${VALUE} refused`), log: (code, detail) => lines.push(`${code} ${detail ?? ""}`) });
-    const started = await h.pool.start("claude-code", { kind: "scratch" });
+    const started = await h.pool.start("usher", { kind: "scratch" });
 
     expect(started.ok).toBe(false);
     if (started.ok) return;
     expect(started.error.code).toBe("agent-model-unreachable");
-    expect(started.error.detail).toMatch(/Claude Code's own sign-in and model settings/u);
+    expect(started.error.detail).toMatch(/Usher's own settings/u);
     expect(started.error.detail).toContain("%HALLPASS_TEST_SECRET%");
     expect(JSON.stringify(started)).not.toContain(VALUE);
     expect(JSON.stringify(h.rec.events)).not.toContain(VALUE);
@@ -417,24 +367,24 @@ describe("T692 review: a start that fails shows no value of any variable, and a 
 
   it("any other start failure of another version keeps its version message, with the variable named instead of its value", async () => {
     h = await poolHarness({ ...failingWith("initialize", `the adapter crashed reading ${VALUE}`), foundVersion: "2.0.0" });
-    const started = await h.pool.start("hermes", { kind: "scratch" });
+    const started = await h.pool.start("usher", { kind: "scratch" });
 
     expect(started.ok).toBe(false);
     if (started.ok) return;
     expect(started.error.code).toBe("agent-version");
-    expect(started.error.detail).toContain("Tested with Hermes 1.0.0, found 2.0.0.");
+    expect(started.error.detail).toContain("Tested with Usher 1.0.0, found 2.0.0.");
     expect(started.error.detail).toContain("%HALLPASS_TEST_SECRET%");
     expect(JSON.stringify(started)).not.toContain(VALUE);
   });
 
   it("the same failure of the tested version is no version problem: the start failure with the agent's words, still without the value", async () => {
     h = await poolHarness(failingWith("initialize", `the adapter crashed reading ${VALUE}`));
-    const started = await h.pool.start("hermes", { kind: "scratch" });
+    const started = await h.pool.start("usher", { kind: "scratch" });
 
     expect(started.ok).toBe(false);
     if (started.ok) return;
     expect(started.error.code).toBe("agent-exited");
-    expect(started.error.detail).toMatch(/^Hermes 1\.0\.0 could not start\. The agent said \(initialize\): /u);
+    expect(started.error.detail).toMatch(/^Usher 1[.]0[.]0 could not start\. The agent said \(initialize\): /u);
     expect(started.error.detail).not.toMatch(/Tested with/u);
     expect(started.error.detail).toContain("%HALLPASS_TEST_SECRET%");
     expect(JSON.stringify(started)).not.toContain(VALUE);
@@ -442,29 +392,14 @@ describe("T692 review: a start that fails shows no value of any variable, and a 
 });
 
 describe("R-358: a start failure of the tested version is not called a version problem (owner's live run)", () => {
-  it("Claude Code closing the connection at initialize is a start failure, not agent-version", async () => {
+  it("Usher closing the connection at initialize is a start failure, not agent-version", async () => {
     h = await poolHarness({ env: { FAKE_ACP_EXIT_AT: "initialize" } });
-    const started = await h.pool.start("claude-code", { kind: "scratch" });
+    const started = await h.pool.start("usher", { kind: "scratch" });
 
     expect(started.ok).toBe(false);
     if (started.ok) return;
     expect(started.error.code).toBe("agent-exited");
-    expect(started.error.detail).toMatch(/^Claude Code 1\.0\.0 could not start\. The agent said \(initialize\): \S/u);
+    expect(started.error.detail).toMatch(/^Usher 1[.]0[.]0 could not start\. The agent said \(initialize\): \S/u);
     expect(await h.pool.views()).toEqual([]);
-  });
-
-  it("Hermes without a provider at session/new is agent-model-unreachable, with the agent's own words", async () => {
-    const message = "Internal error: Hermes is not connected to any AI provider yet. Run `hermes model` to choose a provider and model.";
-    // The message goes to the fake agent alone: in the harness environment it would be scrubbed as a value (SC-161).
-    h = await poolHarness({
-      spawnAgent: (spec, cwd) => spawnAgentProcess({ ...spec, env: { ...spec.env, FAKE_ACP_FAIL_AT: "new", FAKE_ACP_FAIL_MESSAGE: message } }, cwd),
-    });
-    const started = await h.pool.start("hermes", { kind: "scratch" });
-
-    expect(started.ok).toBe(false);
-    if (started.ok) return;
-    expect(started.error.code).toBe("agent-model-unreachable");
-    expect(started.error.detail).toMatch(/^Hermes could not reach its model\. Check Hermes' own settings \(run `hermes model` in a terminal/u);
-    expect(started.error.detail).toContain("The agent said (session/new): Internal error: Hermes is not connected to any AI provider yet.");
   });
 });

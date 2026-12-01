@@ -97,7 +97,7 @@ describe("023 notices with an agent attached", () => {
       emitEvent(port, 1, notice("key-env-not-in-browser", "hermes", "OPENROUTER_API_KEY"));
 
       expect(noticeBox("key-env-not-in-browser")!.textContent).toBe(
-        "Hermes' key variable OPENROUTER_API_KEY is set in your Windows user settings, but this browser started before it was set, so Hermes cannot see it. " +
+        "The agent's key variable OPENROUTER_API_KEY is set in your Windows user settings, but this browser started before it was set, so the agent cannot see it. " +
           "Quit the browser completely (including any copy still running in the background) and open it again.",
       );
     });
@@ -138,7 +138,7 @@ describe("023 notices with an agent attached", () => {
       );
 
       const words = noticeBox("agent-model-unreachable")!.textContent!;
-      expect(words).toContain("Hermes 的金鑰變數 OPENROUTER_API_KEY 已設在你的 Windows 使用者設定中");
+      expect(words).toContain("代理程式的金鑰變數 OPENROUTER_API_KEY 已設在你的 Windows 使用者設定中");
       expect(words).not.toContain("is set in your Windows user settings");
       expect(words).not.toContain("Quit the browser completely");
       expect(words).toContain("401 unauthorized");

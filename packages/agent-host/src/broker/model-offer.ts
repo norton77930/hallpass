@@ -10,7 +10,7 @@ import type { ConversationModelEntry, ConversationModelOffer } from "@hallpass/c
  * - `configOptions` is the source when it has a `select` option of category `model` (the first one);
  *   the first `select` of category `thought_level` is the effort. Every other option - another
  *   category, a boolean, an uncategorised one - is never read (FR-399).
- * - Otherwise a non-empty `models.availableModels` is the source (Hermes); it has no effort.
+ * - Otherwise a non-empty `models.availableModels` is the source; it has no effort.
  * - Neither: the agent "reports none" - an offer with `source: "models"` and no entries, which the
  *   panel shows as no chip. `undefined` is returned only when the answer is not an object at all.
  * - Values are opaque and passed back byte for byte; groups are flattened in order and a group's name
@@ -23,8 +23,6 @@ const VALUE_MAX = 512;
 const NAME_MAX = 120;
 const DESCRIPTION_MAX = 300;
 const OPTION_ID_MAX = 200;
-/** The value an agent uses for "my own default" (Claude); listed first. */
-const DEFAULT_VALUE = "default";
 
 type Json = Record<string, unknown>;
 type Current = { model: string; effort?: string };
@@ -64,13 +62,14 @@ const flatten = (options: unknown[]): ConversationModelEntry[] => {
   return entries;
 };
 
-/** First of each value, the agent's default first, cut to the bound; the default survives the cut. */
-const finish = (entries: ConversationModelEntry[], max: number): { entries: ConversationModelEntry[]; defaultValue?: string } => {
+/**
+ * First of each value, in the agent's order, cut to the bound. 044 (R-590): Claude Code's "own default"
+ * value (`default`, put first and named the default) went with its panel path.
+ */
+const finish = (entries: ConversationModelEntry[], max: number): { entries: ConversationModelEntry[] } => {
   const seen = new Set<string>();
   const unique = entries.filter((entry) => !seen.has(entry.value) && seen.add(entry.value));
-  const defaultEntry = unique.find((entry) => entry.value === DEFAULT_VALUE);
-  const ordered = defaultEntry === undefined ? unique : [defaultEntry, ...unique.filter((entry) => entry !== defaultEntry)];
-  return { entries: ordered.slice(0, max), ...(defaultEntry === undefined ? {} : { defaultValue: DEFAULT_VALUE }) };
+  return { entries: unique.slice(0, max) };
 };
 
 /** The first readable `select` option of a category: an id to set it by, and its options. */
@@ -98,8 +97,6 @@ const read = (answer: Json): { offer: ConversationModelOffer; current?: Current 
       configIds: { model: model.id, ...(effort === undefined ? {} : { effort: effort.id }) },
       models: models.entries,
       efforts: efforts?.entries ?? [],
-      ...(models.defaultValue === undefined ? {} : { defaultModel: models.defaultValue }),
-      ...(efforts?.defaultValue === undefined ? {} : { defaultEffort: efforts.defaultValue }),
     };
     const currentModel = text(model.currentValue, 1, VALUE_MAX);
     const currentEffort = effort === undefined ? undefined : text(effort.currentValue, 1, VALUE_MAX);
@@ -120,7 +117,7 @@ const read = (answer: Json): { offer: ConversationModelOffer; current?: Current 
     if (models.entries.length > 0) {
       const currentModel = text(list.currentModelId, 1, VALUE_MAX);
       return {
-        offer: { source: "models", models: models.entries, efforts: [], ...(models.defaultValue === undefined ? {} : { defaultModel: models.defaultValue }) },
+        offer: { source: "models", models: models.entries, efforts: [] },
         ...(currentModel === undefined ? {} : { current: { model: currentModel } }),
       };
     }

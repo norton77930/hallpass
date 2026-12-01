@@ -5,9 +5,7 @@ import {
   downloadSizeOf,
   agentState,
   agentWarnings,
-  canBeDefault,
   downloadKind,
-  installedByOwner,
   isReadyState,
   toolsStatus,
   type AgentState,
@@ -39,9 +37,9 @@ export const TOOLS_STATUS_VIEW: Record<ToolsStatus, { mark: MarkKind; key: strin
 };
 
 /**
- * 024 FR-377, FR-378, D-024-7: one agent as a collapsible card - a row when closed (name, state,
- * default mark or Make default, Enabled switch, and while relevant a small bar or the warning count),
- * its details when open. The name is the disclosure button.
+ * 024 FR-377, FR-378, D-024-7: one agent as a collapsible card - a row when closed (name, state, and
+ * while relevant a small bar or the warning count), its details when open. The name is the disclosure
+ * button. 044 D-044-8: there is one agent, so the card has no Make default and no Enabled switch.
  */
 export const AgentCard = forwardRef(function AgentCard(
   props: {
@@ -49,35 +47,25 @@ export const AgentCard = forwardRef(function AgentCard(
     entry: ConversationAgentAvailability;
     open: boolean;
     onToggle: () => void;
-    /** Moves the focus to the name after the card's own Make default control became the mark. */
-    onMadeDefault: () => void;
   },
   disclosure: Ref<HTMLButtonElement>,
 ): ReactElement {
   const { agent, entry, open } = props;
-  const { state: projection, t, run, nameOf } = useSettings();
+  const { t, nameOf } = useSettings();
   const name = nameOf(agent);
-  const enabled = projection.choices.enabled[agent] !== false;
-  const isDefault = projection.choices.default === agent;
   const kind = agentState(entry, name);
   const warnings = agentWarnings(entry, name);
-  const defaultable = canBeDefault(kind, enabled);
-  const ids = { body: useId(), heading: useId(), reason: useId(), consent: useId() };
-  const warned = enabled ? warnings.length : 0;
+  const ids = { body: useId(), heading: useId(), consent: useId() };
+  const warned = warnings.length;
 
-  const makeDefaultReason = defaultable ? undefined : t(isReadyState(kind) ? "settings.card.defaultReason.off" : "settings.card.defaultReason.notReady");
-
-  const meta = [entry.version === undefined ? "—" : `v${entry.version}`, installedByOwner(agent) ? t("settings.card.installedByYou") : undefined]
-    .filter((part): part is string => part !== undefined)
-    .join(" · ");
+  const meta = entry.version === undefined ? "—" : `v${entry.version}`;
 
   return (
     <article
-      className={`acard${open ? " is-open" : ""}${isDefault ? " is-default" : ""}${enabled ? "" : " is-off"}`}
+      className={`acard${open ? " is-open" : ""}`}
       aria-labelledby={ids.heading}
       data-agent={agent}
       data-state={kind}
-      data-enabled={enabled}
     >
       <div className="acard-head">
         <Avatar agent={agent} name={name} />
@@ -97,43 +85,6 @@ export const AgentCard = forwardRef(function AgentCard(
           </button>
         </h3>
         <span className={`badge ${STATE_BADGE[kind]}`}>{t(`settings.state.${kind}`)}</span>
-        <span className="acard-grow" />
-        <span className="acard-ctl">
-          {isDefault ? (
-            <span className="badge def">{t("settings.card.default")}</span>
-          ) : (
-            <button
-              type="button"
-              className="btn quiet mkdef"
-              disabled={!defaultable}
-              title={makeDefaultReason}
-              aria-label={t("settings.card.makeDefaultLabel", { agent: name })}
-              aria-describedby={makeDefaultReason === undefined ? undefined : ids.reason}
-              data-fid={`mkdef-${agent}`}
-              onClick={() => {
-                props.onMadeDefault();
-                void run({ type: "ui.settings.choices-set", payload: { default: agent } });
-              }}
-            >
-              {t("settings.card.makeDefault")}
-            </button>
-          )}
-          {makeDefaultReason === undefined ? null : (
-            <span id={ids.reason} className="sr-only">
-              {makeDefaultReason}
-            </span>
-          )}
-          <Switch
-            checked={enabled}
-            label={t("settings.card.enabledLabel", { agent: name })}
-            data-fid={`toggle-${agent}`}
-            onChange={(next) => {
-              void run({ type: "ui.settings.choices-set", payload: { enabled: { [agent]: next } } });
-            }}
-          >
-            {t("settings.card.enabled")}
-          </Switch>
-        </span>
       </div>
       {open || (kind !== "downloading" && warned === 0) ? null : (
         <div className="acard-sub">
@@ -146,7 +97,7 @@ export const AgentCard = forwardRef(function AgentCard(
         </div>
       )}
       <div className="acard-body" id={ids.body} role="region" aria-labelledby={ids.heading} hidden={!open}>
-        {open ? <CardBody agent={agent} entry={entry} kind={kind} enabled={enabled} meta={meta} consentId={ids.consent} /> : null}
+        {open ? <CardBody agent={agent} entry={entry} kind={kind} meta={meta} consentId={ids.consent} /> : null}
       </div>
     </article>
   );
@@ -156,11 +107,10 @@ function CardBody(props: {
   agent: ConversationAgent;
   entry: ConversationAgentAvailability;
   kind: AgentState;
-  enabled: boolean;
   meta: string;
   consentId: string;
 }): ReactElement {
-  const { agent, entry, kind, enabled } = props;
+  const { agent, entry, kind } = props;
   const { state: projection, t, nameOf } = useSettings();
   const name = nameOf(agent);
   const warnings = agentWarnings(entry, name);
@@ -168,14 +118,13 @@ function CardBody(props: {
     <>
       <p className="meta">{props.meta}</p>
       {kind === "downloading" ? <InstallProgress agent={agent} name={name} install={entry.install} t={t} /> : null}
-      <Notes agent={agent} entry={entry} kind={kind} enabled={enabled} warnings={warnings} />
+      <Notes agent={agent} entry={entry} kind={kind} warnings={warnings} />
       <Checks agent={agent} entry={entry} kind={kind} />
-      {installedByOwner(agent) && entry.setupSteps !== undefined ? <SetupSteps entry={entry} /> : null}
       <div className="divider" />
       <div className="card-actions">
-        <PrimaryAction agent={agent} entry={entry} kind={kind} enabled={enabled} consent={projection.consent === "granted"} consentId={props.consentId} />
+        <PrimaryAction agent={agent} entry={entry} kind={kind} consent={projection.consent === "granted"} consentId={props.consentId} />
       </div>
-      <AgentTest agent={agent} entry={entry} available={enabled && isReadyState(kind)} />
+      <AgentTest agent={agent} entry={entry} available={isReadyState(kind)} />
     </>
   );
 }
@@ -184,7 +133,6 @@ function Notes(props: {
   agent: ConversationAgent;
   entry: ConversationAgentAvailability;
   kind: AgentState;
-  enabled: boolean;
   warnings: ReturnType<typeof agentWarnings>;
 }): ReactElement | null {
   const { agent, entry, kind } = props;
@@ -192,7 +140,7 @@ function Notes(props: {
   const name = nameOf(agent);
   const infos: string[] = [];
   const bad: string[] = [];
-  if (kind === "needsDownload" && props.enabled) {
+  if (kind === "needsDownload") {
     infos.push(
       downloadKind(agent) === "helper"
         ? t("settings.note.helperWhy", { agent: name, size: downloadSizeOf(agent) ?? "" })
@@ -205,7 +153,7 @@ function Notes(props: {
       bad.push(t("settings.progress.failed", { reason: entry.install.error ?? t("settings.error.generic") }), t("settings.progress.failedHint"));
     }
   }
-  if (kind === "notInstalled" && props.enabled) {
+  if (kind === "notInstalled") {
     if (entry.availability === "version-problem" && entry.versionTimedOut === true && entry.versionRetried === true) {
       // #25: the background retry timed out as well - say why it may be, and what to do.
       infos.push(t("settings.warning.versionBusy", { agent: name, seconds: AGENT_VERSION_RETRY_BOUND_MS / 1000 }));
@@ -219,7 +167,7 @@ function Notes(props: {
     }
   }
   // 042: still being checked - a slow `--version` says why (the broker asked it again in the background).
-  if (kind === "checking" && props.enabled && entry.versionTimedOut === true) {
+  if (kind === "checking" && entry.versionTimedOut === true) {
     infos.push(t("settings.warning.versionTimedOut", { agent: name }));
   }
   // 042 R-559, FR-593: the entry's own step, the text the side panel's cards give for the same state.
@@ -263,14 +211,6 @@ function Checks(props: { agent: ConversationAgent; entry: ConversationAgentAvail
   let prereq: { mark: MarkKind; text: string };
   if (downloadKind(agent) === "agent") {
     prereq = ready ? { mark: "ok", text: t("settings.check.nothingNeeded") } : { mark: "muted", text: t("settings.check.afterDownload") };
-  } else if (installedByOwner(agent)) {
-    const git = entry.setupSteps?.find((step) => step.step === "git")?.found;
-    prereq =
-      git === true
-        ? { mark: "ok", text: t("settings.check.found", { item: "Git" }) }
-        : git === false
-          ? { mark: "warn", text: `${t("settings.hermes.git")} — ${t("settings.hermes.notDone")}` }
-          : { mark: "muted", text: "—" };
   } else if (ready) {
     prereq = { mark: "ok", text: t("settings.check.helperInstalled") };
   } else if (kind === "needsDownload") {
@@ -331,43 +271,16 @@ function Row(props: { label: string; mark: MarkKind; text: string }): ReactEleme
   );
 }
 
-const STEP_TEXT: Record<string, string> = {
-  git: "settings.hermes.git",
-  hermes: "settings.hermes.command",
-  "mcp-component": "settings.hermes.mcp",
-  "key-variable": "settings.hermes.keyVariable",
-  "browser-restart": "settings.hermes.restart",
-};
-
-/** FR-380, D-021-3: Hermes' setup steps as the check found them; Hallpass installs nothing. */
-function SetupSteps(props: { entry: ConversationAgentAvailability }): ReactElement {
-  const { t } = useSettings();
-  return (
-    <div>
-      <p className="meta guide-intro">{t("settings.hermes.intro")}</p>
-      <ol className="guide">
-        {(props.entry.setupSteps ?? []).map((step) => (
-          <li key={step.step} data-step={step.step} data-found={step.found}>
-            {t(STEP_TEXT[step.step] ?? "settings.hermes.git")} —{" "}
-            <span className={step.found ? "done" : "meta"}>{step.found ? `✓ ${t("settings.hermes.found")}` : t("settings.hermes.notDone")}</span>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
 /**
  * FR-379, FR-380, FR-299: Download / Cancel / Try again from the card; Check again where there is
- * nothing for Hallpass to download (Hermes, or a program the owner has yet to install). With the
- * side-panel-agent switch off the broker refuses an install (FR-299), so the card offers the switch
- * first and the download waits for it.
+ * nothing for Hallpass to download (a program that is missing, or one still to be signed in to). With
+ * the side-panel-agent switch off the broker refuses an install (FR-299), so the card offers the switch
+ * first and the download waits for it; with it on, the download needs nothing else (044 D-044-8).
  */
 function PrimaryAction(props: {
   agent: ConversationAgent;
   entry: ConversationAgentAvailability;
   kind: AgentState;
-  enabled: boolean;
   consent: boolean;
   consentId: string;
 }): ReactElement | null {
@@ -430,7 +343,7 @@ function PrimaryAction(props: {
         <button
           type="button"
           className="btn primary"
-          disabled={!props.enabled || !props.consent}
+          disabled={!props.consent}
           aria-describedby={props.consent ? undefined : props.consentId}
           data-fid={`download-${agent}`}
           onClick={() => {
@@ -443,11 +356,10 @@ function PrimaryAction(props: {
               ? t("settings.action.downloadHelper", { size: downloadSizeOf(agent) ?? "" })
               : t("settings.action.downloadAgent", { size: downloadSizeOf(agent) ?? "" })}
         </button>
-        {installedByOwner(agent) ? checkAgain : null}
       </>
     );
   }
   // #94: a card still reading Checking offers it too - a check that is slow to answer is the one to ask again.
-  if (installedByOwner(agent) || kind === "notInstalled" || kind === "needsSignIn" || kind === "checking") return checkAgain;
+  if (kind === "notInstalled" || kind === "needsSignIn" || kind === "checking") return checkAgain;
   return null;
 }

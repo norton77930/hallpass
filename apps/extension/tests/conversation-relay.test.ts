@@ -261,7 +261,7 @@ const CONVERSATION = "conv-aaaaaaaaaaaaaaaa1";
 const SECOND = "conv-bbbbbbbbbbbbbbbb2";
 const VIEW = {
   conversationId: CONVERSATION,
-  agent: "claude-code",
+  agent: "usher",
   title: "Tidy the invoices",
   folder: { kind: "scratch" },
   mode: "strict",
@@ -274,7 +274,7 @@ const fullOverview = (sessionId = BROKER) => ({
   type: "conversation-overview",
   sessionId,
   conversations: [VIEW],
-  agents: [{ agent: "claude-code", availability: "ready" }],
+  agents: [{ agent: "usher", availability: "ready" }],
   folders: [],
   consent: "granted",
 });
@@ -426,7 +426,7 @@ describe("T547 conversation relay: forwarding (pure)", () => {
     relay.receive({
       ...fullOverview(),
       conversations: [running],
-      agents: [{ agent: "claude-code", availability: "ready", models: { offer, choice: { model: "opus", effort: "high" } } }],
+      agents: [{ agent: "usher", availability: "ready", models: { offer, choice: { model: "opus", effort: "high" } } }],
     } as never);
 
     const state = relay.panelState(true);
@@ -455,7 +455,7 @@ describe("T547 conversation relay: forwarding (pure)", () => {
     expect(relay.panelState(true)).toMatchObject({ available: true, consent: "granted", conversations: [VIEW] });
     expect(relay.panelState(true).active).toBeUndefined();
 
-    relay.command({ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } }, commandId: "p-1" });
+    relay.command({ type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } }, commandId: "p-1" });
     relay.receive({ type: "conversation-result", sessionId: BROKER, commandId: "p-1", ok: true, value: { conversationId: CONVERSATION } } as never);
     expect(relay.panelState(true).active).toBe(CONVERSATION);
 
@@ -661,6 +661,35 @@ describe("T547 conversation relay: forwarding (pure)", () => {
   const viewOf = (relay: ReturnType<typeof createConversationRelay>, conversationId: string) =>
     relay.panelState(true).conversations.find((entry) => entry.conversationId === conversationId);
 
+  // 044 FR-632 / SC-285: a 0.28.x host still lists (and would resume) a removed agent's conversations;
+  // the worker is the mirror of the new host's views() filter, so none reaches a panel or is opened.
+  it("044: an overview's conversations of a removed agent are not projected, and opening one is refused without reaching the host", () => {
+    const { relay, frames, panels } = harness();
+    relay.relayStarted();
+    relay.announce(BROKER);
+    const retiredView = { ...VIEW, conversationId: SECOND, agent: "claude-code" };
+    const usherView = { ...VIEW, conversationId: CONVERSATION, agent: "usher" };
+    relay.receive({ ...fullOverview(), conversations: [retiredView, usherView] } as never);
+
+    expect(relay.panelState(true).conversations.map((entry) => entry.conversationId)).toEqual([CONVERSATION]);
+
+    relay.command({ type: "ui.conversation.open", payload: { conversationId: SECOND }, commandId: "p-1" });
+
+    expect(frames, "nothing for the retired conversation reaches the host").toEqual([]);
+    expect(relay.panelState(true).active).toBeUndefined();
+    expect(panels).toEqual([
+      { type: "conversation-result", payload: { commandId: "p-1", ok: false, error: { code: "agent-retired", detail: expect.any(String) } } },
+    ]);
+    expect(agentPanelMessageSchema.safeParse(panels[0]).success).toBe(true);
+
+    relay.command({ type: "ui.conversation.resync", payload: { conversationId: SECOND, fromSeq: 0 } });
+    expect(frames, "a resync of it is not paged either").toEqual([]);
+    expect(relay.panelState(true).active).toBeUndefined();
+
+    relay.command({ type: "ui.conversation.open", payload: { conversationId: CONVERSATION }, commandId: "p-2" });
+    expect(frames).toHaveLength(1);
+  });
+
   it("T610: an open switches to the chosen conversation at once, shown starting until the broker answers", () => {
     const { relay } = harness();
     opened(relay);
@@ -699,24 +728,6 @@ describe("T547 conversation relay: forwarding (pure)", () => {
     relay.receive(withBoth([VIEW, { ...STOPPED, resumable: false }]) as never);
     expect(viewOf(relay, SECOND)?.resumable).toBe(false);
     expect(relay.panelState(true).active).toBe(SECOND);
-  });
-
-  it("042 R-554: an open refused with agent-retired stays on the chosen conversation, so the panel shows its retired view", () => {
-    const { relay, panels } = harness();
-    opened(relay);
-
-    relay.command({ type: "ui.conversation.open", payload: { conversationId: SECOND }, commandId: "p-1" });
-    relay.receive({
-      type: "conversation-result",
-      sessionId: BROKER,
-      commandId: "p-1",
-      ok: false,
-      error: { code: "agent-retired", detail: "This agent is no longer offered in the side panel." },
-    } as never);
-
-    expect(relay.panelState(true).active).toBe(SECOND);
-    expect(viewOf(relay, SECOND)).toMatchObject({ resumable: false });
-    expect(panels.at(-1)).toMatchObject({ type: "conversation-result", payload: { commandId: "p-1", ok: false } });
   });
 
   it("T610: any other refused open goes back to the conversation open before it, or to none", () => {
@@ -781,14 +792,14 @@ describe("T547 conversation relay: forwarding (pure)", () => {
     opened(relay);
     const seen: Array<string | undefined> = [];
 
-    start(relay, "p-1", "deepseek");
-    relay.receive(withBoth([firstStart(NEW_A, "deepseek"), VIEW, STOPPED]) as never);
+    start(relay, "p-1", "usher");
+    relay.receive(withBoth([firstStart(NEW_A, "usher"), VIEW, STOPPED]) as never);
     expect(relay.panelState(true).active, "listed while the start is pending").toBe(NEW_A);
     expect(viewOf(relay, NEW_A)?.state).toBe("starting");
     expect(agentPanelStateSchema.shape.conversation.safeParse(relay.panelState(true)).success).toBe(true);
 
     seen.push(relay.panelState(true).active);
-    relay.receive(withBoth([{ ...firstStart(NEW_A, "deepseek"), state: "idle" }, VIEW, STOPPED]) as never);
+    relay.receive(withBoth([{ ...firstStart(NEW_A, "usher"), state: "idle" }, VIEW, STOPPED]) as never);
     seen.push(relay.panelState(true).active);
     result(relay, "p-1", { conversationId: NEW_A });
     seen.push(relay.panelState(true).active);
@@ -799,31 +810,31 @@ describe("T547 conversation relay: forwarding (pure)", () => {
     const { relay } = harness();
     opened(relay);
 
-    start(relay, "p-1", "deepseek");
-    relay.receive(withBoth([firstStart(NEW_A, "deepseek"), VIEW, STOPPED]) as never);
+    start(relay, "p-1", "usher");
+    relay.receive(withBoth([firstStart(NEW_A, "usher"), VIEW, STOPPED]) as never);
     expect(relay.panelState(true).active).toBe(NEW_A);
     // The broker drops the entry and answers start-cancelled.
     relay.receive(withBoth() as never);
     result(relay, "p-1", { code: "start-cancelled" });
     expect(relay.panelState(true).active).toBe(CONVERSATION);
 
-    start(relay, "p-2", "hermes");
-    relay.receive(withBoth([firstStart(NEW_B, "hermes"), VIEW, STOPPED]) as never);
+    start(relay, "p-2", "usher");
+    relay.receive(withBoth([firstStart(NEW_B, "usher"), VIEW, STOPPED]) as never);
     expect(relay.panelState(true).active).toBe(NEW_B);
     result(relay, "p-2", { code: "agent-model-unreachable" });
     expect(relay.panelState(true).active).toBe(CONVERSATION);
 
     // Chosen away from it meanwhile: the refusal does not pull the owner back.
-    start(relay, "p-3", "hermes");
-    relay.receive(withBoth([firstStart(NEW_B, "hermes"), VIEW, STOPPED]) as never);
+    start(relay, "p-3", "usher");
+    relay.receive(withBoth([firstStart(NEW_B, "usher"), VIEW, STOPPED]) as never);
     relay.command({ type: "ui.conversation.open", payload: { conversationId: SECOND }, commandId: "p-4" });
     result(relay, "p-3", { code: "start-cancelled" });
     expect(relay.panelState(true).active).toBe(SECOND);
     result(relay, "p-4", { code: "busy" });
     expect(relay.panelState(true).active, "the open refused goes back past the cancelled start").toBe(CONVERSATION);
 
-    start(relay, "p-5", "hermes");
-    relay.receive(withBoth([firstStart(NEW_B, "hermes"), VIEW, STOPPED]) as never);
+    start(relay, "p-5", "usher");
+    relay.receive(withBoth([firstStart(NEW_B, "usher"), VIEW, STOPPED]) as never);
     relay.ended(BROKER);
     relay.announce(BROKER);
     expect(relay.panelState(true).active).toBe(CONVERSATION);
@@ -834,35 +845,36 @@ describe("T547 conversation relay: forwarding (pure)", () => {
     opened(relay);
 
     // Already listed (another panel's start under way): not this start's.
-    relay.receive(withBoth([firstStart(NEW_A, "hermes"), VIEW, STOPPED]) as never);
-    start(relay, "p-1", "hermes");
-    relay.receive(withBoth([firstStart(NEW_A, "hermes"), VIEW, STOPPED]) as never);
+    relay.receive(withBoth([firstStart(NEW_A, "usher"), VIEW, STOPPED]) as never);
+    start(relay, "p-1", "usher");
+    relay.receive(withBoth([firstStart(NEW_A, "usher"), VIEW, STOPPED]) as never);
     expect(relay.panelState(true).active).toBe(CONVERSATION);
-    relay.receive(withBoth([firstStart(NEW_B, "hermes"), firstStart(NEW_A, "hermes"), VIEW, STOPPED]) as never);
+    relay.receive(withBoth([firstStart(NEW_B, "usher"), firstStart(NEW_A, "usher"), VIEW, STOPPED]) as never);
     expect(relay.panelState(true).active).toBe(NEW_B);
     result(relay, "p-1", { conversationId: NEW_B });
     expect(relay.panelState(true).active).toBe(NEW_B);
 
-    // Two starts of Hermes in the scratch folder from two panels: the list cannot tell whose is whose.
+    // Two starts of Usher in the scratch folder from two panels: the list cannot tell whose is whose.
     const two = harness();
     opened(two.relay);
-    start(two.relay, "p-a", "hermes");
-    start(two.relay, "p-b", "hermes");
-    two.relay.receive(withBoth([firstStart(NEW_A, "hermes"), VIEW, STOPPED]) as never);
+    start(two.relay, "p-a", "usher");
+    start(two.relay, "p-b", "usher");
+    two.relay.receive(withBoth([firstStart(NEW_A, "usher"), VIEW, STOPPED]) as never);
     expect(two.relay.panelState(true).active).toBe(CONVERSATION);
-    two.relay.receive(withBoth([firstStart(NEW_B, "hermes"), firstStart(NEW_A, "hermes"), VIEW, STOPPED]) as never);
+    two.relay.receive(withBoth([firstStart(NEW_B, "usher"), firstStart(NEW_A, "usher"), VIEW, STOPPED]) as never);
     expect(two.relay.panelState(true).active).toBe(CONVERSATION);
     result(two.relay, "p-a", { conversationId: NEW_A });
     expect(two.relay.panelState(true).active).toBe(NEW_A);
 
-    // Different agents (or folders) can be told apart: each start takes its own entry, never the other's.
+    // Different folders (since 044 only Usher is offered, so no second agent) can be told apart: each start takes its own entry, never the other's.
     const apart = harness();
+    const elsewhere = { kind: "project", path: "C:\\work\\other" };
     opened(apart.relay);
-    start(apart.relay, "p-a", "hermes");
-    start(apart.relay, "p-b", "deepseek");
-    apart.relay.receive(withBoth([firstStart(NEW_B, "deepseek"), VIEW, STOPPED]) as never);
+    start(apart.relay, "p-a", "usher");
+    start(apart.relay, "p-b", "usher", elsewhere);
+    apart.relay.receive(withBoth([firstStart(NEW_B, "usher", elsewhere), VIEW, STOPPED]) as never);
     expect(apart.relay.panelState(true).active).toBe(NEW_B);
-    apart.relay.receive(withBoth([firstStart(NEW_A, "hermes"), firstStart(NEW_B, "deepseek"), VIEW, STOPPED]) as never);
+    apart.relay.receive(withBoth([firstStart(NEW_A, "usher"), firstStart(NEW_B, "usher", elsewhere), VIEW, STOPPED]) as never);
     expect(apart.relay.panelState(true).active).toBe(NEW_A);
     result(apart.relay, "p-b", { code: "start-cancelled" });
     expect(apart.relay.panelState(true).active, "B's refusal does not move off A").toBe(NEW_A);

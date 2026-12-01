@@ -28,15 +28,12 @@ const expectValidCommands = (port: FakeAgentPort) => {
   for (const command of port.sent) expect(agentPanelCommandSchema.safeParse(command).success).toBe(true);
 };
 
-const BOTH_READY: ConversationPanelState = {
+const READY: ConversationPanelState = {
   ...CONVERSATION_READY,
-  agents: [
-    { agent: "claude-code", availability: "ready", version: "2.1.330" },
-    { agent: "hermes", availability: "ready", version: "0.22.2" },
-  ],
+  agents: [{ agent: "usher", availability: "ready", version: "0.3.0" }],
 };
 const withView = (view: Partial<ConversationView>): ConversationPanelState => ({
-  ...BOTH_READY,
+  ...READY,
   conversations: [{ ...VIEW, ...view }],
   active: CONVERSATION_ID,
 });
@@ -108,7 +105,7 @@ describe("021 conversations in the panel", () => {
       const sent: unknown[] = [];
       const view = (lastError?: ConversationError) => (
         <ConversationTab
-          conversation={BOTH_READY}
+          conversation={READY}
           logs={{}}
           locale="en-US"
           send={(command) => sent.push(command)}
@@ -116,17 +113,15 @@ describe("021 conversations in the panel", () => {
         />
       );
       const { rerender } = render(view());
-      fireEvent.click(document.querySelector("button[data-chip=agent]")!);
-      fireEvent.click(screen.getByRole("menuitemradio", { name: /^Hermes/ }));
       const box = () => document.querySelector<HTMLTextAreaElement>(".agent-conversation-composer textarea")!;
       fireEvent.change(box(), { target: { value: "summarise this" } });
       fireEvent.click(screen.getByRole("button", { name: ui("conversation.composer.send") }));
 
-      expect(sent).toEqual([{ type: "ui.conversation.start", payload: { agent: "hermes", folder: { kind: "scratch" } } }]);
-      expect(screen.getByText("Starting Hermes… (first start can take 30–60 s)")).toBeTruthy();
+      expect(sent).toEqual([{ type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } }]);
+      expect(screen.getByText("Starting Usher… (first start can take 30–60 s)")).toBeTruthy();
 
       rerender(view({ code: "start-cancelled", detail: "The start was stopped." }));
-      expect(screen.queryByText("Starting Hermes… (first start can take 30–60 s)")).toBeNull();
+      expect(screen.queryByText("Starting Usher… (first start can take 30–60 s)")).toBeNull();
       expect(box().value).toBe("summarise this");
       expect(box().readOnly).toBe(false);
       expect(document.querySelector("[data-notice-code=start-cancelled]")?.textContent).toContain(ui("conversation.error.start-cancelled"));
@@ -145,7 +140,7 @@ describe("021 conversations in the panel", () => {
     const entry = (state: ConversationView["state"]): ConversationView => ({
       ...VIEW,
       conversationId: NEW_ID,
-      agent: "hermes",
+      agent: "usher",
       title: "New conversation",
       resumable: false,
       state,
@@ -165,7 +160,7 @@ describe("021 conversations in the panel", () => {
       relay.relayStarted();
       relay.announce(BROKER);
       const overview = (conversations: ConversationView[]) =>
-        relay.receive({ type: "conversation-overview", sessionId: BROKER, conversations, agents: BOTH_READY.agents, folders: [], consent: "granted" });
+        relay.receive({ type: "conversation-overview", sessionId: BROKER, conversations, agents: READY.agents, folders: [], consent: "granted" });
       overview([]);
       const view = (logs: Record<string, unknown[]> = {}) => (
         <ConversationTab
@@ -180,8 +175,6 @@ describe("021 conversations in the panel", () => {
         />
       );
       const rendered = render(view());
-      fireEvent.click(document.querySelector("button[data-chip=agent]")!);
-      fireEvent.click(screen.getByRole("menuitemradio", { name: /^Hermes/ }));
       fireEvent.change(box(), { target: { value: "summarise this" } });
       fireEvent.click(screen.getByRole("button", { name: ui("conversation.composer.send") }));
       const startFrame = frames.at(-1)!;
@@ -203,7 +196,7 @@ describe("021 conversations in the panel", () => {
       overview([entry("starting")]);
       rerender();
       expect(sends(sent)).toEqual([]);
-      expect(screen.getByText("Starting Hermes… (first start can take 30–60 s)")).toBeTruthy();
+      expect(screen.getByText("Starting Usher… (first start can take 30–60 s)")).toBeTruthy();
 
       // The broker indexes it, lists it idle, then answers the start.
       overview([entry("idle")]);
@@ -221,7 +214,7 @@ describe("021 conversations in the panel", () => {
       rerender();
       expect(relay.panelState(true).active, "no start result yet").toBe(NEW_ID);
 
-      fireEvent.click(screen.getByRole("button", { name: "Cancel starting Hermes" }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel starting Usher" }));
       expect(sent.at(-1)).toEqual({ type: "ui.conversation.stop", payload: { conversationId: NEW_ID } });
       expect(frames.at(-1)!.command).toEqual({ type: "ui.conversation.stop", payload: { conversationId: NEW_ID } });
 
@@ -230,7 +223,7 @@ describe("021 conversations in the panel", () => {
       answer({ code: "start-cancelled" });
       rerender();
       expect(relay.panelState(true).active).toBeUndefined();
-      expect(screen.queryByText("Starting Hermes… (first start can take 30–60 s)")).toBeNull();
+      expect(screen.queryByText("Starting Usher… (first start can take 30–60 s)")).toBeNull();
       expect(box().value).toBe("summarise this");
       expect(sends(sent)).toEqual([]);
     });
@@ -244,7 +237,7 @@ describe("021 conversations in the panel", () => {
       rerender({ [NEW_ID]: [{ seq: 0, event: { type: "state", state: "stopped", code: "start-cancelled" } }] });
       expect(sends(sent)).toEqual([]);
       expect(box().value).toBe("summarise this");
-      expect(screen.queryByText("Starting Hermes… (first start can take 30–60 s)")).toBeNull();
+      expect(screen.queryByText("Starting Usher… (first start can take 30–60 s)")).toBeNull();
     });
 
     it("an early Cancel whose agent is killed after `initialize`: `gone` comes before start-cancelled, and the held words are not sent into it", () => {
@@ -253,7 +246,7 @@ describe("021 conversations in the panel", () => {
       const { overview, answer, rerender } = begin(sent);
       overview([entry("starting")]);
       rerender();
-      fireEvent.click(screen.getByRole("button", { name: "Cancel starting Hermes" }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel starting Usher" }));
       const starting = { seq: 0, event: { type: "state", state: "starting" } };
       const gone = { seq: 1, event: { type: "state", state: "gone" } };
 
@@ -267,21 +260,7 @@ describe("021 conversations in the panel", () => {
       expect(sends(sent)).toEqual([]);
       expect(box().value).toBe("summarise this");
       expect(box().readOnly).toBe(false);
-      expect(screen.queryByText("Starting Hermes… (first start can take 30–60 s)")).toBeNull();
-    });
-  });
-
-  describe("a Hermes that is not installed", () => {
-    // 024 D-024-3: the set-up guidance (a terminal, its model) is on Hermes's card on the settings page;
-    // in a conversation it is one reason line and the link there.
-    it("says it is not installed and links to its card on the settings page, with no set-up steps in the panel", async () => {
-      await open({ ...BOTH_READY, agents: BOTH_READY.agents.map((entry) => (entry.agent === "hermes" ? { agent: "hermes" as const, availability: "missing" as const } : entry)) });
-      fireEvent.click(document.querySelector("button[data-chip=agent]")!);
-      const row = document.querySelector<HTMLElement>("li[data-agent=hermes]")!;
-      expect(row.querySelector(".agent-conversation-reason")?.textContent).toBe(ui("conversation.agentMenu.notReady.missing").replace("{agent}", "Hermes"));
-      expect(row.textContent).not.toContain("terminal");
-      fireEvent.click(row.querySelector("[role=menuitem]")!);
-      expect(commandsSent(port)).toEqual([{ type: "ui.agent.open-settings", payload: { route: "#agents/hermes" } }]);
+      expect(screen.queryByText("Starting Usher… (first start can take 30–60 s)")).toBeNull();
     });
   });
 

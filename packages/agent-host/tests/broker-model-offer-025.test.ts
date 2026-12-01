@@ -102,15 +102,15 @@ describe("readModelOffer: Claude-like session options (R-398)", () => {
     expect(valid(offer)).toBe(true);
   });
 
-  it("lists the agent's default first and names it", () => {
-    expect(values(offer.models)).toEqual(["default", "alpha", "beta"]);
-    expect(offer.defaultModel).toBe("default");
-    expect(values(offer.efforts)).toEqual(["default", "low", "high"]);
-    expect(offer.defaultEffort).toBe("default");
+  it("044: lists the entries in the agent's order and names no default (Claude Code's `default` first went with it)", () => {
+    expect(values(offer.models)).toEqual(["alpha", "default", "beta"]);
+    expect(offer.defaultModel).toBeUndefined();
+    expect(values(offer.efforts)).toEqual(["low", "default", "high"]);
+    expect(offer.defaultEffort).toBeUndefined();
   });
 
   it("keeps the agent's names and descriptions", () => {
-    expect(offer.models[0]).toEqual({ value: "default", name: "Default (recommended)", description: "Small" });
+    expect(offer.models[1]).toEqual({ value: "default", name: "Default (recommended)", description: "Small" });
     expect(offer.models[2]).toEqual({ value: "beta", name: "Beta 2" });
   });
 
@@ -187,11 +187,11 @@ describe("readModelOffer: Hermes-like older list (R-399)", () => {
     expect(currentOf(hermesLike)).toEqual({ model: "prov-a:model-x" });
   });
 
-  it("lists a model named default first", () => {
+  it("044: keeps a model named default where the agent listed it", () => {
     const answer = { models: { currentModelId: "b", availableModels: [{ modelId: "b", name: "B" }, { modelId: "default", name: "Default" }] } };
     const read = readModelOffer(answer)!;
-    expect(values(read.models)).toEqual(["default", "b"]);
-    expect(read.defaultModel).toBe("default");
+    expect(values(read.models)).toEqual(["b", "default"]);
+    expect(read.defaultModel).toBeUndefined();
   });
 });
 
@@ -277,17 +277,17 @@ describe("readModelOffer: bounds and bad entries (R-400)", () => {
     expect(offer.models).toEqual([{ value: "a", name: "First" }]);
   });
 
-  it("keeps at most 64 models and 16 efforts, and the default survives the cut", () => {
+  it("keeps at most 64 models and 16 efforts, the first ones in the agent's order", () => {
     const many = (n: number, last: string) => [...Array.from({ length: n }, (_, i) => ({ value: `v${i}`, name: `N${i}` })), { value: last, name: "Last" }];
     const offer = readModelOffer({
       configOptions: [select("model", "model", "v0", many(70, "default")), select("effort", "thought_level", "v0", many(30, "default"))],
     })!;
     expect(offer.models).toHaveLength(64);
     expect(offer.efforts).toHaveLength(16);
-    expect(offer.models[0]?.value).toBe("default");
-    expect(offer.efforts[0]?.value).toBe("default");
-    expect(offer.defaultModel).toBe("default");
-    expect(offer.defaultEffort).toBe("default");
+    expect(offer.models[0]?.value).toBe("v0");
+    expect(offer.models.at(-1)?.value).toBe("v63");
+    expect(offer.efforts[0]?.value).toBe("v0");
+    expect(offer.defaultModel).toBeUndefined();
     expect(valid(offer)).toBe(true);
   });
 

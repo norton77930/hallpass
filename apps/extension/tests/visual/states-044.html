@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Spec 044 first-open card states (capture fixture, not shipped)</title>
+    <style>
+      html, body { margin: 0; }
+      * { box-sizing: border-box; }
+      #root { width: 380px; height: 600px; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 13px system-ui, sans-serif; border: 1px solid var(--line); }
+    </style>
+    <script>
+      // `?height=` sizes the panel (the captures use 600 and 925 px).
+      const height = Number(new URLSearchParams(location.search).get("height") ?? 600);
+      document.write(`<style>#root { height: ${height}px; }</style>`);
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./states-044.tsx"></script>
+  </body>
+</html>

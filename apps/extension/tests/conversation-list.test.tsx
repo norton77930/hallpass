@@ -104,7 +104,7 @@ describe("T563 the list of conversations", () => {
     // T607 (G2): the folder's name; the whole path is its title.
     expect(rows[0]?.querySelector(".agent-conversation-folder")?.textContent).toBe("shop");
     expect(rows[0]?.querySelector(".agent-conversation-folder")?.getAttribute("title")).toBe("D:\\work\\shop");
-    expect(rows[1]?.textContent).toContain("Claude Code");
+    expect(rows[1]?.textContent).toContain("Usher");
     expect(rows[1]?.textContent).toContain(ui("conversation.folder.scratch"));
   });
 
@@ -159,8 +159,8 @@ describe("T563 the list of conversations", () => {
     expect(screen.getByRole("status", { name: ui("conversation.list.label") }).textContent).toContain(
       ui("conversation.list.notice.index-unreadable"),
     );
-    expect(screen.getByRole("textbox", { name: ui("conversation.composer.label").replace("{agent}", "Claude Code") })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^Agent: Claude Code/ })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: ui("conversation.composer.label").replace("{agent}", "Usher") })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Agent: / })).toBeNull();
   });
 
   it("reads in zh-TW", async () => {
@@ -238,7 +238,7 @@ describe("T563 the folder chooser", () => {
   it("starts a conversation in the scratch folder by default", async () => {
     await openChooser();
     composeAndSend();
-    expect(commandsSent(port)).toEqual([{ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } }]);
+    expect(commandsSent(port)).toEqual([{ type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } }]);
   });
 
   it("starts a conversation in a listed folder once chosen, and the chip says which", async () => {
@@ -248,7 +248,7 @@ describe("T563 the folder chooser", () => {
 
     composeAndSend();
     expect(commandsSent(port)).toEqual([
-      { type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "project", path: "D:\\work\\blog" } } },
+      { type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "project", path: "D:\\work\\blog" } } },
     ]);
     expectValidCommands(port);
   });
@@ -264,7 +264,7 @@ describe("T563 the folder chooser", () => {
     // The worker drops it from the list; the choice goes with it.
     project(port, withConversation({ ...LISTED, folders: [FOLDERS[0]!] }));
     composeAndSend();
-    expect(commandsSent(port).at(-1)).toEqual({ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } });
+    expect(commandsSent(port).at(-1)).toEqual({ type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } });
   });
 
   it("asks the broker to open its folder dialog for Add folder", async () => {

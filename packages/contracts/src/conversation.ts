@@ -245,9 +245,10 @@ export const CONVERSATION_AVAILABILITIES = ["missing", "needs-install", "needs-s
 export const CONVERSATION_INSTALL_PHASES = ["preparing", "downloading", "finishing"] as const;
 export type ConversationInstallPhase = (typeof CONVERSATION_INSTALL_PHASES)[number];
 /**
- * 021 R-348 / contracts/agents.md: what the panel says beside an agent's state. `git-missing` - Hermes
- * found no Git Bash (its command tool needs it; strict switches that tool off, so it stays usable);
- * `pre-release` - the pinned DeepSeek package is a pre-release.
+ * 021 R-348 / contracts/agents.md: what the panel says beside an agent's state. `pre-release` - the
+ * pinned DeepSeek package is a pre-release. `git-missing` was Hermes' note (Git Bash absent): 044 hosts
+ * never send it, and it stays only so an overview from a 0.28.x host still parses with a new extension
+ * (R-597) - the panel and the settings page do not render it.
  */
 export const CONVERSATION_AGENT_NOTES = ["git-missing", "pre-release"] as const;
 export type ConversationAgentNote = (typeof CONVERSATION_AGENT_NOTES)[number];
@@ -262,7 +263,8 @@ export const conversationEnvNameSchema = z
 
 /**
  * 024 R-374 / frames.md: Hermes' setup steps as the local check found them, in this order. Hermes only;
- * the other agents have nothing to set up beyond their own program.
+ * the other agents have nothing to set up beyond their own program. `hermes` (Hermes' own program) is
+ * kept so a 0.28.x host's five steps still parse with a new extension (R-597); 044 hosts send no steps.
  */
 export const CONVERSATION_SETUP_STEPS = ["git", "hermes", "mcp-component", "key-variable", "browser-restart"] as const;
 /** 024 frames.md: whether an agent's runs get the browser tools, from the local check (R-379). */
@@ -958,20 +960,24 @@ const DIAGNOSTICS = {
   payload: z.union([conversationTarget, z.strictObject({ agent: conversationAgentSchema })]),
 };
 
-/*
- * 024 contracts/frames.md: the settings page's agent commands, forwarded by the worker to the broker.
- * Not panel commands: the panel never sends them. Exported so `settings.ts` builds its union from these.
- */
 /** R-374: re-run the local readiness check, for one agent or all of them. */
-export const conversationCheckAgentsCommandSchema = z.strictObject({
+const CHECK_AGENTS = {
   type: z.literal("ui.conversation.check-agents"),
   payload: z.strictObject({ agent: conversationAgentSchema.optional() }),
-});
+};
 /** R-377: end an agent's download in flight; the overview then shows it needs a download. */
-export const conversationInstallCancelCommandSchema = z.strictObject({
+const INSTALL_CANCEL = {
   type: z.literal("ui.conversation.install-cancel"),
   payload: z.strictObject({ agent: conversationAgentSchema }),
-});
+};
+
+/*
+ * 024 contracts/frames.md: the settings page's agent commands, forwarded by the worker to the broker.
+ * Exported so `settings.ts` builds its union from these. 044 R-596: `check-agents` and `install-cancel` are
+ * also panel commands (the first-open card's *Check again* and *Cancel*); `test` and the skill's install are not.
+ */
+export const conversationCheckAgentsCommandSchema = z.strictObject(CHECK_AGENTS);
+export const conversationInstallCancelCommandSchema = z.strictObject(INSTALL_CANCEL);
 /** 026 R-411: the two user-level folders the Hallpass skill goes into (D-026-1), in the order shown. */
 export const AGENT_SKILL_LOCATIONS = ["claude-code", "agents"] as const;
 export type AgentSkillLocation = (typeof AGENT_SKILL_LOCATIONS)[number];
@@ -1022,7 +1028,7 @@ export const conversationCommandSchema = z.discriminatedUnion("type", [
   z.strictObject(ATTACH),
   z.strictObject(ATTACH_CANCEL),
   z.strictObject(DIAGNOSTICS),
-  // 024 frames.md: from the settings page only.
+  // 024 frames.md: from the settings page; 044 R-596: check-agents and install-cancel from the first-open card too.
   conversationCheckAgentsCommandSchema,
   conversationInstallCancelCommandSchema,
   conversationTestCommandSchema,
@@ -1064,6 +1070,9 @@ export const conversationPanelCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...OPEN_FOLDER, ...COMMAND_ID }),
   z.strictObject({ ...INSTALL, ...COMMAND_ID }),
   z.strictObject({ ...CONSENT, ...COMMAND_ID }),
+  // 044 R-596: the first-open card's Cancel (a download in flight) and Check again.
+  z.strictObject({ ...INSTALL_CANCEL, ...COMMAND_ID }),
+  z.strictObject({ ...CHECK_AGENTS, ...COMMAND_ID }),
   z.strictObject({ ...ATTACH, ...COMMAND_ID }),
   z.strictObject({ ...ATTACH_CANCEL, ...COMMAND_ID }),
   z.strictObject({ ...DIAGNOSTICS, ...COMMAND_ID }),
@@ -1259,23 +1268,6 @@ export const conversationDiagnosticsFrameSchema = z
 export const CONVERSATION_UNAVAILABLE_REASONS = ["host-outdated", "broker-unavailable", "platform-unsupported"] as const;
 
 /**
- * 024 R-380 (data-model "AgentChoices"): which agents the owner switched on, and the default the
- * picker preselects. Every agent is named; a default is an enabled agent, or `null` for none. The
- * worker owns the record (`agentChoices` in `chrome.storage.local`); it lives here rather than in
- * `settings.ts` so the conversation projection can carry it without an import cycle.
- */
-export const agentChoicesSchema = z
-  .strictObject({
-    enabled: z.record(conversationAgentSchema, z.boolean()),
-    default: conversationAgentSchema.nullable(),
-  })
-  .refine((choices) => choices.default === null || choices.enabled[choices.default], {
-    message: "the default is an enabled agent",
-    path: ["default"],
-  });
-export type AgentChoices = z.infer<typeof agentChoicesSchema>;
-
-/**
  * The panel's picture of the feature: the one-time consent (FR-299), the list, the open
  * conversation, the agents and the owner's folders. No conversation content - that arrives as
  * `conversation-event` messages and pages (D-019-6).
@@ -1294,8 +1286,6 @@ export const conversationPanelStateSchema = z.strictObject({
    * so a panel that sees this change drops what it holds and pages again from 0.
    */
   epoch: z.string().min(1).max(128).optional(),
-  /** 024 frames.md: the owner's enabled agents and default, for the picker (R-380). */
-  choices: agentChoicesSchema.optional(),
   /** 026: the overview's skill states, which the settings projection takes (the panel shows none). */
   skills: z.array(agentSkillStateSchema).max(AGENT_SKILL_LOCATIONS.length).optional(),
 });

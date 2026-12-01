@@ -1593,6 +1593,119 @@
   box-shadow: 0 4px 16px color-mix(in srgb, var(--text) 14%, transparent);
 }
 
+/*
+ * 044 R-596 (variant A): the first-open card takes the welcome's place in the middle area. It is no cap-height
+ * card over the box: it scrolls with the middle area (the panel's one scroll area) and has no max-height.
+ */
+.agent-usher-card {
+  flex: 0 1 auto;
+  min-height: 0;
+  /* The free space goes under the card, so the box stays at the panel's bottom as under the welcome. */
+  margin: 0 var(--sp-1) auto;
+  padding: 10px var(--sp-3);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  overflow-y: auto;
+}
+.agent-shell .agent-usher-card h2 {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-4);
+}
+.agent-shell .agent-usher-card h3 {
+  margin: 0;
+  font-size: var(--fs-3);
+  font-weight: 600;
+}
+.agent-shell .agent-usher-card p {
+  margin: var(--sp-1) 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-2);
+}
+.agent-usher-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-usher-step {
+  display: flex;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.agent-usher-step-body {
+  flex: 1;
+  min-width: 0;
+}
+.agent-usher-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  color: var(--text-3);
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+.agent-usher-step[data-status="current"] .agent-usher-mark {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.agent-usher-step[data-status="done"] .agent-usher-mark {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--accent-text);
+}
+.agent-usher-step[data-status="later"] h3,
+.agent-shell .agent-usher-step[data-status="later"] p {
+  color: var(--text-3);
+}
+.agent-shell .agent-usher-step h3[data-failed] {
+  color: var(--danger);
+}
+.agent-usher-progress-line {
+  font-variant-numeric: tabular-nums;
+}
+.agent-usher-bar {
+  height: 6px;
+  margin-top: var(--sp-2);
+  overflow: hidden;
+  border-radius: var(--r-pill);
+  background: var(--line);
+}
+.agent-usher-bar-fill {
+  height: 100%;
+  background: var(--accent);
+}
+.agent-usher-command {
+  margin: var(--sp-1) 0 0;
+  padding: 6px var(--sp-2);
+  overflow-x: auto;
+  border-radius: var(--r-2);
+  background: var(--code);
+  font-size: var(--fs-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agent-usher-mcp {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line-strong);
+}
+.agent-usher-card .agent-prompt-actions {
+  margin-top: 6px;
+}
+.agent-usher-checking .agent-prompt-actions {
+  margin-top: var(--sp-2);
+}
+
 .agent-conversation-permission h3 {
   margin: 0 0 var(--sp-2);
   font-size: var(--fs-3);
@@ -2134,50 +2247,18 @@
   min-width: 0;
 }
 
-.agent-conversation-menu-item[data-availability="ready"] .agent-conversation-availability {
-  color: var(--ok);
-}
-
 .agent-conversation-menu-note {
   color: var(--text-3);
   font-size: var(--fs-1);
 }
 
-/*
- * 024 FR-384: an enabled agent that cannot start is listed greyed, with one line saying why and a link
- * to its card on the settings page. The line starts under the agent's name (badge, gap, row padding).
- */
+/* A menu entry that cannot be used (the attach menu's, with its reason) is quiet. */
 .agent-shell .agent-conversation-menu-item:disabled {
   cursor: default;
 }
 
 .agent-shell .agent-conversation-menu-item:disabled:hover {
   background: transparent;
-}
-
-.agent-conversation-reason-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-1) var(--sp-2);
-  padding: 0 var(--sp-2) var(--sp-2) calc(26px + 10px + var(--sp-2));
-}
-
-.agent-conversation-reason {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--text-2);
-  font-size: var(--fs-1);
-}
-
-.agent-shell button.agent-conversation-menu-link {
-  flex: none;
-  padding: 2px var(--sp-2);
-  border-color: transparent;
-  background: transparent;
-  color: var(--accent);
-  font-size: var(--fs-1);
-  text-decoration: underline;
 }
 
 /*

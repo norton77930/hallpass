@@ -109,8 +109,6 @@ describe("QA package host bundle", () => {
     const staged = stageHostRuntime(outDir).sort();
     expect(staged).toEqual(
       [
-        "agents/claude-code/package-lock.json",
-        "agents/claude-code/package.json",
         "agents/usher/package-lock.json",
         "agents/usher/package.json",
         "node_modules/@koromix/koffi-win32-x64/index.js",
@@ -200,7 +198,7 @@ describe("QA package 0.2.0 zip (only when a full run has produced one)", () => {
   });
 
   it.skipIf(!built)("stamps one version into the zip name, VERSION and the packed manifest", () => {
-    expect(AGENT_EXTENSION_VERSION).toBe("0.28.7");
+    expect(AGENT_EXTENSION_VERSION).toBe("0.29.0");
     expect(readZipEntry(zipPath, "VERSION").trim()).toBe(AGENT_EXTENSION_VERSION);
     const manifest = JSON.parse(readZipEntry(zipPath, "extension/manifest.json")) as { version?: string };
     expect(manifest.version).toBe(AGENT_EXTENSION_VERSION);
@@ -224,8 +222,9 @@ describe("QA package PowerShell scripts (T204)", () => {
       expect(script, `install.ps1 does not check ${required}`).toContain(required);
     }
     // 021 R-345, 042 R-567 (T1177 F3): the agent folders are enumerated at install time, so a new agent's folder
-    // needs no edit here; each must hold the two manifests, and at least one folder must be there.
-    expect(shippedAgentFolders().length).toBeGreaterThan(1);
+    // needs no edit here; each must hold the two manifests, and at least one folder must be there
+    // (044: Usher's alone).
+    expect(shippedAgentFolders().length).toBeGreaterThan(0);
     expect(script, "install.ps1 does not list host\\agents").toMatch(/Get-ChildItem[^\r\n]*\$agentsDir[^\r\n]*-Directory/);
     expect(script).toMatch(/\$agentsDir\s*=\s*Join-Path \$hostDir "agents"/);
     for (const file of ["package.json", "package-lock.json"]) {

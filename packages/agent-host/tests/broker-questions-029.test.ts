@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ConversationAgent, ConversationEvent } from "@hallpass/contracts";
+import type { ConversationEvent } from "@hallpass/contracts";
 import { poolHarness, sleep, turnEnded, waitFor } from "./conversation-harness.js";
 
 // Every test here starts real fake-agent processes.
@@ -247,33 +247,20 @@ describe("029 T879, T881 a secret answer stays out of everything but the reply (
   });
 });
 
-describe("029 T880 Hermes is unchanged (FR-448)", () => {
-  for (const agent of ["hermes"] as ConversationAgent[]) {
-    it(`${agent}: a turn without a question runs as before`, async () => {
-      h = await poolHarness();
-      const id = await h.start(agent);
-      const from = h.rec.of(id).length;
-      await h.turn(id, "hello");
-      expect(agentText(h, id, from)).toBe("echo:hello");
-      expect(events(h, id, from).some((event) => event.type === "question")).toBe(false);
-    });
-  }
-});
-
 describe("029 R-438 the adapters' display hints reach the card", () => {
-  it("Claude Code's question tool: tags as chips, words as labels, the preview, each Other box joined to its question", async () => {
+  it("044: Claude Code's question tool reaches the card as the plain form - no chips, no preview, no joined Other box", async () => {
     h = await poolHarness();
     const id = await h.start();
     const from = await sendOnly(h, id, "ask:form:claude");
     const question = await questionFor(h, id, from);
     expect(question.fields.map((field) => [field.key, field.chip, field.otherFor])).toEqual([
-      ["question_0", "Auth", undefined],
-      ["question_0_custom", undefined, "question_0"],
-      ["question_1", "Features", undefined],
-      ["question_1_custom", undefined, "question_1"],
+      ["question_0", undefined, undefined],
+      ["question_0_custom", undefined, undefined],
+      ["question_1", undefined, undefined],
+      ["question_1_custom", undefined, undefined],
     ]);
-    expect(question.fields[0]?.label).toBe("Which sign-in should the app use?");
-    expect(question.fields[0]?.options?.[0]?.preview).toBe("await signIn({ provider })");
+    expect(question.fields[0]?.description).toBe("Which sign-in should the app use?");
+    expect(question.fields[0]?.options?.[0]?.preview).toBeUndefined();
     const values = { question_0: "OAuth", question_0_custom: "with SSO", question_1: ["Export"] };
     expect((await h.pool.questionReply(id, question.requestId, { action: "accept", values })).ok).toBe(true);
     await untilTurnEnds(h, id, from);

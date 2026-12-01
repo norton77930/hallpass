@@ -89,7 +89,7 @@ describe("T554 a message names the tab the owner is viewing (FR-306)", () => {
   });
 
   function sendMessage(text: string) {
-    const box = screen.getByRole("textbox", { name: ui("conversation.composer.label").replace("{agent}", "Claude Code") });
+    const box = screen.getByRole("textbox", { name: ui("conversation.composer.label").replace("{agent}", "Usher") });
     fireEvent.change(box, { target: { value: text } });
     fireEvent.click(screen.getByRole("button", { name: ui("conversation.composer.send") }));
   }

@@ -167,9 +167,9 @@ export function Composer(props: {
  * Which chip it is: T605 keeps the chips on one row, and the folder's gives way first. 025: the model
  * chip comes after the mode chip and, when the row is full, wraps to a second line beside Send.
  */
-export type ChipKind = "agent" | "folder" | "mode" | "model";
+export type ChipKind = "folder" | "mode" | "model";
 
-/** A chip that opens something: the agent menu, the folder chooser, the mode choice. */
+/** A chip that opens something: the folder chooser, the model menu. */
 export function Chip(props: {
   kind: ChipKind;
   /** The accessible name, which says what the chip is as well as its value ("Agent: Codex"). */
@@ -190,7 +190,7 @@ export function Chip(props: {
   /** While the words are held for a start, the chips stay as they were sent. */
   disabled?: boolean;
   /**
-   * 021 D-021-16: shown but not offered (DeepSeek's mode once started) - still focusable, so the
+   * 021 D-021-16: shown but not offered (a mode that cannot change once started) - still focusable, so the
    * keyboard and a screen reader reach it and the reason `describedBy` names; a press opens nothing.
    */
   unavailable?: { describedBy: string };

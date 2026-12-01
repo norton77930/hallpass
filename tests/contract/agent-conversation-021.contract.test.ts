@@ -72,19 +72,23 @@ describe("T638 agent identifiers (contracts/agents.md)", () => {
 describe("T638 availability notes", () => {
   const f = () => contractSchema("agentLinkFrameSchema");
 
-  it("accepts git-missing and pre-release notes, alone or together", () => {
-    expectAccepted(f(), overview([{ agent: "hermes", availability: "ready", version: "0.22.2", notes: ["git-missing"] }]), "git-missing");
+  it("accepts the pre-release note, and no notes", () => {
     expectAccepted(f(), overview([{ agent: "deepseek", availability: "needs-install", notes: ["pre-release"] }]), "pre-release");
-    expectAccepted(f(), overview([{ agent: "hermes", availability: "ready", notes: ["git-missing", "pre-release"] }]), "both notes");
     expectAccepted(f(), overview([{ agent: "hermes", availability: "ready", notes: [] }]), "no notes");
   });
 
   it("refuses an unlisted note", () => {
     expectRejected(f(), overview([{ agent: "hermes", availability: "ready", notes: ["python-missing"] }]), "an unlisted note");
-    expectRejected(f(), overview([{ agent: "hermes", availability: "ready", notes: "git-missing" }]), "a note that is not a list");
+    expectRejected(f(), overview([{ agent: "hermes", availability: "ready", notes: "pre-release" }]), "a note that is not a list");
+  });
+
+  // 044 R-597: git-missing is accepted on read again (a 0.28.x host still sends it); nothing new writes it.
+  it("accepts git-missing, which a 0.28.x host still sends", () => {
+    expectAccepted(f(), overview([{ agent: "hermes", availability: "ready", notes: ["git-missing"] }]), "git-missing");
   });
 
   it("names the notes in the contract", () => {
+    // 044 R-597: git-missing stays in the list so an older host's overview still parses.
     expect(contractExport<readonly string[]>("CONVERSATION_AGENT_NOTES")).toEqual(["git-missing", "pre-release"]);
   });
 });

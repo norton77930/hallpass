@@ -9,14 +9,14 @@ import {
   type ConversationLinkCommand,
   type ConversationEntry,
 } from "@hallpass/contracts";
-import { AGENT_DESCRIPTIONS, type AgentPorts } from "../src/broker/agents.js";
+import { packagePin, type AgentPorts } from "../src/broker/agents.js";
 import { createAgentLauncher, createCommandHandler, fileConsentStore, type ConsentStore } from "../src/broker/commands.js";
 import { memoryConversationIndex, memoryFolderList } from "../src/broker/conversation-index.js";
 import { ConversationPool } from "../src/broker/conversation.js";
 import { createFolderActions, type DialogRun } from "../src/broker/folders.js";
 import type { InstallProgress, InstallResult } from "../src/broker/install.js";
 import { fakeAgentSpec, killLoggedPids, makeTempDir, readFakeLog, removeDir, waitFor } from "./conversation-harness.js";
-import { WHERE_EXE, EXPLORER_EXE } from "../src/broker/windows-programs.js";
+import { EXPLORER_EXE } from "../src/broker/windows-programs.js";
 
 /**
  * 019/T540 - the broker's command handler: a `conversation-command` frame from the worker becomes a
@@ -24,12 +24,11 @@ import { WHERE_EXE, EXPLORER_EXE } from "../src/broker/windows-programs.js";
  * opened conversation as `conversation-page`s (contracts/conversation-frames.md). Each command's
  * refusal path is here, with the error code the panel maps to a sentence.
  *
- * The machine is injected (`AgentPorts`), so "Claude Code is not installed" is a fact of the test,
+ * The machine is injected (`AgentPorts`), so "Usher is not downloaded" is a fact of the test,
  * not of the computer running it; a start that reaches an agent runs the fake ACP agent.
  */
 
 const SESSION = "broker-test-session";
-const CLI = "C:\\Users\\someone\\.local\\bin\\claude.exe";
 const LIVE_PID = process.pid;
 let counter = 0;
 
@@ -55,30 +54,28 @@ afterEach(async () => {
   await removeDir(dir);
 });
 
-type Machine = { cli?: boolean; version?: string; adapter?: boolean };
+/** 044: Usher is the one panel agent; the machine says whether its package is downloaded. */
+type Machine = { usher?: boolean };
 
-/** What `where.exe`, `--version` and the adapter's package.json say on the test's "machine". */
+const USHER = packagePin("usher")!;
+
+/** What Usher's package.json and its `status --json` (signed in) say on the test's "machine". */
 function machinePorts(machine: Machine): AgentPorts {
-  const adapterManifest = (agent: "claude-code" | "codex") =>
-    JSON.stringify({ name: AGENT_DESCRIPTIONS[agent].package, version: AGENT_DESCRIPTIONS[agent].version, bin: "dist/index.js" });
   return {
     dataDir: data,
-    env: {},
     nodePath: process.execPath,
     fs: {
-      exists: async (path) => machine.cli === true && path === CLI,
       readText: async (path) => {
-        if (machine.adapter && path.endsWith(join("claude-agent-acp", "package.json"))) return adapterManifest("claude-code");
-        throw new Error("ENOENT");
-      },
-      writeText: async () => {
-        throw new Error("no writes on this machine");
+        if (machine.usher === true && path.endsWith(join(...USHER.package.split("/"), "package.json"))) {
+          return JSON.stringify({ name: USHER.package, version: USHER.version, bin: { usher: "dist/cli.js" } });
+        }
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
       },
     },
-    exec: async (file) => {
-      if (file === WHERE_EXE) return machine.cli ? { code: 0, stdout: `${CLI}\r\n`, stderr: "" } : { code: 1, stdout: "", stderr: "" };
-      return { code: 0, stdout: machine.version ?? "", stderr: "" };
-    },
+    exec: async (_file, args) =>
+      args[1] === "status"
+        ? { code: 0, stdout: JSON.stringify({ providers: [{ name: "anthropic", usable: true }] }), stderr: "" }
+        : { code: 1, stdout: "", stderr: "" },
   };
 }
 
@@ -111,7 +108,7 @@ async function setup(options: Setup = {}) {
   const consent = fileConsentStore(data, options.browserId ?? BROWSER);
   if (options.consent !== false) await consent.write(true, "2026-10-19T00:00:00.000Z");
   const launcher = createAgentLauncher({
-    ports: machinePorts(options.machine ?? { cli: true, version: "2.1.330", adapter: true }),
+    ports: machinePorts(options.machine ?? { usher: true }),
     ...(options.agentEnv === false
       ? {}
       : { testAgent: fakeAgentSpec({ FAKE_ACP_LOG: logPath, ...(options.agentEnv ?? {}) }) }),
@@ -179,7 +176,7 @@ async function setup(options: Setup = {}) {
 const ID = "conv-0000000000000001";
 const entry = (overrides: Partial<ConversationEntry> = {}): ConversationEntry => ({
   conversationId: ID,
-  agent: "claude-code",
+  agent: "usher",
   agentSessionId: "agent-session-1",
   title: "An old conversation",
   folder: { kind: "scratch" },
@@ -243,7 +240,7 @@ describe("T540 consent", () => {
 });
 
 describe("T540 start", () => {
-  const start: ConversationCommand = { type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } };
+  const start: ConversationCommand = { type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } };
 
   it("starts a conversation and lists it", async () => {
     const { run } = await setup();
@@ -274,37 +271,29 @@ describe("T540 start", () => {
     expect((await readFakeLog(logPath)).filter((line) => line.event === "start")).toEqual([]);
   });
 
-  it("refuses an agent that is not installed: agent-missing", async () => {
-    const { run } = await setup({ machine: { cli: false }, agentEnv: false });
-    expect(await run(start)).toMatchObject(refusal("agent-missing"));
-  });
-
-  it("refuses a CLI whose version cannot be read: agent-version", async () => {
-    const { run } = await setup({ machine: { cli: true, version: "" }, agentEnv: false });
-    expect(await run(start)).toMatchObject(refusal("agent-version"));
-  });
-
-  it("refuses when the connector is not downloaded yet: install-needed", async () => {
-    const { run } = await setup({ machine: { cli: true, version: "2.1.330", adapter: false }, agentEnv: false });
+  it("refuses when Usher is not downloaded yet: install-needed", async () => {
+    const { run } = await setup({ machine: { usher: false }, agentEnv: false });
     expect(await run(start)).toMatchObject(refusal("install-needed"));
   });
 
-  it("maps a refused session/new to agent-version and a missing executable at initialize to agent-missing", async () => {
+  it("044: refuses a retired agent before anything is looked up: agent-retired", async () => {
+    const { run } = await setup({ agentEnv: false });
+    for (const agent of ["claude-code", "hermes"] as const) {
+      expect(await run({ type: "ui.conversation.start", payload: { agent, folder: { kind: "scratch" } } })).toMatchObject(refusal("agent-retired"));
+    }
+  });
+
+  it("maps a refused session/new of another version to agent-version", async () => {
     const versionProblem = await setup({ agentEnv: { FAKE_ACP_FAIL_AT: "new" } });
     const result = await versionProblem.run(start);
     expect(result).toMatchObject(refusal("agent-version"));
     expect(result.error!.detail).toMatch(/session\/new/u);
-
-    const missing = await setup({
-      agentEnv: { FAKE_ACP_FAIL_AT: "initialize", FAKE_ACP_FAIL_MESSAGE: "native binary not found, set CLAUDE_CODE_EXECUTABLE" },
-    });
-    expect(await missing.run(start)).toMatchObject(refusal("agent-missing"));
   });
 
   it("refuses a project folder that is not in the owner's list: folder-missing", async () => {
     const { run } = await setup();
     expect(
-      await run({ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "project", path: dir } } }),
+      await run({ type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "project", path: dir } } }),
     ).toMatchObject(refusal("folder-missing"));
   });
 
@@ -357,7 +346,7 @@ describe("T540 commands on one conversation", () => {
 
   it("a live conversation still takes messages after the withdrawal (only a new agent run needs consent)", async () => {
     const { run } = await setup();
-    const started = await run({ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } });
+    const started = await run({ type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } });
     const conversationId = started.value!.conversationId!;
     expect(await run({ type: "ui.conversation.consent", payload: { granted: false } })).toMatchObject({ ok: true });
     expect(await run({ type: "ui.conversation.send", payload: { conversationId, text: "still here" } })).toMatchObject({ ok: true });
@@ -381,7 +370,7 @@ describe("T540 commands on one conversation", () => {
     expect(await (await setup()).run(setMode)).toMatchObject(refusal("not-found"));
     expect(await (await setup({ entries: [entry()] })).run(setMode)).toMatchObject(refusal("mode-fixed"));
     const { run, pool } = await setup();
-    const started = await run({ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" }, mode: "agent-review" } });
+    const started = await run({ type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" }, mode: "agent-review" } });
     expect(started).toMatchObject({ ok: true });
     expect((await pool.views()).find((view) => view.conversationId === started.value!.conversationId)?.mode).toBe("agent-review");
   });
@@ -393,7 +382,7 @@ describe("T540 commands on one conversation", () => {
     ).toMatchObject(refusal("in-use-elsewhere"));
 
     const { run } = await setup();
-    const started = await run({ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } });
+    const started = await run({ type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } });
     const conversationId = started.value!.conversationId!;
     sent.length = 0;
     expect(await run({ type: "ui.conversation.open", payload: { conversationId } })).toMatchObject({ ok: true });
@@ -493,13 +482,15 @@ describe("T540/T562 folders", () => {
 });
 
 describe("T540 install", () => {
-  const install: ConversationCommand = { type: "ui.conversation.install", payload: { agent: "claude-code" } };
+  const install: ConversationCommand = { type: "ui.conversation.install", payload: { agent: "usher" } };
 
-  it("refuses without consent, without the CLI, and passes an install failure on", async () => {
+  it("refuses without consent, refuses a retired agent, and passes an install failure on", async () => {
     expect(await (await setup({ consent: false })).run(install)).toMatchObject(refusal("consent-needed"));
-    expect(await (await setup({ machine: { cli: false }, agentEnv: false })).run(install)).toMatchObject(refusal("agent-missing"));
+    expect(
+      await (await setup({ agentEnv: false })).run({ type: "ui.conversation.install", payload: { agent: "claude-code" } }),
+    ).toMatchObject(refusal("agent-retired"));
     const failed = await setup({
-      machine: { cli: true, version: "2.1.330", adapter: false },
+      machine: { usher: false },
       agentEnv: false,
       install: async () => ({ ok: false, error: { code: "install-failed", detail: "npm ci failed (exit 1): E404" } }),
     });
@@ -510,7 +501,7 @@ describe("T540 install", () => {
     let finish!: (result: InstallResult) => void;
     const gate = new Promise<InstallResult>((done) => (finish = done));
     const { handler, installs } = await setup({
-      machine: { cli: true, version: "2.1.330", adapter: false },
+      machine: { usher: false },
       agentEnv: false,
       install: () => gate,
     });
@@ -521,7 +512,7 @@ describe("T540 install", () => {
     const second = handler.handle({ type: "conversation-command", sessionId: SESSION, commandId: "i-2", command: install });
     finish({ ok: true, directory: "x" });
     await Promise.all([first, second]);
-    expect(installs).toEqual(["claude-code"]);
+    expect(installs).toEqual(["usher"]);
     for (const commandId of ["i-1", "i-2"]) {
       expect(sent.find((frame) => frame.commandId === commandId)).toMatchObject({ ok: true });
     }
@@ -535,7 +526,7 @@ describe("T540 install", () => {
     const saving = new Promise<void>((done) => (release = done));
     const { handler, installs } = await setup({
       consent: false,
-      machine: { cli: true, version: "2.1.330", adapter: false },
+      machine: { usher: false },
       agentEnv: false,
       wrapConsent: (store) => ({
         read: () => store.read(),
@@ -556,7 +547,7 @@ describe("T540 install", () => {
     await Promise.all([grant, download]);
     expect(sent.find((frame) => frame.commandId === "g-1")).toMatchObject({ ok: true });
     expect(sent.find((frame) => frame.commandId === "i-1")).toMatchObject({ ok: true });
-    expect(installs).toEqual(["claude-code"]);
+    expect(installs).toEqual(["usher"]);
   });
 });
 
@@ -575,7 +566,7 @@ describe("T540 the frame itself", () => {
 });
 
 describe("T547 the gaps S4 left for the panel", () => {
-  const start: ConversationCommand = { type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } };
+  const start: ConversationCommand = { type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } };
 
   it("G3: a message while the agent's turn is running is busy, not broker-unavailable", async () => {
     const { run } = await setup({ agentEnv: { FAKE_ACP_CHUNK_DELAY_MS: "50" } });
@@ -589,7 +580,7 @@ describe("T547 the gaps S4 left for the panel", () => {
     let finish!: (result: InstallResult) => void;
     const gate = new Promise<InstallResult>((done) => (finish = done));
     const { handler } = await setup({
-      machine: { cli: true, version: "2.1.330", adapter: false },
+      machine: { usher: false },
       agentEnv: false,
       install: (_agent, onProgress) => {
         onProgress?.({ phase: "preparing" });
@@ -602,14 +593,14 @@ describe("T547 the gaps S4 left for the panel", () => {
         (frame) =>
           frame.type === "conversation-overview" &&
           (frame.agents as { agent: string; installing?: string }[]).some(
-            (agent) => agent.agent === "claude-code" && agent.installing === phase,
+            (agent) => agent.agent === "usher" && agent.installing === phase,
           ),
       );
     const done = handler.handle({
       type: "conversation-command",
       sessionId: SESSION,
       commandId: "i-1",
-      command: { type: "ui.conversation.install", payload: { agent: "claude-code" } },
+      command: { type: "ui.conversation.install", payload: { agent: "usher" } },
     });
     await waitFor(() => installing("preparing"), "an overview saying preparing");
     await waitFor(() => installing("downloading"), "an overview saying downloading");
@@ -668,71 +659,49 @@ describe("T547 the gaps S4 left for the panel", () => {
     );
   });
 });
+
 /**
- * 021/T645, 042 R-554 / R-556: the launcher starts an agent in its one launch shape; the test agent
- * stands in for every offered agent's program, while its launch settings (Hermes' managed layer) still
- * apply. A retired agent (Codex, DeepSeek) is refused `agent-retired` before anything is looked up.
+ * 021/T645, 042 R-554 / R-556, 044: the launcher starts Usher in its one launch shape; the test agent
+ * stands in for its program. A retired agent (Claude Code, Hermes, Codex, DeepSeek) is refused
+ * `agent-retired` before anything is looked up, and nothing is written for any launch.
  */
-describe("createAgentLauncher: the one launch of each agent (T645, 042)", () => {
-  // #29: `data` is a real folder of this computer, so its paths are this computer's (win32 on Windows).
-  const DSH = () => join(data, "agents", "deepseek", "0.2.1-rc.2", "node_modules", "@deepseek-ai", "dsh", "package.json");
-  const managed = () => join(data, "agents", "hermes", "managed", "browser-only");
-
-  function launcherPorts(files: Record<string, string> = {}): AgentPorts & { writes: string[] } {
-    const content = { ...files };
-    const writes: string[] = [];
-    return {
-      writes,
-      dataDir: data,
-      env: {},
-      nodePath: process.execPath,
-      fs: {
-        exists: async (path) => path in content,
-        readText: async (path) => {
-          if (!(path in content)) throw new Error("ENOENT");
-          return content[path]!;
-        },
-        writeText: async (path, text) => {
-          writes.push(path);
-          content[path] = text;
-        },
+describe("createAgentLauncher: the one launch of each agent (T645, 042, 044)", () => {
+  const readsNothing: AgentPorts = {
+    dataDir: "C:\\no-such-data",
+    nodePath: process.execPath,
+    fs: {
+      readText: async () => {
+        throw new Error("read for a retired agent");
       },
-      exec: async () => ({ code: 1, stdout: "", stderr: "" }),
-    };
-  }
+    },
+    exec: async () => {
+      throw new Error("ran a program for a retired agent");
+    },
+  };
 
-  it("refuses the retired DeepSeek and Codex even when they are installed", async () => {
-    const launcher = createAgentLauncher({
-      ports: launcherPorts({ [DSH()]: JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.1-rc.2", bin: { dsh: "lib/bin.js" } }) }),
-    });
-    expect(await launcher.resolveLaunch("deepseek")).toMatchObject({ ok: false, error: { code: "agent-retired" } });
-    expect(await launcher.resolveLaunch("codex")).toMatchObject({ ok: false, error: { code: "agent-retired" } });
-  });
-
-  it("says Hermes is missing without its program", async () => {
-    const launcher = createAgentLauncher({ ports: launcherPorts() });
-    expect(await launcher.resolveLaunch("hermes")).toMatchObject({ ok: false, error: { code: "agent-missing" } });
-  });
-
-  it("keeps the test agent for the offered agents, with their launch settings on top", async () => {
-    const testAgent = { command: "node", args: ["fake-agent.js"], env: { FAKE_ACP_LOG: "log" } };
-    const p = launcherPorts();
-    const launcher = createAgentLauncher({ ports: p, testAgent });
-    for (const agent of ["claude-code", "hermes"] as const) {
-      expect(await launcher.availability(agent)).toEqual({ agent, availability: "ready", version: "0.0.0-test" });
+  it("refuses every retired agent before anything is looked up", async () => {
+    const launcher = createAgentLauncher({ ports: readsNothing });
+    for (const agent of ["claude-code", "hermes", "codex", "deepseek"] as const) {
+      expect(await launcher.resolveLaunch(agent)).toMatchObject({ ok: false, error: { code: "agent-retired" } });
     }
-    expect(await launcher.resolveLaunch("claude-code")).toEqual({
+  });
+
+  it("keeps the test agent for Usher, as it is, with Usher's pin as the tested version", async () => {
+    const testAgent = { command: "node", args: ["fake-agent.js"], env: { FAKE_ACP_LOG: "log" } };
+    const launcher = createAgentLauncher({ ports: readsNothing, testAgent });
+    expect(await launcher.availability("usher")).toEqual({ agent: "usher", availability: "ready", version: "0.0.0-test" });
+    expect(await launcher.resolveLaunch("usher")).toEqual({
       ok: true,
       spec: testAgent,
-      versions: { agent: "claude-code", tested: "2.1.330", found: "0.0.0-test" },
+      versions: { agent: "usher", tested: USHER.version, found: "0.0.0-test" },
     });
-    expect(await launcher.resolveLaunch("hermes")).toEqual({
-      ok: true,
-      spec: { ...testAgent, env: { FAKE_ACP_LOG: "log", HERMES_MANAGED_DIR: managed() } },
-      versions: { agent: "hermes", tested: "0.22.2", found: "0.0.0-test" },
-    });
-    expect(p.writes).toEqual([join(managed(), "config.yaml")]);
-    expect(await launcher.resolveLaunch("codex")).toMatchObject({ ok: false, error: { code: "agent-retired" } });
+    expect(await launcher.resolveLaunch("hermes")).toMatchObject({ ok: false, error: { code: "agent-retired" } });
+  });
+
+  it("launches a downloaded Usher with node and its package's bin entry", async () => {
+    const launcher = createAgentLauncher({ ports: machinePorts({ usher: true }) });
+    const launch = await launcher.resolveLaunch("usher");
+    expect(launch).toMatchObject({ ok: true, spec: { command: process.execPath }, versions: { agent: "usher", tested: USHER.version, found: USHER.version } });
+    if (launch.ok) expect(launch.spec.args[0]).toMatch(/dist[\\/]cli\.js$/u);
   });
 });
-

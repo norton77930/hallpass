@@ -107,7 +107,7 @@ function setup(options: { store?: boolean } = {}) {
     log: (code, detail) => logs.push(detail === undefined ? code : `${code} ${detail}`),
   });
   pools.push(pool);
-  const start = async (agent: "claude-code" = "claude-code"): Promise<string> => {
+  const start = async (agent: "usher" = "usher"): Promise<string> => {
     const started = await pool.start(agent, { kind: "scratch" });
     if (!started.ok) throw new Error(`start failed: ${started.error.code} ${started.error.detail}`);
     return started.value!.conversationId!;
@@ -170,7 +170,7 @@ describe("T552 a run's token", () => {
 
   it("is kept for the run, revoked at the idle stop, and a resumed run gets a new one; none is logged", async () => {
     const h = setup();
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     const first = tokenFrames(id)[0]!.frame.token!;
     // 042 R-556: no mode reload any more; a message in the same run keeps the same token.
     await h.turn(id, "hello");
@@ -359,7 +359,7 @@ describe("T552 through the command handler", () => {
 
     // The handler's own check (1st read) passes; the pool's check right before the launch (2nd) is held.
     consent.holdRead(2);
-    const starting = run({ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } });
+    const starting = run({ type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } });
     await waitFor(() => consent.held.length === 1, "the start's consent read");
     const mark = sent.length;
     expect(await run({ type: "ui.conversation.consent", payload: { granted: false } })).toMatchObject({ ok: true });

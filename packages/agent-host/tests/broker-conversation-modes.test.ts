@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Every test here starts real fake-agent processes: seconds alone, far longer under the full parallel run.
 vi.setConfig({ testTimeout: 60_000 });
-import { poolHarness, requests, waitFor, type FakeLogLine } from "./conversation-harness.js";
+import { MODED, injectModedAgent, poolHarness, requests, waitFor, type FakeLogLine } from "./conversation-harness.js";
 
 /**
  * 019/T535 - the agent's mode (R-316). 042 R-556: a side-panel conversation has one mode - its agent's
@@ -15,12 +15,20 @@ import { poolHarness, requests, waitFor, type FakeLogLine } from "./conversation
 type Harness = Awaited<ReturnType<typeof poolHarness>>;
 let h: Harness | undefined;
 let extra: Harness | undefined;
+// 044: no shipped entry has ACP modes any more; an injected one drives the mode path.
+let undo: (() => void) | undefined;
+
+beforeEach(() => {
+  undo = injectModedAgent();
+});
 
 afterEach(async () => {
   await extra?.cleanup();
   await h?.cleanup();
+  undo?.();
   h = undefined;
   extra = undefined;
+  undo = undefined;
 });
 
 const methods = (log: FakeLogLine[]) => log.filter((line) => line.method !== undefined).map((line) => line.method);
@@ -31,7 +39,7 @@ const modeEvents = (harness: Harness, id: string) =>
 describe("T535 the agent's mode before the first prompt", () => {
   it("new: set_mode default is sent and confirmed before session/prompt", async () => {
     h = await poolHarness();
-    const id = await h.start("claude-code");
+    const id = await h.start(MODED);
 
     // Confirmed at start: the conversation is idle, and says so.
     expect(h.pool.state(id)).toBe("idle");
@@ -45,7 +53,7 @@ describe("T535 the agent's mode before the first prompt", () => {
 
   it("load: a conversation opened from the list is set to its mode again before its first prompt", async () => {
     h = await poolHarness({ browserRunId: "run-a" });
-    const id = await h.start("claude-code");
+    const id = await h.start(MODED);
     await h.turn(id, "first");
     await h.pool.shutdown();
 
@@ -64,7 +72,7 @@ describe("T535 the agent's mode before the first prompt", () => {
 
   it("idle resume: after the 10-minute stop the next message loads, sets the mode, then prompts", async () => {
     h = await poolHarness();
-    const id = await h.start("claude-code");
+    const id = await h.start(MODED);
     await h.turn(id, "first");
 
     h.clock.advance(10 * 60_000);
@@ -81,7 +89,7 @@ describe("T535 the agent's mode before the first prompt", () => {
   it("an agent whose modes lack its mode id is refused before any prompt", async () => {
     // A Codex-shaped mode set under the Claude agent: there is no `default` to set.
     h = await poolHarness({ env: { FAKE_ACP_SCENARIO: "codex" } });
-    const started = await h.pool.start("claude-code", { kind: "scratch" });
+    const started = await h.pool.start(MODED, { kind: "scratch" });
     expect(started.ok).toBe(false);
     if (!started.ok) expect(started.error.code).toBe("agent-version");
     expect(methods(await h.log())).not.toContain("session/prompt");
@@ -91,7 +99,7 @@ describe("T535 the agent's mode before the first prompt", () => {
 describe("T535 mode drift", () => {
   it("an agent switching itself to another mode (default -> auto) is cancelled, reset and told", async () => {
     h = await poolHarness();
-    const id = await h.start("claude-code");
+    const id = await h.start(MODED);
     await h.turn(id, "drift:auto chunks:1");
 
     const log = await h.log();
@@ -104,7 +112,7 @@ describe("T535 mode drift", () => {
 
   it("an agent switching itself to bypassPermissions gets its mode back", async () => {
     h = await poolHarness();
-    const id = await h.start("claude-code");
+    const id = await h.start(MODED);
     await h.turn(id, "drift:bypassPermissions");
 
     expect(modeIds(await h.log())).toEqual(["default", "default"]);
@@ -113,7 +121,7 @@ describe("T535 mode drift", () => {
 
   it("the action pending behind a drift is never allowed", async () => {
     h = await poolHarness();
-    const id = await h.start("claude-code");
+    const id = await h.start(MODED);
     await h.turn(id, "drift:auto tool:edit");
 
     const log = await h.log();
@@ -131,7 +139,7 @@ describe("T535 mode drift", () => {
 
   it("a mode update to the agent's own mode is no drift", async () => {
     h = await poolHarness();
-    const id = await h.start("claude-code");
+    const id = await h.start(MODED);
     await h.turn(id, "drift:default chunks:1");
     const log = await h.log();
     expect(modeIds(log)).toEqual(["default"]);

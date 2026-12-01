@@ -24,12 +24,10 @@ export type SettingsAgent = ConversationAgent;
 export const SETTINGS_AGENTS: readonly SettingsAgent[] = offeredAgents();
 export type SiteMode = "ask" | "follow-a-plan" | "skip-checks";
 
-/** One agent card as rendered (FR-377): its state, the Enabled switch, the default mark, open or not. */
+/** One agent card as rendered (FR-377): its state, open or not (044: no Enabled switch, no default mark). */
 export type AgentCardView = {
   agent: SettingsAgent;
   state: string | null;
-  enabled: boolean;
-  isDefault: boolean;
   open: boolean;
   name: string;
 };
@@ -86,8 +84,6 @@ export type SettingsPageDriver = {
   summary(): Promise<string>;
   agentCards(): Promise<AgentCardView[]>;
   setCardOpen(agent: SettingsAgent, open: boolean): Promise<void>;
-  setAgentEnabled(agent: SettingsAgent, on: boolean): Promise<void>;
-  makeDefault(agent: SettingsAgent): Promise<void>;
   /** Presses Test on an open card. */
   pressTest(agent: SettingsAgent): Promise<void>;
   /** The test line of a card: its outcome attribute and its words, or `null` when there is none. */
@@ -241,8 +237,6 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
       [...document.querySelectorAll("article.acard[data-agent]")].map((card) => ({
         agent: card.getAttribute("data-agent"),
         state: card.getAttribute("data-state"),
-        enabled: card.getAttribute("data-enabled") === "true",
-        isDefault: card.classList.contains("is-default"),
         open: card.querySelector("button.disc")?.getAttribute("aria-expanded") === "true",
         name: (card.querySelector("button.disc span:not(.chev):not(.sr-only)")?.textContent ?? "").trim(),
       })),
@@ -413,17 +407,6 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
       const disc = card(agent).locator("button.disc");
       if ((await disc.getAttribute("aria-expanded")) !== String(open)) await disc.click();
       await expect(disc).toHaveAttribute("aria-expanded", String(open));
-    },
-    async setAgentEnabled(agent, on) {
-      await ensure("agents");
-      const toggle = card(agent).locator(".acard-ctl button[role=switch]");
-      if ((await toggle.getAttribute("aria-checked")) !== String(on)) await toggle.click();
-      await expect(card(agent)).toHaveAttribute("data-enabled", String(on), { timeout: 15_000 });
-    },
-    async makeDefault(agent) {
-      await ensure("agents");
-      await card(agent).locator("button.mkdef").click();
-      await expect.poll(async () => (await cards()).find((entry) => entry.agent === agent)?.isDefault ?? false, { timeout: 15_000 }).toBe(true);
     },
     async pressTest(agent) {
       await ensure("agents");

@@ -161,7 +161,7 @@ describe("T538 at most three agents", () => {
     await waitFor(() => h!.pool.state(ids[2]!) === "waiting-for-owner", "the waiting question");
     const startsBefore = (await h.log()).filter((line) => line.event === "start").length;
 
-    const refused = await h.pool.start("claude-code", { kind: "scratch" });
+    const refused = await h.pool.start("usher", { kind: "scratch" });
     expect(refused).toMatchObject({ ok: false, error: { code: "too-many-running" } });
     expect((await h.log()).filter((line) => line.event === "start").length).toBe(startsBefore);
     for (const id of ids) expect(h.pool.state(id)).not.toBe("stopped");
@@ -283,7 +283,7 @@ describe("T577 a lease released after the list was sent", () => {
   const ID = "conv-0000000000000577";
   const leased = (pid: number): ConversationEntry => ({
     conversationId: ID,
-    agent: "claude-code",
+    agent: "usher",
     agentSessionId: "session-577",
     title: "Held by the old broker",
     folder: { kind: "scratch" },

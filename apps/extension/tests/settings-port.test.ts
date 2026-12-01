@@ -267,14 +267,13 @@ describe("024 T748 settings projection and commands", () => {
     const state = lastState(page)!;
     expect(settingsMessageSchema.safeParse({ type: "worker.settings.state", payload: state }).success).toBe(true);
     expect(Object.keys(state).sort()).toEqual(
-      ["agents", "bridge", "browser", "choices", "consent", "diagnostics", "paired", "sites", "transitions", "versions"].sort(),
+      ["agents", "bridge", "browser", "consent", "diagnostics", "paired", "sites", "transitions", "versions"].sort(),
     );
     expect(state).toMatchObject({
       bridge: "connected",
       versions: { extension: "0.16.0", match: true },
       paired: [expect.objectContaining({ agentId: "agent-1" })],
       consent: "unknown",
-      choices: { enabled: { "claude-code": true, usher: true, codex: false, hermes: true, deepseek: false }, default: "claude-code" },
     });
     const text = JSON.stringify(page.sent);
     for (const absent of ["promptId", "click Save", "session-h1", "sessions", "\"tabs\"", "pending", "conversations"]) {
@@ -551,47 +550,6 @@ describe("024 T748 settings projection and commands", () => {
 });
 
 describe("024 T771 / T787 the page's own records", () => {
-  it("choices-set answers with where the default moved, tells every page once, and the panel follows", async () => {
-    const built = setup();
-    await brokerUp(built.nativePort, [
-      { agent: "claude-code", availability: "ready" },
-      { agent: "hermes", availability: "ready" },
-    ]);
-    const first = fakePort();
-    const second = fakePort({ sender: { ...SETTINGS_SENDER, tab: { id: 32, windowId: 900 } } });
-    const panel = panelPort();
-    built.settings.accept(first);
-    built.settings.accept(second);
-    built.panel.accept(panel);
-    await vi.waitFor(() => expect(lastState(first)).toMatchObject({ choices: { default: "claude-code" } }));
-
-    first.emit({ type: "ui.settings.choices-set", payload: { enabled: { "claude-code": false } }, commandId: "s-1" });
-
-    await vi.waitFor(() =>
-      expect(ofType(first, "worker.settings.result")).toEqual([
-        { type: "worker.settings.result", payload: { commandId: "s-1", ok: true, defaultMovedTo: "hermes" } },
-      ]),
-    );
-    for (const page of [first, second]) {
-      expect(ofType(page, "worker.settings.toast")).toEqual([{ type: "worker.settings.toast", payload: { kind: "default-moved", agent: "hermes" } }]);
-      await vi.waitFor(() => expect(lastState(page)).toMatchObject({ choices: { default: "hermes", enabled: { "claude-code": false } } }));
-    }
-    await vi.waitFor(() =>
-      expect(
-        (ofType(panel, "worker.agent.state").at(-1) as { payload: { conversation: { choices?: unknown } } }).payload.conversation.choices,
-      ).toEqual({ enabled: { "claude-code": false, usher: true, codex: false, hermes: true, deepseek: false }, default: "hermes" }),
-    );
-
-    first.emit({ type: "ui.settings.choices-set", payload: { default: "claude-code" }, commandId: "s-2" });
-    await vi.waitFor(() =>
-      expect(ofType(first, "worker.settings.result").at(-1)).toEqual({
-        type: "worker.settings.result",
-        payload: { commandId: "s-2", ok: false, error: { code: "agent-disabled" } },
-      }),
-    );
-    expect(ofType(first, "worker.settings.toast")).toHaveLength(1);
-  });
-
   it("appearance-set writes agentAppearance over the System defaults", async () => {
     const built = setup();
     const page = fakePort();

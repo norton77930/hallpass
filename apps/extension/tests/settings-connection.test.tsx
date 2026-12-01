@@ -123,35 +123,35 @@ describe("T785 Copy connection details (D-024-17)", () => {
 
 describe("T785 each agent's last lines (FR-387)", () => {
   const output = {
-    "claude-code": { readAt: new Date(2026, 9, 24, 11, 59, 30).toISOString(), lines: PROTOTYPE_A_OUTPUT["claude-code"] ?? ["line one", "line two"] },
+    usher: { readAt: new Date(2026, 9, 24, 11, 59, 30).toISOString(), lines: PROTOTYPE_A_OUTPUT["usher"] ?? ["line one", "line two"] },
   };
 
   it("asks for nothing until Show last lines is pressed", () => {
     const { send } = renderSettings({ route: "connection" });
     expect(send).not.toHaveBeenCalled();
-    expect(within(diag("claude-code")).queryByRole("log")).toBeNull();
+    expect(within(diag("usher")).queryByRole("log")).toBeNull();
   });
 
   it("requests one agent's lines on press and says it is reading", async () => {
     const { commands } = renderSettings({ route: "connection" });
     await act(async () => {
-      fireEvent.click(within(diag("hermes")).getByRole("button", { name: ui("settings.diag.show") }));
+      fireEvent.click(within(diag("usher")).getByRole("button", { name: ui("settings.diag.show") }));
     });
     expect(commands()).toHaveLength(1);
-    expect(commands()[0]).toMatchObject({ type: "ui.conversation.diagnostics", payload: { agent: "hermes" } });
-    expect(within(diag("hermes")).getByText(ui("settings.diag.reading"))).toBeTruthy();
+    expect(commands()[0]).toMatchObject({ type: "ui.conversation.diagnostics", payload: { agent: "usher" } });
+    expect(within(diag("usher")).getByText(ui("settings.diag.reading"))).toBeTruthy();
   });
 
   it("shows the lines with the time they were read once they arrive, and Hide closes them", async () => {
     const harness = renderSettings({ route: "connection" });
     await act(async () => {
-      fireEvent.click(within(diag("claude-code")).getByRole("button", { name: ui("settings.diag.show") }));
+      fireEvent.click(within(diag("usher")).getByRole("button", { name: ui("settings.diag.show") }));
     });
     harness.update({ output });
-    const block = diag("claude-code");
+    const block = diag("usher");
     expect(within(block).getByText(ui("settings.diag.readAt", { time: "11:59:30" }))).toBeTruthy();
     const pre = block.querySelector("pre");
-    expect(pre?.textContent).toBe(output["claude-code"].lines.join("\n"));
+    expect(pre?.textContent).toBe(output["usher"].lines.join("\n"));
     expect(within(block).getByRole("button", { name: ui("settings.diag.hide") }).getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(within(block).getByRole("button", { name: ui("settings.diag.hide") }));
     expect(block.querySelector("pre")).toBeNull();
@@ -160,10 +160,10 @@ describe("T785 each agent's last lines (FR-387)", () => {
   it("says an agent printed nothing when the lines are empty", async () => {
     const harness = renderSettings({ route: "connection" });
     await act(async () => {
-      fireEvent.click(within(diag("hermes")).getByRole("button", { name: ui("settings.diag.show") }));
+      fireEvent.click(within(diag("usher")).getByRole("button", { name: ui("settings.diag.show") }));
     });
-    harness.update({ output: { hermes: { readAt: new Date(2026, 9, 24, 12, 0, 0).toISOString(), lines: [] } } });
-    expect(within(diag("hermes")).getByText(ui("settings.diag.none"))).toBeTruthy();
+    harness.update({ output: { usher: { readAt: new Date(2026, 9, 24, 12, 0, 0).toISOString(), lines: [] } } });
+    expect(within(diag("usher")).getByText(ui("settings.diag.none"))).toBeTruthy();
   });
 
   it("copies the lines it shows", async () => {
@@ -174,13 +174,13 @@ describe("T785 each agent's last lines (FR-387)", () => {
     });
     const harness = renderSettings({ route: "connection" });
     await act(async () => {
-      fireEvent.click(within(diag("claude-code")).getByRole("button", { name: ui("settings.diag.show") }));
+      fireEvent.click(within(diag("usher")).getByRole("button", { name: ui("settings.diag.show") }));
     });
     harness.update({ output });
     await act(async () => {
-      fireEvent.click(within(diag("claude-code")).getByRole("button", { name: ui("settings.diag.copyLabel", { agent: "Claude Code" }) }));
+      fireEvent.click(within(diag("usher")).getByRole("button", { name: ui("settings.diag.copyLabel", { agent: "Usher" }) }));
     });
-    expect(written).toEqual([output["claude-code"].lines.join("\n")]);
+    expect(written).toEqual([output["usher"].lines.join("\n")]);
     Reflect.deleteProperty(navigator, "clipboard");
   });
 });

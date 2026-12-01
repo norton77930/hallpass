@@ -4,7 +4,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationAgent } from "@hallpass/contracts";
-import { adapterDirectory, compareVersions, installPointerPath, installedAdapterDirectory, isRetired, packagePin } from "../src/broker/agents.js";
+import { adapterDirectory, installPointerPath, installedAdapterDirectory, isRetired, packagePin } from "../src/broker/agents.js";
 import {
   createListedTreesRemoval,
   installAgent,
@@ -29,9 +29,9 @@ import {
  * parse as a lease or a version keeps the install.
  */
 
-const AGENT = "claude-code" as const;
+const AGENT = "usher" as const;
 const PIN = packagePin(AGENT)!;
-const USHER = packagePin("usher")!;
+const CODEX = packagePin("codex")!;
 /** Below every pin; one above all of them is a later Hallpass's, which an earlier one keeps. */
 const EARLIER = "0.0.1";
 const LATER = "999.0.0";
@@ -125,7 +125,6 @@ const realRemove = (path: string) => rm(path, { recursive: true, force: true });
 
 describe("#96: an earlier pinned version's install is removed at broker start once nothing can be using it", () => {
   it("removes an earlier version's pointer, the tree it names and a 0.15.0 folder of it; keeps the current pin's and a later version's", async () => {
-    expect(compareVersions(EARLIER, PIN.version)).toBe(-1);
     const earlier = await install(EARLIER, "old001");
     const earlierPlain = await plainInstall(EARLIER);
     const current = await install(PIN.version, "cur001");
@@ -171,8 +170,9 @@ describe("#96: an earlier pinned version's install is removed at broker start on
   it("removes nothing of an agent whose pointer it cannot read, and still cleans another agent", async () => {
     const earlier = await install(EARLIER, "old003");
     const current = await install(PIN.version, "cur003");
-    const usherEarlier = await install(EARLIER, "old004", "usher");
-    const usherCurrent = await install(USHER.version, "cur004", "usher");
+    // 044: Usher is the one offered agent, so "another agent" is a retired one, all of whose installs go.
+    const otherEarlier = await install(EARLIER, "old004", "codex");
+    const otherCurrent = await install(CODEX.version, "cur004", "codex");
 
     await startAndAttach({
       isAlive: () => false,
@@ -187,9 +187,10 @@ describe("#96: an earlier pinned version's install is removed at broker start on
     expect(await exists(earlier.pointer)).toBe(true);
     expect(await exists(earlier.tree)).toBe(true);
     expect(await exists(current.tree)).toBe(true);
-    expect(await exists(usherEarlier.pointer)).toBe(false);
-    expect(await exists(usherEarlier.tree)).toBe(false);
-    expect(await exists(usherCurrent.tree)).toBe(true);
+    expect(await exists(otherEarlier.pointer)).toBe(false);
+    expect(await exists(otherEarlier.tree)).toBe(false);
+    expect(await exists(otherCurrent.pointer)).toBe(false);
+    expect(await exists(otherCurrent.tree)).toBe(false);
   });
 
   it("a tree that cannot be removed now (held open) is removed at a later start; its pointer is gone at once", async () => {
@@ -413,7 +414,6 @@ describe("#96: an earlier pinned version's install is removed at broker start on
 
     it("judges a 0.15.0 folder against the pin it is given, not the shipped one", async () => {
       // Above the shipped pin, below the test pin: only the test pin makes it earlier.
-      expect(compareVersions("999.0.0", PIN.version)).toBe(1);
       const earlierPlain = await plainInstall("999.0.0");
       const pinPlain = await plainInstall("1000.0.0");
 

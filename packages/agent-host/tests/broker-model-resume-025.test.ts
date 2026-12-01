@@ -1,10 +1,19 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Every test here starts real fake-agent processes: seconds alone, far longer under the full parallel run.
 vi.setConfig({ testTimeout: 60_000 });
 import type { ConversationAgent, ConversationModelChoice, ConversationModelOffer } from "@hallpass/contracts";
 import { CONVERSATION_IDLE_MS } from "../src/broker/conversation.js";
-import { poolHarness, waitFor, type FakeLogLine } from "./conversation-harness.js";
+import { injectModedAgent, MODED, poolHarness, waitFor, type FakeLogLine } from "./conversation-harness.js";
+
+// 044: Usher sets no mode; these tests need an agent the broker sets `default` on, as Claude Code was (an injected entry).
+let undoModed: (() => void) | undefined;
+beforeEach(() => {
+  undoModed = injectModedAgent();
+});
+afterEach(() => {
+  undoModed?.();
+});
 
 /**
  * 025 T816 - the model at every later session opening (R-403, R-404, R-405; FR-408): a resume after
@@ -49,7 +58,7 @@ async function idleStop(harness: Harness, id: string): Promise<void> {
 describe("T816 the model at every later opening", () => {
   it("a resume after the idle stop re-applies the entry's model after the mode, before the prompt, with no line", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code", { model: "model-beta", effort: "high" });
+    const id = await startWith(h, MODED, { model: "model-beta", effort: "high" });
     await idleStop(h, id);
     await h.turn(id, "chunks:1");
 
@@ -71,7 +80,7 @@ describe("T816 the model at every later opening", () => {
 
   it("a resume after a crash, and an open, re-apply it too", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code", { model: "model-gamma" });
+    const id = await startWith(h, MODED, { model: "model-gamma" });
     expect((await h.pool.send(id, "crash")).ok).toBe(true);
     await waitFor(() => h!.pool.state(id) === "crashed", "the crash");
     await h.turn(id, "chunks:1");
@@ -85,7 +94,7 @@ describe("T816 the model at every later opening", () => {
 
   it("a model no longer offered at a resume: nothing sent, model-unavailable, the entry takes the agent's", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     await idleStop(h, id);
     const entry = (await h.index.get(id))!;
     await h.index.put({ ...entry, model: { model: "model-retired" } });
@@ -94,7 +103,7 @@ describe("T816 the model at every later opening", () => {
     expect(events(h, id, "notice")).toEqual([
       expect.objectContaining({
         code: "model-unavailable",
-        text: "Claude Code no longer offers model-retired; the conversation uses Default (recommended) instead.",
+        text: "Moded Test no longer offers model-retired; the conversation uses Default (recommended) instead.",
       }),
     ]);
     expect((await h.index.get(id))?.model).toEqual({ model: "default", effort: "default" });
@@ -102,7 +111,7 @@ describe("T816 the model at every later opening", () => {
 
   it("sends nothing when the agent already reports the entry's model", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code", { model: "default", effort: "default" });
+    const id = await startWith(h, MODED, { model: "default", effort: "default" });
     await idleStop(h, id);
     await h.turn(id, "chunks:1");
     expect(methods(sinceOpening(await h.requests()))).toEqual(["session/load", "session/set_mode", "session/prompt"]);
@@ -110,7 +119,7 @@ describe("T816 the model at every later opening", () => {
 
   it("an unknown-session resume is refused as before, and nothing of the model is sent", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code", { model: "model-beta" });
+    const id = await startWith(h, MODED, { model: "model-beta" });
     await idleStop(h, id);
     const entry = (await h.index.get(id))!;
     await h.index.put({ ...entry, agentSessionId: "no-such-session" });
@@ -122,12 +131,12 @@ describe("T816 the model at every later opening", () => {
 
   it("R-406: the agent's own change is in the entry, so the resume after an idle stop does not revert it", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     expect((await h.index.get(id))?.model).toEqual({ model: "default", effort: "default" });
     await h.turn(id, "self-model:model-gamma chunks:1");
     await waitFor(async () => (await h!.index.get(id))?.model?.model === "model-gamma", "the entry follows the agent");
     // The owner's last choice for the agent is not the agent's own change.
-    expect((await h.models.read())["claude-code"]?.choice).toBeUndefined();
+    expect((await h.models.read())[MODED]?.choice).toBeUndefined();
     await idleStop(h, id);
     await h.turn(id, "chunks:1");
 
@@ -141,11 +150,11 @@ describe("T816 the model at every later opening", () => {
 
   it("a load or resume never replaces the stored offer", async () => {
     h = await poolHarness({ env: { FAKE_ACP_MODELS: "config" } });
-    const id = await startWith(h, "claude-code");
+    const id = await startWith(h, MODED);
     const marker: ConversationModelOffer = { source: "models", models: [{ value: "marker", name: "Marker" }], efforts: [] };
-    await h.models.recordOffer("claude-code", marker, "2026-10-26T00:00:00.000Z");
+    await h.models.recordOffer(MODED, marker, "2026-10-26T00:00:00.000Z");
     await idleStop(h, id);
     await h.turn(id, "chunks:1");
-    expect((await h.models.read())["claude-code"]).toMatchObject({ offer: marker, seenAt: "2026-10-26T00:00:00.000Z" });
+    expect((await h.models.read())[MODED]).toMatchObject({ offer: marker, seenAt: "2026-10-26T00:00:00.000Z" });
   });
 });

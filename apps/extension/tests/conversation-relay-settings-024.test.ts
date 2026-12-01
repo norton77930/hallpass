@@ -90,6 +90,28 @@ describe("024 settings commands through the conversation relay", () => {
     expect(panels).toEqual([]);
   });
 
+  it("044 R-596: a panel's check-agents and install-cancel need no settings reply target; their results go to the panels", () => {
+    const { relay, frames, panels, reports } = harness();
+
+    relay.command({ type: "ui.conversation.check-agents", payload: { agent: "usher" }, commandId: "p-1" });
+    relay.command({ type: "ui.conversation.install-cancel", payload: { agent: "usher" }, commandId: "p-2" });
+
+    expect(frames).toEqual([
+      { type: "conversation-command", sessionId: BROKER, commandId: "p-1", command: { type: "ui.conversation.check-agents", payload: { agent: "usher" } } },
+      { type: "conversation-command", sessionId: BROKER, commandId: "p-2", command: { type: "ui.conversation.install-cancel", payload: { agent: "usher" } } },
+    ]);
+    for (const frame of frames) expect(agentLinkFrameSchema.safeParse(frame).success).toBe(true);
+
+    relay.receive({ type: "conversation-result", sessionId: BROKER, commandId: "p-1", ok: true } as never);
+    relay.receive({ type: "conversation-result", sessionId: BROKER, commandId: "p-2", ok: false, error: { code: "not-found" } } as never);
+
+    expect(panels).toEqual([
+      { type: "conversation-result", payload: { commandId: "p-1", ok: true } },
+      { type: "conversation-result", payload: { commandId: "p-2", ok: false, error: { code: "not-found" } } },
+    ]);
+    expect(reports).toEqual([]);
+  });
+
   it("R-387: an { agent } diagnostics reply goes to the page that asked, once, and never to a panel", () => {
     const { relay, panels, reports } = harness();
     const asking = page();

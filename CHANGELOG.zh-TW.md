@@ -3,6 +3,13 @@
 每一版 Hallpass 改了什麼,新的在上面。英文完整版見 [CHANGELOG.md](CHANGELOG.md);安裝包在 [releases](https://github.com/norton77930/hallpass/releases)。
 升級方式每一版都一樣(除非該節另有說明):重新安裝主機(zip 裡的 `install.ps1`,或從原始碼 `npm run agent-host:install`),再到 `chrome://extensions` 重新載入擴充功能。
 
+## 0.29.0 — 2026-12-02
+
+- **側欄只跑 Usher**:側欄和設定頁不再提供 Claude Code 和 Hermes,選 agent 的小標籤和選單也拿掉了。要讓 Claude Code、Codex 或其他寫程式的 agent 使用這個瀏覽器，照舊透過 MCP 連線：一樣的瀏覽器工具、網站規則和同意卡，在「網站與權限」配對。
+- **舊的 Claude Code、Hermes、Codex、DeepSeek 側欄對話會被刪除**:新版第一次啟動時刪除。Usher 的對話保留，可以接著聊。Hallpass 替 Claude Code 和 Hermes 下載或寫入的檔案也會刪除;這些 agent 自己的登入、設定和終端機工作階段不受影響。
+- **第一次打開只有一張卡**:Usher 還沒下載或還沒有模型登入時，一張卡取代歡迎畫面，一步步帶你完成：在卡片上下載安裝，再登入(終端機指令或 API 金鑰環境變數),然後按「重新檢查」。不再蓋住建議，也不會在矮的側欄被切掉(#97)。
+- **升級**:照常重新安裝主機、重新載入擴充功能;側欄需要同一版的主機。
+
 ## 0.28.7 — 2026-12-01
 
 - **設定卡更快出現**:第一次打開側欄、沒有能用的 agent 時，只等 Claude Code 和 Usher 檢查完，不再等 Hermes 或你關掉的 agent(#94)。

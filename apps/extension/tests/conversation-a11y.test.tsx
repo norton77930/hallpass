@@ -55,13 +55,14 @@ describe("T600 the conversation controls are named, reachable and say their stat
     await settle();
     expectNamedAndReachable(frame());
 
-    const agent = chip("conversation.chip.agent", "Claude Code");
-    expect(agent.getAttribute("aria-haspopup")).toBe("menu");
-    fireEvent.click(agent);
-    expect(agent.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("menu").id).toBe(agent.getAttribute("aria-controls"));
+    // 044 D-044-7: no agent chip - the folder chip is the one that opens a popup here.
+    expect(screen.queryByRole("button", { name: /^Agent: / })).toBeNull();
+    const folder = chip("conversation.chip.folder", ui("conversation.folder.scratch"));
+    expect(folder.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(folder);
+    expect(folder.getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById(folder.getAttribute("aria-controls") ?? "")).not.toBeNull();
     expectNamedAndReachable(frame());
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   });
 
   it("an open conversation: folded steps, Stop", async () => {
@@ -79,7 +80,7 @@ describe("T600 the conversation controls are named, reachable and say their stat
     expect(document.getElementById(steps.getAttribute("aria-controls") ?? "")).not.toBeNull();
 
     emitEvent(port, 3, { type: "state", state: "running" });
-    const box = screen.getByRole("textbox", { name: ui("conversation.composer.label").replace("{agent}", "Claude Code") });
+    const box = screen.getByRole("textbox", { name: ui("conversation.composer.label").replace("{agent}", "Usher") });
     expect(box).toBeTruthy();
     expect(screen.getByRole("button", { name: ui("conversation.stop") })).toBeTruthy();
   });

@@ -875,7 +875,6 @@ async function reloadExtension(endpoint: string): Promise<void> {
 const execFileAsync = promisify(execFile);
 const FAKE_LOG = process.env.FAKE_ACP_LOG;
 const FAKE_STORE = process.env.FAKE_ACP_STORE;
-const AGENT_NAME = ui("conversation.agent.claude-code");
 const conversationConfigured =
   process.env.HALLPASS_TEST_MODE === "1" &&
   Boolean(process.env.HALLPASS_BROKER_TEST_AGENT) &&
@@ -1047,38 +1046,17 @@ async function setupCard(panel: SidePanelDriver): Promise<string | null> {
   return (await panel.evaluatePanel("document.querySelector('[data-setup]')?.getAttribute('data-setup') ?? null")) as string | null;
 }
 
-const AGENT_CHIP = ".agent-conversation-chips button.agent-conversation-chip[aria-haspopup=menu]";
 const FIRST_MESSAGE = "opening";
 
-/** Chooses the agent in the agent chip's menu, once the worker has reported it. */
-async function pickAgent(panel: SidePanelDriver, name: string = AGENT_NAME): Promise<void> {
-  await expect
-    .poll(
-      () => panel.evaluatePanel(`(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});return !!c&&!c.disabled})()`),
-      { timeout: 30_000 },
-    )
-    .toBe(true);
-  expect(
-    await panel.evaluatePanel(
-      `(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});if(!c)return false;if(c.getAttribute('aria-expanded')!=='true')c.click();return true})()`,
-      true,
-    ),
-  ).toBe(true);
+/** 044 D-044-7: there is no agent chip - the box takes words once Usher is ready and no first-open card is up. */
+async function waitForNewConversation(panel: SidePanelDriver): Promise<void> {
   await expect
     .poll(
       () =>
         panel.evaluatePanel(
-          `(()=>{const b=[...document.querySelectorAll('.agent-conversation-menu-item[role=menuitemradio]')].find((x)=>!x.disabled&&x.querySelector('.agent-conversation-agent-name')?.textContent===${JSON.stringify(name)});if(!b)return false;b.click();return true})()`,
-          true,
+          "(()=>{const e=document.querySelector('.agent-conversation-composer textarea');return !!e&&!e.disabled&&document.querySelector('[data-usher-card]')===null})()",
         ),
       { timeout: 30_000 },
-    )
-    .toBe(true);
-  await expect
-    .poll(() =>
-      panel.evaluatePanel(
-        `(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});return !!c&&c.getAttribute('aria-expanded')==='false'&&(c.textContent??'').trim()===${JSON.stringify(name)}})()`,
-      ),
     )
     .toBe(true);
 }
@@ -1113,7 +1091,7 @@ async function sendMessage(panel: SidePanelDriver, text: string): Promise<void> 
 /** Consent given on the first-use card, then a scratch conversation with the agent, open and idle. */
 async function startConversation(panel: SidePanelDriver): Promise<void> {
   await expect.poll(() => selectedTab(panel), { timeout: 15_000 }).toBe("conversation");
-  await pickAgent(panel);
+  await waitForNewConversation(panel);
   await fillAndSend(panel, FIRST_MESSAGE);
   await expect.poll(() => setupCard(panel), { timeout: 15_000 }).toBe("first-use");
   await panel.clickButton(ui("conversation.firstUse.allow"));

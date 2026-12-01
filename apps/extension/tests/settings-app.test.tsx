@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_SETTINGS_PORT_NAME, settingsCommandSchema } from "@hallpass/contracts";
 import { SettingsApp } from "../src/settings/SettingsApp.js";
-import { NOW, ui } from "./fixtures/settings-harness.js";
+import { NOW, ui, withAgent } from "./fixtures/settings-harness.js";
 import { prototypeAState } from "./fixtures/settings-prototype-a.js";
 
 
@@ -12,6 +12,10 @@ import { prototypeAState } from "./fixtures/settings-prototype-a.js";
  */
 
 type Listener = (message: unknown) => void;
+
+/** A projection with a card that offers Check again - the one button here that sends a command. */
+const signedOutState = () => withAgent(prototypeAState(NOW), "usher", () => ({ agent: "usher", availability: "needs-sign-in", version: "0.1.0" }));
+const checkAgain = () => screen.getByRole("button", { name: ui("settings.action.checkAgain") });
 
 function installChrome(options: { appearance?: unknown; language?: string } = {}) {
   let listeners: Listener[] = [];
@@ -122,7 +126,7 @@ describe("the connector: the port and the first projection", () => {
     port.emit({ type: "worker.settings.state", payload: { nonsense: true } });
     port.emit({ type: "something-else" });
     expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
-    expect(screen.getByText("Claude Code", { selector: "button span" })).toBeTruthy();
+    expect(screen.getByText("Usher", { selector: "button span" })).toBeTruthy();
   });
 });
 
@@ -130,27 +134,27 @@ describe("the connector: commands and their results", () => {
   it("sends a command with a fresh id and gives the page the result with that id", async () => {
     const port = installChrome();
     await mount();
-    port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
+    port.emit({ type: "worker.settings.state", payload: signedOutState() });
     await act(async () => {
-      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Claude Code" }) }));
+      fireEvent.click(checkAgain());
     });
     const command = settingsCommandSchema.parse(port.last());
-    expect(command).toMatchObject({ type: "ui.settings.choices-set", payload: { enabled: { "claude-code": false } } });
+    expect(command).toMatchObject({ type: "ui.conversation.check-agents", payload: { agent: "usher" } });
     expect(sentCommands(port).map((item) => item.commandId)).toEqual([...new Set(sentCommands(port).map((item) => item.commandId))]);
-    // The default moved: the result says so, to the page that asked.
+    // The result goes to the page that asked, which says what happened.
     await act(async () => {
-      port.reply(command.commandId, { defaultMovedTo: "hermes" });
+      port.reply(command.commandId, {});
       await Promise.resolve();
     });
-    expect(screen.getByText(ui("settings.default.moved", { agent: "Hermes" }))).toBeTruthy();
+    expect(screen.getByText(ui("settings.notice.checked"))).toBeTruthy();
   });
 
   it("tells a refusal in words", async () => {
     const port = installChrome();
     await mount();
-    port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
+    port.emit({ type: "worker.settings.state", payload: signedOutState() });
     await act(async () => {
-      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Claude Code" }) }));
+      fireEvent.click(checkAgain());
     });
     await act(async () => {
       port.emit({ type: "worker.settings.result", payload: { commandId: settingsCommandSchema.parse(port.last()).commandId, ok: false, error: { code: "no-such-agent" } } });
@@ -163,9 +167,9 @@ describe("the connector: commands and their results", () => {
     vi.useFakeTimers();
     const port = installChrome();
     await mount();
-    port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
+    port.emit({ type: "worker.settings.state", payload: signedOutState() });
     await act(async () => {
-      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Claude Code" }) }));
+      fireEvent.click(checkAgain());
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(31_000);
@@ -177,8 +181,8 @@ describe("the connector: commands and their results", () => {
     const port = installChrome();
     await mount();
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
-    port.emit({ type: "worker.settings.toast", payload: { kind: "install-done", agent: "claude-code" } });
-    expect(screen.getByText(ui("settings.toast.downloadDone", { agent: "Claude Code" }))).toBeTruthy();
+    port.emit({ type: "worker.settings.toast", payload: { kind: "install-done", agent: "usher" } });
+    expect(screen.getByText(ui("settings.toast.downloadDone", { agent: "Usher" }))).toBeTruthy();
   });
 
   it("hands an agent's lines to the page when the worker sends them, and requests them only on press", async () => {
@@ -187,14 +191,14 @@ describe("the connector: commands and their results", () => {
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
     fireEvent.click(screen.getByRole("button", { name: new RegExp(ui("settings.nav.connection")) }));
     expect(sentCommands(port).filter((command) => command.type === "ui.conversation.diagnostics")).toHaveLength(0);
-    const block = document.querySelector("[data-diag='hermes']") as HTMLElement;
+    const block = document.querySelector("[data-diag='usher']") as HTMLElement;
     await act(async () => {
       fireEvent.click(within(block).getByRole("button", { name: ui("settings.diag.show") }));
     });
-    expect(sentCommands(port).at(-1)).toMatchObject({ type: "ui.conversation.diagnostics", payload: { agent: "hermes" } });
+    expect(sentCommands(port).at(-1)).toMatchObject({ type: "ui.conversation.diagnostics", payload: { agent: "usher" } });
     port.emit({
       type: "worker.settings.diagnostics",
-      payload: { agent: "hermes", readAt: new Date(2026, 9, 24, 12, 0, 5).toISOString(), lines: ["first <redacted>", "second"] },
+      payload: { agent: "usher", readAt: new Date(2026, 9, 24, 12, 0, 5).toISOString(), lines: ["first <redacted>", "second"] },
     });
     expect(block.querySelector("pre")?.textContent).toBe("first <redacted>\nsecond");
   });
@@ -205,9 +209,9 @@ describe("the connector: reconnecting", () => {
     vi.useFakeTimers();
     const port = installChrome();
     await mount();
-    port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
+    port.emit({ type: "worker.settings.state", payload: signedOutState() });
     await act(async () => {
-      fireEvent.click(screen.getByRole("switch", { name: ui("settings.card.enabledLabel", { agent: "Claude Code" }) }));
+      fireEvent.click(checkAgain());
     });
     port.drop();
     await act(async () => {
@@ -219,7 +223,8 @@ describe("the connector: reconnecting", () => {
       await vi.advanceTimersByTimeAsync(300);
     });
     expect(port.connects).toBe(2);
-    expect(sentCommands(port).filter((command) => command.type === "ui.conversation.check-agents")).toHaveLength(2);
+    // On connect, the press that was waiting (a Check again), and again on the new connection.
+    expect(sentCommands(port).filter((command) => command.type === "ui.conversation.check-agents")).toHaveLength(3);
     // The last projection stayed on screen all the while.
     expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
   });

@@ -15,7 +15,6 @@ import {
   type AgentPanelState,
   type ConversationPanelCommand,
   type ConversationPanelState,
-  type AgentChoices,
   type AgentPanelTab,
   type AgentToolName,
   type SiteMode,
@@ -94,7 +93,7 @@ import {
   type SettingsBrokerCommand,
   type SettingsReplyTarget,
 } from "./conversation-relay.js";
-import { createAgentChoicesStore, type AgentChoicesOutcome, type AgentChoicesPatch } from "./agent-choices.js";
+import { removeRetiredAgentChoices } from "./retired-choices.js";
 import { createPanelConsentStore } from "./panel-consent.js";
 import { createPanelTokens, isPanelAgentId, panelAgentId } from "./panel-sessions.js";
 import { createAgentReads } from "./agent-tools/reads.js";
@@ -575,14 +574,6 @@ export type AgentRuntime = {
     command: (command: ConversationPanelCommand | SettingsBrokerCommand, page?: SettingsReplyTarget) => void;
     onPanelMessage: (listener: (message: AgentPanelMessage) => void) => void;
   };
-  /**
-   * 024 R-380 (agent-choices.ts): the owner's enabled agents and default, read and changed against the
-   * broker's current readiness. A change that went through tells every subscriber.
-   */
-  agentChoices: {
-    read: () => Promise<AgentChoices>;
-    set: (patch: AgentChoicesPatch) => Promise<AgentChoicesOutcome>;
-  };
 };
 
 function scheduleRetryAlarm(): void {
@@ -893,8 +884,6 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
    */
   const panelTokens = createPanelTokens();
   const panelConsent = createPanelConsentStore();
-  /** 024 R-380: the owner's enabled agents and default; this worker is the record's only writer. */
-  const agentChoices = createAgentChoicesStore({ reportDiagnostic: reportTestDiagnostic });
   /** 028 FR-437: the browser's own operating system, asked once; side-panel conversations are Windows-only for now. */
   let platformOs: string | undefined;
   // Optional chaining: a runtime under test has no `chrome.runtime`, and is treated as Windows.
@@ -2765,11 +2754,9 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
    */
   async function conversationProjection(): Promise<ConversationPanelState> {
     const part = conversations.panelState(bridge.status() === "connected");
-    // 024 R-380: the owner's enabled agents and default, for the picker.
-    const choices = await agentChoices.read(part.agents);
     const own = await panelConsent.read();
-    if (own !== "unknown") return { ...part, consent: own, choices };
-    return part.consent === "granted" ? { ...part, consent: "unknown", choices } : { ...part, choices };
+    if (own !== "unknown") return { ...part, consent: own };
+    return part.consent === "granted" ? { ...part, consent: "unknown" } : part;
   }
 
   /**
@@ -3851,26 +3838,9 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
           // 024 R-373: the same path whether the panel's switch or the settings page's sent it.
           void answerPanelConsent(command.payload.granted).catch(() => reportTestDiagnostic("agent.panel.consent-failed"));
         }
-        if (command.type === "ui.conversation.start" && page === undefined) {
-          // 042 FR-599, R-560: a conversation the panel starts while no default is stored keeps its agent as the default.
-          void agentChoices
-            .rememberStart(command.payload.agent, conversations.panelState(bridge.status() === "connected").agents)
-            .then((outcome) => {
-              if (outcome?.ok) notify();
-            })
-            .catch(() => reportTestDiagnostic("agent.choices.unsaved"));
-        }
         conversations.command(command, page);
       },
       onPanelMessage: (listener) => void panelMessageListeners.push(listener),
-    },
-    agentChoices: {
-      read: () => agentChoices.read(conversations.panelState(bridge.status() === "connected").agents),
-      async set(patch) {
-        const outcome = await agentChoices.set(patch, conversations.panelState(bridge.status() === "connected").agents);
-        if (outcome.ok) notify();
-        return outcome;
-      },
     },
     bindPanelPresence(presence: AgentPanelPresence): void {
       panelPresence = presence;
@@ -3887,6 +3857,8 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
       });
     },
     start(): void {
+      // 044 R-592: the stored agent choices went with the choice; removed at every start, a no-op once they are.
+      void removeRetiredAgentChoices().catch(() => reportTestDiagnostic("agent.choices.remove-failed"));
       // 034 R-513: the holds a previous worker set, read once; every call and announcement waits for
       // it, and a read that failed is tried again by the next of them (review N1).
       holdsLoadStarted = true;

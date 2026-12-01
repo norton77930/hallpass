@@ -33,7 +33,7 @@ for (const name of packages) SHIPPED.push(`packages/${name}/src`);
  */
 const ALLOWED: ReadonlyMap<string, string> = new Map([
   ["packages/contracts/src/panel-agents.ts", "the entries themselves"],
-  ["packages/contracts/src/conversation.ts", "the setup-step name `hermes` (the installed-program step) and the skill folder location `claude-code`; neither is an agent id"],
+  ["packages/contracts/src/conversation.ts", "the skill folder location `claude-code` is Claude Code's own skills folder, not an agent id"],
   ["packages/agent-host/src/agent-skill.ts", "the skill folder location `claude-code` is Claude Code's own skills folder, named by where it lives"],
   ["packages/agent-host/src/broker/agent-launch-settings.ts", "Hermes' managed layer lives in Hermes' own agent folder, keyed by the hook table's entry id"],
   ["packages/agent-host/src/broker/agents.ts", "the host hook table is keyed by entry id (R-553), and the setup step named `hermes`"],
@@ -66,9 +66,8 @@ function literalsNaming(source: string, ids: readonly string[], fileName = "sour
 const OFFERED = panelAgents().map((entry) => entry.id);
 
 describe("T1170 the entry is the one place", () => {
-  it("offers at least the entries the panel ships", () => {
-    expect(OFFERED).toContain("claude-code");
-    expect(OFFERED.length).toBeGreaterThan(1);
+  it("offers the one entry the panel ships (044)", () => {
+    expect(OFFERED).toEqual(["usher"]);
   });
 
   it("finds an id used as a string literal, and not in a comment or a longer text", () => {

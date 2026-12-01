@@ -461,14 +461,12 @@ export {
   AGENT_APPEARANCE_THEMES,
   AGENT_APPEARANCE_LANGUAGES,
   SETTINGS_TOAST_KINDS,
-  agentChoicesSchema,
   agentAppearanceSchema,
   settingsCommandSchema,
   settingsStateSchema,
   settingsMessageSchema,
 } from "./settings.js";
 export type {
-  AgentChoices,
   AgentAppearance,
   SettingsCommand,
   SettingsState,

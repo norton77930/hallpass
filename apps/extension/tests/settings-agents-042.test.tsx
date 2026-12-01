@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { PANEL_AGENT_ENTRIES, panelAgents, type PanelAgentEntry, type SettingsState } from "@hallpass/contracts";
+import { panelAgents, type SettingsState } from "@hallpass/contracts";
 import { prototypeAState } from "./fixtures/settings-prototype-a.js";
 import { NOW, renderSettings, ui, withAgent } from "./fixtures/settings-harness.js";
 import { agentState } from "../src/settings/agent-model.js";
@@ -8,8 +8,9 @@ import { signInStepOf } from "../src/agent-entries.js";
 
 /**
  * 042 US4, FR-589, FR-600, FR-609, R-554, R-565 (T1169) - the settings page offers cards for the
- * offered entries only, says where Codex and DeepSeek went (the MCP route), and no longer has the
- * extra MCP servers for side-panel conversations (spec 027) - only a one-line pointer.
+ * offered entries only, says where coding agents reach Hallpass instead (the MCP route), and no longer
+ * has the extra MCP servers for side-panel conversations (spec 027) - only a one-line pointer.
+ * 044: the one offered entry is Usher, and the note on the section says the MCP route in general terms.
  */
 afterEach(cleanup);
 
@@ -23,20 +24,16 @@ describe("T1169 the Agents section", () => {
     const { container } = renderSettings();
 
     expect(cardIds(container)).toEqual(OFFERED);
-    expect(container.querySelector("[data-agent=codex]")).toBeNull();
-    expect(container.querySelector("[data-agent=deepseek]")).toBeNull();
+    expect(OFFERED).toEqual(["usher"]);
+    for (const retired of ["claude-code", "hermes", "codex", "deepseek"]) expect(container.querySelector(`[data-agent=${retired}]`)).toBeNull();
   });
 
   for (const language of ["en-US", "zh-TW"] as const) {
-    it(`names the retired agents from their entries and points to the MCP route (${language})`, () => {
+    it(`says coding agents reach Hallpass over MCP and points to the pairing steps (${language})`, () => {
       const { container, routes } = renderSettings({ appearance: { theme: "system", language } });
 
-      const note = container.querySelector<HTMLElement>("[data-note=retired-agents]")!;
-      const retired = (PANEL_AGENT_ENTRIES as readonly PanelAgentEntry[]).filter((entry) => entry.retired !== undefined);
-      expect(retired.length).toBeGreaterThan(0);
-      for (const entry of retired) expect(note.textContent).toContain(entry.names[language]);
-      expect(note.textContent).toContain("Codex");
-      expect(note.textContent).toContain("DeepSeek");
+      const note = container.querySelector<HTMLElement>("[data-note=mcp-route]")!;
+      expect(note.textContent).toContain(ui("settings.agents.mcpNote", {}, language));
       fireEvent.click(within(note).getByRole("button", { name: ui("settings.agents.mcpLink", {}, language) }));
       expect(routes).toEqual([{ section: "sites" }]);
     });
@@ -47,13 +44,13 @@ describe("T1169 the Agents section", () => {
 
     const nav = container.querySelector<HTMLElement>("[data-section=agents]")!;
     expect(nav.textContent).toContain(`/${OFFERED.length}`);
-    expect(container.querySelector(".side-sum")?.textContent).toContain(ui("settings.summary.ready", { ready: 2, total: OFFERED.length }));
+    expect(container.querySelector(".side-sum")?.textContent).toContain(ui("settings.summary.ready", { ready: 1, total: OFFERED.length }));
   });
 
   it("a route to a retired agent's card opens the section without a card", () => {
-    const { container } = renderSettings({ route: { section: "agents" } });
+    const { container } = renderSettings({ route: { section: "agents", agent: "claude-code" } });
 
-    expect(container.querySelector("[data-agent=codex]")).toBeNull();
+    expect(container.querySelector("[data-agent=claude-code]")).toBeNull();
   });
 });
 
@@ -91,7 +88,7 @@ describe("an agent that needs sign-in (042 R-559, FR-593)", () => {
   });
 
   for (const language of ["en-US", "zh-TW"] as const) {
-    it(`the card says so, gives the entry's sign-in step, and offers neither Make default nor Test (${language})`, () => {
+    it(`the card says so, gives the entry's sign-in step, and offers no Test (${language})`, () => {
       const { container } = renderSettings({ state: signedOut(), appearance: { theme: "system", language } });
 
       const card = usherCard(container);
@@ -99,7 +96,6 @@ describe("an agent that needs sign-in (042 R-559, FR-593)", () => {
       expect(within(card).getByText(ui("settings.state.needsSignIn", {}, language))).toBeTruthy();
       // The attention rule opens a card that needs the owner, so its notes are on show.
       expect(card.textContent).toContain(signInStepOf("usher", language));
-      expect((within(card).getByRole("button", { name: ui("settings.card.makeDefaultLabel", { agent: "Usher" }, language) }) as HTMLButtonElement).disabled).toBe(true);
       expect((card.querySelector("[data-fid=test-usher]") as HTMLButtonElement).disabled).toBe(true);
     });
   }
@@ -107,7 +103,7 @@ describe("an agent that needs sign-in (042 R-559, FR-593)", () => {
   it("is not counted as ready in the navigation summary", () => {
     const { container } = renderSettings({ state: signedOut() });
 
-    expect(container.querySelector(".side-sum")?.textContent).toContain(ui("settings.summary.ready", { ready: 1, total: OFFERED.length }));
+    expect(container.querySelector(".side-sum")?.textContent).toContain(ui("settings.summary.ready", { ready: 0, total: OFFERED.length }));
   });
 });
 
@@ -121,7 +117,7 @@ describe("an agent the broker is still checking (042 `checking`)", () => {
     expect(card.getAttribute("data-state")).toBe("checking");
     expect(within(card).getByText(ui("settings.state.checking"))).toBeTruthy();
     expect(card.textContent).not.toContain(signInStepOf("usher", "en-US"));
-    expect(container.querySelector(".side-sum")?.textContent).toContain(ui("settings.summary.ready", { ready: 1, total: OFFERED.length }));
+    expect(container.querySelector(".side-sum")?.textContent).toContain(ui("settings.summary.ready", { ready: 0, total: OFFERED.length }));
   });
 
   it("a card first seen as checking opens when the answer needs the owner (Needs sign-in): its sign-in step is on show", () => {
@@ -135,12 +131,12 @@ describe("an agent the broker is still checking (042 `checking`)", () => {
   });
 
   it("a --version still being asked again says so on the card", () => {
-    const checking = withAgent(state(), "hermes", () => ({ agent: "hermes", availability: "checking", versionTimedOut: true }));
+    const checking = withAgent(state(), "usher", () => ({ agent: "usher", availability: "checking", versionTimedOut: true }));
     const { container } = renderSettings({ state: checking });
-    const card = cardOf(container, "hermes");
+    const card = cardOf(container, "usher");
     expect(card.getAttribute("data-state")).toBe("checking");
-    const disclosure = card.querySelector<HTMLButtonElement>("[data-fid=disc-hermes]")!;
+    const disclosure = card.querySelector<HTMLButtonElement>("[data-fid=disc-usher]")!;
     if (disclosure.getAttribute("aria-expanded") !== "true") fireEvent.click(disclosure);
-    expect(card.textContent).toContain(ui("settings.warning.versionTimedOut", { agent: "Hermes" }));
+    expect(card.textContent).toContain(ui("settings.warning.versionTimedOut", { agent: "Usher" }));
   });
 });

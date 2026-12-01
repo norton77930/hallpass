@@ -1,4 +1,3 @@
-import { win32 } from "node:path";
 import type { AdapterLaunchSpec } from "./agents.js";
 import { runCommand } from "./run-command.js";
 
@@ -11,14 +10,12 @@ import { runCommand } from "./run-command.js";
  *   watch an idle stop and the resume that follows (US4.3) - the "fake clock" of T564;
  * - `HALLPASS_BROKER_TEST_MODEL_SET_MS` (025), the bound on a model or effort set request in place of
  *   30 s (`MODEL_SET_BOUND_MS`), so the gate can watch a slow agent's change run out;
- * - `HALLPASS_BROKER_TEST_MACHINE` (024), the absolute path of a JSON file, read at every readiness
- *   check, saying what "the machine" holds - which agent programs, what their `--version` prints,
- *   Hermes' MCP component, Git Bash (`test-machine.ts`) - so the settings page's gate can show each
- *   agent in the state it chose. Only with the test agent: a made-up machine must not lead to a real
- *   launch;
  * - `HALLPASS_BROKER_TEST_INSTALL` (024), a JSON argv run in place of `npm ci`, in the install tree,
  *   with the install's own bound and cancel (`testInstallRun`), so the gate can watch a slow download's
- *   progress, its cancel and its interruption. Only with the test agent, as the machine.
+ *   progress, its cancel and its interruption. Only with the test agent.
+ *
+ * 044 (R-590): `HALLPASS_BROKER_TEST_MACHINE` (024's made-up machine of agent programs, their
+ * `--version`, Hermes' MCP component and Git Bash) went with the agents that had a program to find.
  *
  * Anything else is no override. `codes` are the log codes the broker writes for what it read. None of
  * these names a test module: the fakes are programs the environment names.
@@ -27,7 +24,6 @@ export type BrokerTestOverrides = {
   agent?: AdapterLaunchSpec;
   idleMs?: number;
   modelSetBoundMs?: number;
-  machineFile?: string;
   install?: TestCommand;
   codes: string[];
 };
@@ -54,9 +50,6 @@ function parseArgv(raw: string): TestCommand | undefined {
   const [command, ...args] = argv as string[];
   return { command: command!, args };
 }
-
-/** A drive or UNC path, nothing relative (`C:machine.json` is relative to that drive's folder). */
-const isAbsoluteWindowsPath = (path: string): boolean => /^(?:[A-Za-z]:\\|\\\\)/u.test(path) && win32.isAbsolute(path) && !path.includes("\0");
 
 export function readBrokerTestOverrides(env: Record<string, string | undefined>): BrokerTestOverrides {
   const overrides: BrokerTestOverrides = { codes: [] };
@@ -95,19 +88,9 @@ export function readBrokerTestOverrides(env: Record<string, string | undefined>)
     }
   }
 
-  const rawMachine = env.HALLPASS_BROKER_TEST_MACHINE;
-  if (rawMachine !== undefined && rawMachine.length > 0) {
-    if (overrides.agent === undefined) overrides.codes.push("broker.test-machine-without-agent");
-    else if (!isAbsoluteWindowsPath(rawMachine)) overrides.codes.push("broker.test-machine-invalid");
-    else {
-      overrides.machineFile = rawMachine;
-      overrides.codes.push("broker.test-machine");
-    }
-  }
-
   const rawInstall = env.HALLPASS_BROKER_TEST_INSTALL;
   if (rawInstall !== undefined && rawInstall.length > 0) {
-    // Only with the test agent, as the machine: a gate's environment sets them together.
+    // Only with the test agent: a gate's environment sets them together.
     if (overrides.agent === undefined) overrides.codes.push("broker.test-install-without-agent");
     else {
       const argv = parseArgv(rawInstall);

@@ -38,7 +38,7 @@ import { deadPid, isAlive, makeTempDir, removeDir, sleep, waitFor } from "./conv
  */
 
 const SHIPPED = resolve(dirname(fileURLToPath(import.meta.url)), "..", "agents");
-const CODEX = AGENT_DESCRIPTIONS["claude-code"];
+const USHER = AGENT_DESCRIPTIONS.usher;
 
 let dir: string;
 let data: string;
@@ -60,20 +60,18 @@ afterEach(async () => {
 const DEPENDENCIES = 19;
 
 /**
- * A small pinned claude-code manifest: the pinned package and 19 others, plus optional ones an adapter's
- * `npm ci --omit=optional` leaves out - 20 package folders expected.
+ * A small pinned usher manifest (044: the one downloaded agent): the pinned package and 19 others -
+ * 20 package folders expected.
  */
 async function writeManifests(): Promise<string[]> {
   const packages: Record<string, Record<string, unknown>> = {
-    "": { name: "hallpass-agent-claude-code", dependencies: { [CODEX.package]: CODEX.version } },
-    [`node_modules/${CODEX.package}`]: { version: CODEX.version },
+    "": { name: "hallpass-agent-usher", dependencies: { [USHER.package]: USHER.version } },
+    [`node_modules/${USHER.package}`]: { version: USHER.version },
   };
   for (let index = 1; index <= DEPENDENCIES; index += 1) packages[`node_modules/dep-${index}`] = { version: "1.0.0" };
-  packages["node_modules/optional-bundled-cli"] = { version: "1.0.0", optional: true };
-  packages["node_modules/@scope/optional-native"] = { version: "1.0.0", optional: true, os: ["win32"] };
-  await mkdir(join(manifests, "claude-code"), { recursive: true });
-  await writeFile(join(manifests, "claude-code", "package.json"), JSON.stringify(packages[""]), "utf8");
-  await writeFile(join(manifests, "claude-code", "package-lock.json"), JSON.stringify({ lockfileVersion: 3, packages }), "utf8");
+  await mkdir(join(manifests, "usher"), { recursive: true });
+  await writeFile(join(manifests, "usher", "package.json"), JSON.stringify(packages[""]), "utf8");
+  await writeFile(join(manifests, "usher", "package-lock.json"), JSON.stringify({ lockfileVersion: 3, packages }), "utf8");
   return Object.keys(packages).filter((key) => key !== "" && packages[key]!.optional !== true);
 }
 
@@ -149,8 +147,8 @@ function handlerFor(options: HandlerSetup = {}) {
 describe("024 T758 the estimate (R-376 addendum)", () => {
   it("expects the shipped lockfiles' package folders: all non-optional for an adapter, this platform's for a fetched agent", () => {
     const read = (agent: string) => readFileSync(join(SHIPPED, agent, "package-lock.json"), "utf8");
-    // Measured from the shipped lock (042: the only shipped manifest is Claude Code's): 106 non-optional packages.
-    expect(expectedPackageEntries(read("claude-code"), "adapter", { os: "win32", cpu: "x64" })).toHaveLength(106);
+    // Measured from the shipped lock (044: the only shipped manifest is Usher's, one bundled package).
+    expect(expectedPackageEntries(read("usher"), "fetched", { os: "win32", cpu: "x64" })).toHaveLength(1);
     const lock = JSON.stringify({
       packages: {
         "": {},
@@ -192,7 +190,7 @@ describe("024 T758 progress in install-state.json", () => {
     const expected = await writeManifests();
     const seen: AgentInstallState[] = [];
     const record = async () => {
-      const state = await readInstallState(data, "claude-code");
+      const state = await readInstallState(data, "usher");
       if (state !== undefined) seen.push(state);
     };
     const ports: InstallPorts = {
@@ -203,29 +201,29 @@ describe("024 T758 progress in install-state.json", () => {
       run: async (_file, _args, options) => {
         const tree = options!.cwd!;
         // npm runs, no package folder yet: Preparing, without a percent, after the first counts.
-        await waitFor(async () => (await readInstallState(data, "claude-code")) !== undefined, "the first state");
+        await waitFor(async () => (await readInstallState(data, "usher")) !== undefined, "the first state");
         await sleep(200);
         await record();
         for (const key of expected) {
-          await writePackage(tree, key, key.endsWith(CODEX.package) ? CODEX.version : "1.0.0");
+          await writePackage(tree, key, key.endsWith(USHER.package) ? USHER.version : "1.0.0");
           await sleep(30);
         }
         // Every folder is there and npm has not finished: the next counts say so.
-        await waitFor(async () => ((await readInstallState(data, "claude-code"))?.percent ?? 0) >= 95, "the count of every folder");
+        await waitFor(async () => ((await readInstallState(data, "usher"))?.percent ?? 0) >= 95, "the count of every folder");
         await sleep(200);
         await record();
         return { code: 0, stdout: "", stderr: "", timedOut: false };
       },
     };
     const { run } = handlerFor({ install: (agent, onProgress, control) => installAgent(agent, ports, onProgress, control) });
-    expect(await run({ type: "ui.conversation.install", payload: { agent: "claude-code" } })).toMatchObject({ ok: true });
+    expect(await run({ type: "ui.conversation.install", payload: { agent: "usher" } })).toMatchObject({ ok: true });
 
     expect(seen[0]).toMatchObject({ phase: "preparing", percent: null, etaSeconds: null, browserId: BROWSER_A, pid: process.pid });
     // Every folder is there, npm has not finished: still an estimate under 95 %.
     expect(seen[1]).toMatchObject({ phase: "downloading", percent: 95 });
-    expect(await readInstallState(data, "claude-code")).toMatchObject({ phase: "done", percent: 100, etaSeconds: null, endedAt: expect.any(String) });
+    expect(await readInstallState(data, "usher")).toMatchObject({ phase: "done", percent: 100, etaSeconds: null, endedAt: expect.any(String) });
     // The lock went with the end.
-    expect(await readdir(join(data, "agents", "claude-code"))).not.toContain("install.lock");
+    expect(await readdir(join(data, "agents", "usher"))).not.toContain("install.lock");
   });
 
   it("a second broker follows the install another live broker's lock holds: no npm ci, that install's progress", async () => {
@@ -242,12 +240,12 @@ describe("024 T758 progress in install-state.json", () => {
       },
     });
     const b = handlerFor({ browserId: BROWSER_B, pid: OTHER_PID });
-    const first = a.run({ type: "ui.conversation.install", payload: { agent: "claude-code" } });
-    await waitFor(async () => (await readInstallState(data, "claude-code"))?.percent === 30, "broker A's progress in the file");
+    const first = a.run({ type: "ui.conversation.install", payload: { agent: "usher" } });
+    await waitFor(async () => (await readInstallState(data, "usher"))?.percent === 30, "broker A's progress in the file");
 
-    const second = b.run({ type: "ui.conversation.install", payload: { agent: "claude-code" } });
-    await waitFor(() => b.overviewAgent("claude-code")?.install?.percent === 30, "broker B's overview showing A's progress");
-    const shown = b.overviewAgent("claude-code")!;
+    const second = b.run({ type: "ui.conversation.install", payload: { agent: "usher" } });
+    await waitFor(() => b.overviewAgent("usher")?.install?.percent === 30, "broker B's overview showing A's progress");
+    const shown = b.overviewAgent("usher")!;
     expect(shown).toMatchObject({ installing: "downloading", install: { phase: "downloading", percent: 30, etaSeconds: 40, browserId: BROWSER_A } });
     expect(shown.install).not.toHaveProperty("pid");
     expect(conversationOverviewFrameSchema.safeParse(b.sent.filter((frame) => frame.type === "conversation-overview").at(-1)).success).toBe(true);
@@ -255,7 +253,7 @@ describe("024 T758 progress in install-state.json", () => {
     finish();
     expect(await first).toMatchObject({ ok: true });
     expect(await second).toMatchObject({ ok: true });
-    expect(a.installs).toEqual(["claude-code"]);
+    expect(a.installs).toEqual(["usher"]);
     expect(b.installs).toEqual([]);
   });
 
@@ -267,8 +265,8 @@ describe("024 T758 progress in install-state.json", () => {
         return { ok: true, directory: "x" };
       },
     });
-    expect(await run({ type: "ui.conversation.install", payload: { agent: "claude-code" } })).toMatchObject({ ok: true });
-    expect(await readInstallState(data, "claude-code")).toMatchObject({ phase: "done" });
+    expect(await run({ type: "ui.conversation.install", payload: { agent: "usher" } })).toMatchObject({ ok: true });
+    expect(await readInstallState(data, "usher")).toMatchObject({ phase: "done" });
     expect(await run({ type: "ui.conversation.check-agents", payload: {} })).toMatchObject({ ok: true });
     expect(await pool.views()).toEqual([]);
   });
@@ -322,24 +320,24 @@ describe("024 T760 cancel (R-377)", () => {
   it.runIf(process.platform === "win32")("ends npm's process tree, removes its .install-* folder and the lock within 5 s; the agent needs a download again", async () => {
     const { ports, pids } = await slowNpm();
     const { run, overviewAgent, handler } = handlerFor({ install: (agent, onProgress, control) => installAgent(agent, ports, onProgress, control) });
-    const download = run({ type: "ui.conversation.install", payload: { agent: "claude-code" } });
+    const download = run({ type: "ui.conversation.install", payload: { agent: "usher" } });
     await waitFor(async () => (await readPids(pids)).length >= 2, "npm and its child");
     spawned.push(...(await readPids(pids)));
-    await waitFor(async () => (await readInstallState(data, "claude-code"))?.phase === "downloading", "the download under way", 15_000);
+    await waitFor(async () => (await readInstallState(data, "usher"))?.phase === "downloading", "the download under way", 15_000);
 
     const started = Date.now();
-    expect(await run({ type: "ui.conversation.install-cancel", payload: { agent: "claude-code" } })).toMatchObject({ ok: true });
+    expect(await run({ type: "ui.conversation.install-cancel", payload: { agent: "usher" } })).toMatchObject({ ok: true });
     expect(Date.now() - started).toBeLessThanOrEqual(5_000);
 
     for (const pid of await readPids(pids)) expect(isAlive(pid), `pid ${pid}`).toBe(false);
-    const left = await readdir(join(data, "agents", "claude-code"));
+    const left = await readdir(join(data, "agents", "usher"));
     expect(left.filter((name) => name.startsWith(".install-"))).toEqual([]);
     expect(left).not.toContain("install.lock");
-    expect(await readInstallState(data, "claude-code")).toMatchObject({ phase: "cancelled", endedAt: expect.any(String) });
+    expect(await readInstallState(data, "usher")).toMatchObject({ phase: "cancelled", endedAt: expect.any(String) });
     expect(await download).toMatchObject({ ok: false, error: { code: "install-failed" } });
     await handler.sendOverview();
-    expect(overviewAgent("claude-code")).toMatchObject({ availability: "needs-install", install: { phase: "cancelled" } });
-    expect(overviewAgent("claude-code")).not.toHaveProperty("installing");
+    expect(overviewAgent("usher")).toMatchObject({ availability: "needs-install", install: { phase: "cancelled" } });
+    expect(overviewAgent("usher")).not.toHaveProperty("installing");
   }, 30_000);
 
   it.runIf(process.platform === "win32")("cancel with nothing running is ok and changes nothing", async () => {
@@ -356,7 +354,7 @@ describe("024 T760 cancel (R-377)", () => {
     });
     const before = await readFile(installStatePath(data, "hermes"), "utf8");
     expect(await run({ type: "ui.conversation.install-cancel", payload: { agent: "hermes" } })).toMatchObject({ ok: true });
-    expect(await run({ type: "ui.conversation.install-cancel", payload: { agent: "claude-code" } })).toMatchObject({ ok: true });
+    expect(await run({ type: "ui.conversation.install-cancel", payload: { agent: "usher" } })).toMatchObject({ ok: true });
     expect(await readFile(installStatePath(data, "hermes"), "utf8")).toBe(before);
     expect(await readdir(join(data, "agents"))).toEqual(["hermes"]);
   });
@@ -446,8 +444,8 @@ describe("C5 a timed-out command answers even when a grandchild keeps the pipes"
 describe("024 T762 interrupted (R-378)", () => {
   it.runIf(process.platform === "win32")("a state left running by a dead broker becomes interrupted at start, stays so until the next attempt, and its tree is still listed for removal", async () => {
     const gone = await deadPid();
-    const agentDir = join(data, "agents", "claude-code");
-    await writeInstallState(data, "claude-code", {
+    const agentDir = join(data, "agents", "usher");
+    await writeInstallState(data, "usher", {
       phase: "downloading",
       percent: 40,
       etaSeconds: 300,
@@ -455,26 +453,26 @@ describe("024 T762 interrupted (R-378)", () => {
       browserId: BROWSER_A,
       pid: gone,
     });
-    await writeFile(installLockPath(data, "claude-code"), JSON.stringify({ pid: gone, browserId: BROWSER_A }), "utf8");
+    await writeFile(installLockPath(data, "usher"), JSON.stringify({ pid: gone, browserId: BROWSER_A }), "utf8");
     await mkdir(join(agentDir, `.install-${gone}-abc123`, "node_modules"), { recursive: true });
 
     const first = await prepareAgentsAtStart(data);
-    expect(first.interrupted).toEqual(["claude-code"]);
+    expect(first.interrupted).toEqual(["usher"]);
     // #96 item 10: listed at start, removed by the broker after its first relay attach.
     expect(first.pending).toEqual([join(agentDir, `.install-${gone}-abc123`)]);
-    const interrupted = await readInstallState(data, "claude-code");
+    const interrupted = await readInstallState(data, "usher");
     expect(interrupted).toMatchObject({ phase: "interrupted", percent: 40, etaSeconds: null, endedAt: expect.any(String) });
 
     // Another start leaves it as it is.
     expect((await prepareAgentsAtStart(data)).interrupted).toEqual([]);
-    expect(await readInstallState(data, "claude-code")).toEqual(interrupted);
+    expect(await readInstallState(data, "usher")).toEqual(interrupted);
     const { handler, overviewAgent } = handlerFor();
     await handler.sendOverview();
-    expect(overviewAgent("claude-code")).toMatchObject({ install: { phase: "interrupted" } });
+    expect(overviewAgent("usher")).toMatchObject({ install: { phase: "interrupted" } });
 
     // The next attempt overwrites it (the dead broker's stale lock does not hold it off).
     const { run } = handlerFor();
-    expect(await run({ type: "ui.conversation.install", payload: { agent: "claude-code" } })).toMatchObject({ ok: true });
-    expect(await readInstallState(data, "claude-code")).toMatchObject({ phase: "done", pid: process.pid });
+    expect(await run({ type: "ui.conversation.install", payload: { agent: "usher" } })).toMatchObject({ ok: true });
+    expect(await readInstallState(data, "usher")).toMatchObject({ phase: "done", pid: process.pid });
   });
 });

@@ -10,13 +10,10 @@ import {
   CONVERSATION_AGENTS,
   CONVERSATION_CONSENT_STATES,
   CONVERSATION_UNAVAILABLE_REASONS,
-  agentChoicesSchema,
   conversationAgentAvailabilitySchema,
   conversationAgentSchema,
-  conversationCheckAgentsCommandSchema,
   conversationDiagnosticsFrameSchema,
   conversationIdSchema,
-  conversationInstallCancelCommandSchema,
   conversationPanelDiagnosticsMessageSchema,
   conversationTestCommandSchema,
   conversationInstallSkillCommandSchema,
@@ -37,9 +34,6 @@ import {
 
 /** R-373: the settings page's port; a page in a tab never connects as the panel. */
 export const AGENT_SETTINGS_PORT_NAME = "hallpass-settings";
-
-export { agentChoicesSchema };
-export type { AgentChoices } from "./conversation.js";
 
 /** R-382 / D-024-20 (data-model "AgentAppearance"): one appearance for the side panel and the page. */
 export const AGENT_APPEARANCE_THEMES = ["system", "light", "dark"] as const;
@@ -63,15 +57,6 @@ function panelMember<T extends PanelMember["shape"]["type"]["value"]>(type: T): 
   return member as PanelMemberOf<T>;
 }
 
-/** frames.md `ui.settings.choices-set`: switch agents on or off and set the default; the worker applies D-024-15. */
-const choicesSetCommandSchema = z.strictObject({
-  type: z.literal("ui.settings.choices-set"),
-  payload: z.strictObject({
-    enabled: z.partialRecord(conversationAgentSchema, z.boolean()).optional(),
-    default: conversationAgentSchema.nullable().optional(),
-  }),
-});
-
 /** frames.md `ui.settings.appearance-set`: the top bar's theme and language (D-024-20). */
 const appearanceSetCommandSchema = z.strictObject({
   type: z.literal("ui.settings.appearance-set"),
@@ -91,7 +76,6 @@ const diagnosticsByAgentCommandSchema = panelMember("ui.conversation.diagnostics
 
 /** frames.md "Settings page -> worker": the closed union; anything else is refused and logged. */
 export const settingsCommandSchema = z.discriminatedUnion("type", [
-  choicesSetCommandSchema.extend({ commandId }),
   appearanceSetCommandSchema.extend({ commandId }),
   panelMember("ui.agent.site-mode").extend({ commandId }),
   panelMember("ui.agent.site-clear").extend({ commandId }),
@@ -102,9 +86,9 @@ export const settingsCommandSchema = z.discriminatedUnion("type", [
   panelMember("ui.agent.upload-root-clear").extend({ commandId }),
   panelMember("ui.agent.browser-rename").extend({ commandId }),
   panelMember("ui.conversation.consent").extend({ commandId }),
-  conversationCheckAgentsCommandSchema.extend({ commandId }),
+  panelMember("ui.conversation.check-agents").extend({ commandId }),
   panelMember("ui.conversation.install").extend({ commandId }),
-  conversationInstallCancelCommandSchema.extend({ commandId }),
+  panelMember("ui.conversation.install-cancel").extend({ commandId }),
   conversationTestCommandSchema.extend({ commandId }),
   // 026 D-026-2: the skill's install or update.
   conversationInstallSkillCommandSchema.extend({ commandId }),
@@ -117,7 +101,7 @@ const panelShape = agentPanelStateSchema.shape;
 /**
  * data-model "Settings projection": the bridge and versions, the browsers, this browser's name, the
  * paired outside agents, sites and transitions, upload folders, the side-panel-agent consent, each
- * agent's readiness and the owner's choices. No prompts, consent cards, session details or
+ * agent's readiness. No prompts, consent cards, session details or
  * conversation contents. The pieces it shares with the panel projection are the panel's own schemas.
  */
 export const settingsStateSchema = z.strictObject({
@@ -143,7 +127,6 @@ export const settingsStateSchema = z.strictObject({
   agents: z.array(conversationAgentAvailabilitySchema).max(CONVERSATION_AGENTS.length),
   /** Why `agents` has nothing to say: the host is too old, or its broker is not there. */
   agentsUnavailable: z.enum(CONVERSATION_UNAVAILABLE_REASONS).optional(),
-  choices: agentChoicesSchema,
   /** 026: the Hallpass skill's state in each folder, from the latest overview; absent before one. */
   skills: z.array(agentSkillStateSchema).max(AGENT_SKILL_LOCATIONS.length).optional(),
 });
@@ -160,13 +143,12 @@ const settingsErrorSchema = z.strictObject({
   detail: z.string().min(1).max(600).optional(),
 });
 
-/** frames.md `worker.settings.result`: one per command; `defaultMovedTo` when D-024-15 moved the default. */
+/** frames.md `worker.settings.result`: one per command. */
 const settingsResultSchema = z
   .strictObject({
     commandId,
     ok: z.boolean(),
     error: settingsErrorSchema.optional(),
-    defaultMovedTo: conversationAgentSchema.nullable().optional(),
   })
   .refine((result) => result.ok === (result.error === undefined), {
     message: "a failure, and only a failure, carries its error",
@@ -175,17 +157,11 @@ const settingsResultSchema = z
 export type SettingsResult = z.infer<typeof settingsResultSchema>;
 
 /** frames.md `worker.settings.toast`: told once to every open settings page (FR-379). */
-export const SETTINGS_TOAST_KINDS = ["install-done", "install-failed", "test-done", "default-moved"] as const;
-const settingsToastSchema = z
-  .strictObject({
-    kind: z.enum(SETTINGS_TOAST_KINDS),
-    /** For `default-moved`, the new default; `null` when no agent could take it. */
-    agent: conversationAgentSchema.nullable(),
-  })
-  .refine((toast) => toast.agent !== null || toast.kind === "default-moved", {
-    message: "only a moved default may name no agent",
-    path: ["agent"],
-  });
+export const SETTINGS_TOAST_KINDS = ["install-done", "install-failed", "test-done"] as const;
+const settingsToastSchema = z.strictObject({
+  kind: z.enum(SETTINGS_TOAST_KINDS),
+  agent: conversationAgentSchema,
+});
 export type SettingsToast = z.infer<typeof settingsToastSchema>;
 
 /**

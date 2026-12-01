@@ -17,7 +17,7 @@ import { poolHarness } from "./conversation-harness.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
-const RETIRED: readonly ConversationAgent[] = ["codex", "deepseek"];
+const RETIRED: readonly ConversationAgent[] = ["codex", "deepseek", "claude-code", "hermes"];
 const entry = (agent: ConversationAgent, conversationId: string): ConversationEntry => ({
   conversationId,
   agent,
@@ -51,10 +51,9 @@ async function countingHarness(entries: ConversationEntry[]) {
 }
 
 describe("retired agents (R-554)", () => {
-  it("Codex and DeepSeek are retired; Claude Code and Hermes are not", () => {
+  it("Codex and DeepSeek are retired, and 044 Claude Code and Hermes; Usher is not", () => {
     expect(RETIRED.every(isRetired)).toBe(true);
-    expect(isRetired("claude-code")).toBe(false);
-    expect(isRetired("hermes")).toBe(false);
+    expect(isRetired("usher")).toBe(false);
   });
 
   for (const agent of RETIRED) {
@@ -102,7 +101,7 @@ describe("retired agents (R-554)", () => {
     });
   }
 
-  it("through the command handler, open answers with an empty page (no stored messages), and install is refused", async () => {
+  it("through the command handler, open is refused with no page after it, and install is refused", async () => {
     const id = "conv-codex-000000000002";
     const { harness, spawned } = await countingHarness([entry("codex", id)]);
     h = harness;
@@ -137,10 +136,9 @@ describe("retired agents (R-554)", () => {
     };
 
     expect(await run({ type: "ui.conversation.open", payload: { conversationId: id } })).toMatchObject({ ok: false, error: { code: "agent-retired" } });
-    // Hallpass keeps no transcript (owner ruling A): the page that follows carries nothing to show.
-    await vi.waitFor(() => expect(frames.some((frame) => frame.type === "conversation-page" && frame.conversationId === id)).toBe(true));
-    const page = frames.find((frame) => frame.type === "conversation-page" && frame.conversationId === id) as { events: unknown[] };
-    expect(page.events).toEqual([]);
+    // 044 review: there is no retired view any more (the worker switches back on the refusal), so no
+    // page follows - it carried nothing anyway, Hallpass keeping no transcript (owner ruling A).
+    expect(frames.some((frame) => frame.type === "conversation-page" && frame.conversationId === id)).toBe(false);
     expect(await run({ type: "ui.conversation.install", payload: { agent: "codex" } })).toMatchObject({ ok: false, error: { code: "agent-retired" } });
     expect(installs).toEqual([]);
     expect(spawned).toEqual([]);

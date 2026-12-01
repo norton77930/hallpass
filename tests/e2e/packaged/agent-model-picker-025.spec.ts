@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { BrowserContext, Page } from "@playwright/test";
 import { hostDataDirectory } from "@hallpass/agent-host";
-import { agentNameOf } from "../../../apps/extension/src/agent-entries.js";
 import { lookup, type AppLocale } from "../../../apps/extension/src/locales/catalog.js";
 import { copyFor, localeFromEnv, openSidePanel, waitForAgentPanel, type SidePanelDriver } from "../fixtures/side-panel-driver.js";
 import { expect, test, type PackagedWorker } from "../fixtures/packaged-extension.js";
@@ -19,10 +18,10 @@ import { expect, test, type PackagedWorker } from "../fixtures/packaged-extensio
  * runner share, or off the fake agent's request log. Nothing private is imported.
  *
  * The broker side runs the fake ACP agent (`tests/harness/fake-acp-agent.ts`): under `HALLPASS_TEST_MODE=1`
- * the browser's relay starts the broker with `HALLPASS_BROKER_TEST_AGENT` (a JSON argv) for every agent.
- * Pointing that argv at `tests/harness/fake-acp-agent-switch.ts` with `FAKE_ACP_SWITCH_FILE` lets this
+ * the browser's relay starts the broker with `HALLPASS_BROKER_TEST_AGENT` (a JSON argv), which the broker
+ * answers as Usher (044 R-590). Pointing that argv at `tests/harness/fake-acp-agent-switch.ts` with `FAKE_ACP_SWITCH_FILE` lets this
  * runner choose the fake's knobs - `FAKE_ACP_MODELS` (the shape of what it reports about its models),
- * `FAKE_ACP_SCENARIO` (which agent it stands in for), `FAKE_ACP_MODELS_ERROR` - for each launch;
+ * `FAKE_ACP_MODELS_ERROR` - for each launch;
  * `FAKE_ACP_REQUEST_LOG` names the file it appends one `{ method, params }` line to per request, in the
  * order received (what "every set before the first prompt" is read from) and `FAKE_ACP_STORE` keeps its
  * sessions across launches (a continued conversation). All of these reach the broker only through the
@@ -55,12 +54,9 @@ const execFileAsync = promisify(execFile);
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const js = (value: unknown): string => JSON.stringify(value);
 
-const AGENT_CHIP = ".agent-conversation-chips button.agent-conversation-chip[aria-haspopup=menu]";
 const MODEL_CHIP = 'button[data-chip="model"]';
 const MODEL_POPUP = "div.agent-conversation-model";
 const FIRST_MESSAGE = "opening";
-const CLAUDE = agentNameOf("claude-code", locale);
-const HERMES = agentNameOf("hermes", locale);
 /** The fake's invented names (`FAKE_ACP_MODELS=config`): what the agent calls its models and efforts. */
 const NAMES = { alpha: "Model Alpha", beta: "Model Beta", gamma: "Model Gamma", high: "High", medium: "Medium", low: "Low" } as const;
 
@@ -78,7 +74,6 @@ if (attach) mkdirSync(SHOTS, { recursive: true });
 
 type Fixtures = { extensionContext: BrowserContext; extensionId: string; extensionWorker: PackagedWorker };
 type Shape = "none" | "config" | "config-no-effort" | "models" | "refuse" | "effort-moves";
-type Scenario = "claude" | "hermes";
 
 test.afterEach(async () => {
   if (!broker) return;
@@ -132,9 +127,9 @@ test.describe("025 model picker (quickstart L1-L10)", () => {
     test.setTimeout(240_000);
     await resetHost({ shape: "config" });
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, { agent: CLAUDE });
+    await startConversation(panel);
     await newConversation(panel);
-    await pickAgent(panel, CLAUDE);
+    await waitForNewConversation(panel);
     await resetRequests();
 
     // SC-178: after opening the chip, the model and the effort are two presses more.
@@ -173,9 +168,9 @@ test.describe("025 model picker (quickstart L1-L10)", () => {
     test.setTimeout(300_000);
     await resetHost({ shape: "config" });
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, { agent: CLAUDE });
+    await startConversation(panel);
     await newConversation(panel);
-    await pickAgent(panel, CLAUDE);
+    await waitForNewConversation(panel);
     await clickChip(panel);
     await chooseRadio(panel, "model", "model-beta");
     await chooseRadio(panel, "effort", "high");
@@ -184,7 +179,7 @@ test.describe("025 model picker (quickstart L1-L10)", () => {
     await waitComposerReady(panel);
 
     await newConversation(panel);
-    await pickAgent(panel, CLAUDE);
+    await waitForNewConversation(panel);
     await expect.poll(async () => (await modelChip(panel))?.text, { timeout: 15_000 }).toBe(chipWords(NAMES.beta, NAMES.high));
     await clickChip(panel);
     const open = (await popup(panel))!;
@@ -210,7 +205,7 @@ test.describe("025 model picker (quickstart L1-L10)", () => {
     test.setTimeout(240_000);
     await resetHost({ shape: "config" });
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, { agent: CLAUDE });
+    await startConversation(panel);
     expect((await modelChip(panel))!.text).toBe(ui("conversation.model.default"));
     expect(await changeLines(panel)).toEqual([]);
     await resetRequests();
@@ -232,7 +227,7 @@ test.describe("025 model picker (quickstart L1-L10)", () => {
     test.setTimeout(240_000);
     await resetHost({ shape: "effort-moves" });
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, { agent: CLAUDE });
+    await startConversation(panel);
 
     await clickChip(panel);
     await chooseRadio(panel, "effort", "high");
@@ -257,7 +252,7 @@ test.describe("025 model picker (quickstart L1-L10)", () => {
     const AGENT_TEXT = "The requested model is not available right now.";
     await resetHost({ shape: "refuse", error: AGENT_TEXT });
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, { agent: CLAUDE });
+    await startConversation(panel);
     await resetRequests();
     const before = (await modelChip(panel))!.text;
 
@@ -284,7 +279,7 @@ test.describe("025 model picker (quickstart L1-L10)", () => {
     test.setTimeout(240_000);
     await resetHost({ shape: "config" });
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, { agent: CLAUDE });
+    await startConversation(panel);
     await clickChip(panel);
     await chooseRadio(panel, "model", "model-beta");
     await chooseRadio(panel, "effort", "high");
@@ -337,20 +332,20 @@ test.describe("025 model picker (quickstart L1-L10)", () => {
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
     // Nothing is known yet: the new conversation's chip says Default.
     await expect.poll(() => modelChip(panel), { timeout: 30_000 }).not.toBeNull();
-    await startConversation(panel, { agent: CLAUDE });
+    await startConversation(panel);
     expect(await modelChip(panel), "no chip in the conversation").toBeNull();
     await newConversation(panel);
-    await pickAgent(panel, CLAUDE);
+    await waitForNewConversation(panel);
     await expect.poll(() => modelChip(panel), { timeout: 15_000 }).toBeNull();
     expect(await panel.evaluatePanel(`document.querySelector(${js(MODEL_POPUP)}) === null`)).toBe(true);
   });
 
   /* visual state 3 */
-  test("a3: a running Claude Code conversation (config shape) shows 'model · effort' on its chip", async ({ extensionContext, extensionId, extensionWorker }) => {
+  test("a3: a running conversation (config shape) shows 'model · effort' on its chip", async ({ extensionContext, extensionId, extensionWorker }) => {
     test.setTimeout(240_000);
     await resetHost({ shape: "config" });
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, { agent: CLAUDE });
+    await startConversation(panel);
     await clickChip(panel);
     await chooseRadio(panel, "model", "model-beta");
     await chooseRadio(panel, "effort", "high");
@@ -361,13 +356,13 @@ test.describe("025 model picker (quickstart L1-L10)", () => {
   });
 
   /* visual state 5 */
-  test("a5: Hermes (the models shape) offers its list and no effort", async ({ extensionContext, extensionId, extensionWorker }) => {
+  test("a5: an agent reporting the models shape offers its list and no effort", async ({ extensionContext, extensionId, extensionWorker }) => {
     test.setTimeout(240_000);
-    await resetHost({ shape: "models", scenario: "hermes" });
+    await resetHost({ shape: "models" });
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, { agent: HERMES });
+    await startConversation(panel);
     await newConversation(panel);
-    await pickAgent(panel, HERMES);
+    await waitForNewConversation(panel);
     await expect.poll(() => modelChip(panel), { timeout: 15_000 }).not.toBeNull();
     await clickChip(panel);
     const open = (await popup(panel))!;
@@ -397,9 +392,9 @@ test.describe("025 model picker (quickstart L1-L10)", () => {
     test.setTimeout(300_000);
     await resetHost({ shape: "config" });
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, { agent: CLAUDE });
+    await startConversation(panel);
     await newConversation(panel);
-    await pickAgent(panel, CLAUDE);
+    await waitForNewConversation(panel);
     await keyboardReady(panel);
     try {
       // The chip, the two groups and Escape, with the keys only.
@@ -496,7 +491,7 @@ test.describe("025 model picker - idle stop (quickstart L8, visual state 6)", ()
     test.setTimeout(180_000);
     await resetHost({ shape: "config" });
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
-    await startConversation(panel, { agent: CLAUDE });
+    await startConversation(panel);
     await clickChip(panel);
     await chooseRadio(panel, "model", "model-beta");
     await chooseRadio(panel, "effort", "high");
@@ -536,11 +531,11 @@ test.describe("025 model picker - idle stop (quickstart L8, visual state 6)", ()
     const panel = await conversationPanel({ extensionContext, extensionId, extensionWorker });
     // A first conversation, so the host holds the agent's offer; then the owner's last choice is made one
     // the agent no longer lists (the file is the host's; it reads it at every start).
-    await startConversation(panel, { agent: CLAUDE });
+    await startConversation(panel);
     const retired = "Model Zeta";
-    await rememberChoice("claude-code", retired);
+    await rememberChoice("usher", retired);
     await newConversation(panel);
-    await pickAgent(panel, CLAUDE);
+    await waitForNewConversation(panel);
     await sendFirstMessage(panel, FIRST_MESSAGE);
     await expect.poll(() => notices(panel, "model-unavailable"), { timeout: 60_000 }).toHaveLength(1);
     expect((await notices(panel, "model-unavailable"))[0]).toContain(retired);
@@ -580,13 +575,12 @@ function chipWords(model: string, effort?: string): string {
  * What a test starts from: the fake's knobs for the launches that follow, an empty request log, and none of
  * the host's files an earlier test left (the model store included).
  */
-async function resetHost(knobs: { shape: Shape; scenario?: Scenario; error?: string }): Promise<void> {
+async function resetHost(knobs: { shape: Shape; error?: string }): Promise<void> {
   await clearHostFiles();
   await writeFile(
     SWITCH_FILE!,
     JSON.stringify({
       FAKE_ACP_MODELS: knobs.shape,
-      FAKE_ACP_SCENARIO: knobs.scenario ?? "claude",
       ...(knobs.error === undefined ? {} : { FAKE_ACP_MODELS_ERROR: knobs.error }),
     }),
     "utf8",
@@ -866,29 +860,15 @@ async function sendFirstMessage(panel: SidePanelDriver, text: string): Promise<v
     .toBe("");
 }
 
-async function waitForPicker(panel: SidePanelDriver): Promise<void> {
-  await expect
-    .poll(() => panel.evaluatePanel(`(()=>{const c=document.querySelector(${js(AGENT_CHIP)});return !!c&&!c.disabled})()`), { timeout: 30_000 })
-    .toBe(true);
-}
-
-/** Chooses the agent in the agent chip's menu, once the worker has reported it. */
-async function pickAgent(panel: SidePanelDriver, name: string): Promise<void> {
-  await waitForPicker(panel);
-  await panel.evaluatePanel(`(()=>{const c=document.querySelector(${js(AGENT_CHIP)});if(c&&c.getAttribute('aria-expanded')!=='true')c.click();return true})()`, true);
+/** 044 D-044-7: there is no agent chip - the new conversation is ready once its box takes words and no first-open card is up. */
+async function waitForNewConversation(panel: SidePanelDriver): Promise<void> {
   await expect
     .poll(
       () =>
         panel.evaluatePanel(
-          `(()=>{const b=[...document.querySelectorAll('.agent-conversation-menu-item[role=menuitemradio]')].find((x)=>!x.disabled&&x.querySelector('.agent-conversation-agent-name')?.textContent===${js(name)});if(!b)return false;b.click();return true})()`,
-          true,
+          "(()=>{const e=document.querySelector('.agent-conversation-composer textarea');return !!e&&!e.disabled&&document.querySelector('[data-usher-card]')===null})()",
         ),
       { timeout: 30_000 },
-    )
-    .toBe(true);
-  await expect
-    .poll(() =>
-      panel.evaluatePanel(`(()=>{const c=document.querySelector(${js(AGENT_CHIP)});return !!c&&c.getAttribute('aria-expanded')==='false'&&(c.textContent??'').trim()===${js(name)}})()`),
     )
     .toBe(true);
 }
@@ -903,9 +883,9 @@ async function openConversationId(panel: SidePanelDriver): Promise<string | null
  * Consent given on the first-use card, then a scratch conversation with the agent, open and idle after its
  * first turn. Under a shape that reports models the host must have remembered the agent's offer by then.
  */
-async function startConversation(panel: SidePanelDriver, input: { agent: string }): Promise<string> {
+async function startConversation(panel: SidePanelDriver): Promise<string> {
   const previous = await openConversationId(panel);
-  await pickAgent(panel, input.agent);
+  await waitForNewConversation(panel);
   await sendFirstMessage(panel, FIRST_MESSAGE);
   await expect
     .poll(async () => {
@@ -917,18 +897,17 @@ async function startConversation(panel: SidePanelDriver, input: { agent: string 
   await waitComposerReady(panel);
   const shape = JSON.parse(await readFile(SWITCH_FILE!, "utf8")) as { FAKE_ACP_MODELS?: string };
   if (shape.FAKE_ACP_MODELS !== "none") {
-    const agent = input.agent === HERMES ? "hermes" : "claude-code";
-    await expectOfferRemembered(agent);
+    await expectOfferRemembered("usher");
     await expect.poll(() => modelChip(panel), { timeout: 20_000, message: "the running conversation shows its model chip" }).not.toBeNull();
   }
   return (await openConversationId(panel))!;
 }
 
-/** "New conversation" over the open one: the empty box, the model chip of the agent on the agent chip. */
+/** "New conversation" over the open one: the empty box, the model chip of the agent (Usher). */
 async function newConversation(panel: SidePanelDriver): Promise<void> {
   await panel.clickButton(ui("conversation.new"));
   await expect.poll(() => openConversationId(panel), { timeout: 15_000 }).toBeNull();
-  await waitForPicker(panel);
+  await waitForNewConversation(panel);
 }
 
 /* ---- the keyboard ---------------------------------------------------------------------------- */

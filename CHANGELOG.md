@@ -5,6 +5,23 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.29.0 — 2026-12-02
+
+- **The side panel runs Usher alone.** Claude Code and Hermes are no longer offered in the side panel
+  or on the settings page, and the agent chip and menu are gone. To use Claude Code, Codex or another
+  coding agent with this browser, connect it over MCP as before: the same browser tools, site rules
+  and consent cards; pair it under Sites & permissions.
+- **Earlier side-panel conversations with Claude Code, Hermes, Codex or DeepSeek are removed** when the
+  new version first starts. Usher conversations are kept and can be continued. Hallpass's own
+  downloads and settings files for Claude Code and Hermes are removed too; the agents' own sign-in,
+  settings and terminal sessions are not touched.
+- **First open is one card.** When Usher is not downloaded or has no model sign-in yet, one card takes
+  the place of the welcome and walks you through it: download and install from the card, then sign
+  in (a terminal command or an API-key environment variable), then Check again. It no longer overlaps
+  the suggestions or gets cut off in a short panel (#97).
+- **Upgrading:** reinstall the host and reload the extension as usual; the side panel needs a host of
+  the same version.
+
 ## 0.28.7 — 2026-12-01
 
 - **The setup card appears sooner.** When no agent is ready on first open, the side panel now

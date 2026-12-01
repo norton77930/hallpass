@@ -58,7 +58,7 @@ describe("T610 a conversation chosen from the list is shown at once", () => {
     await settle();
 
     expect(title()).toBe("Explain the relay handshake");
-    expect(screen.getByText(ui("conversation.state.startingTimed").replace("{agent}", "Claude Code"))).toBeTruthy();
+    expect(screen.getByText(ui("conversation.state.startingTimed").replace("{agent}", "Usher"))).toBeTruthy();
     expect(notices()).toEqual([]);
   });
 
@@ -69,7 +69,7 @@ describe("T610 a conversation chosen from the list is shown at once", () => {
     act(() => {
       port.emit({
         type: "conversation-result",
-        payload: { commandId: open, ok: false, error: { code: "cannot-resume", detail: "Claude Code no longer has this conversation." } },
+        payload: { commandId: open, ok: false, error: { code: "cannot-resume", detail: "Usher no longer has this conversation." } },
       });
     });
     await settle();

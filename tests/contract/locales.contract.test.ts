@@ -267,12 +267,11 @@ describe("T013 locales contract", () => {
       "agent.session.sitesTitle",
       "agent.session.manageSiteLabel",
       "agent.status.settings",
-      "conversation.agentMenu.notReady",
-      "conversation.agentMenu.notReady.download",
-      "conversation.agentMenu.notReady.downloading",
-      "conversation.agentMenu.notReady.missing",
-      "conversation.agentMenu.notReady.version",
-      "conversation.agentMenu.openSettings",
+      // 044: the first-open card's keys replace the picker's reason lines.
+      "conversation.usher.title",
+      "conversation.usher.allowDownload",
+      "conversation.usher.checkAgain",
+      "conversation.mcpRoute.link",
     ];
     for (const key of wanted) {
       expect(keys.AGENT_PANEL_KEYS, key).toContain(key);

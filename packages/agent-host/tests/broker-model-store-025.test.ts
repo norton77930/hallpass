@@ -60,22 +60,22 @@ describe("T803 agent-models.json", () => {
   it("starts empty with no file, and writes the offer with when it was seen", async () => {
     const store = fileModelStore({ path, now: () => NOW });
     expect(await store.read()).toEqual({});
-    await store.recordOffer("claude-code", CONFIG_OFFER, AT);
-    expect(await onDisk()).toEqual({ version: 1, agents: { "claude-code": { offer: CONFIG_OFFER, seenAt: AT } } });
-    expect(await store.read()).toEqual({ "claude-code": { offer: CONFIG_OFFER, seenAt: AT } });
+    await store.recordOffer("usher", CONFIG_OFFER, AT);
+    expect(await onDisk()).toEqual({ version: 1, agents: { "usher": { offer: CONFIG_OFFER, seenAt: AT } } });
+    expect(await store.read()).toEqual({ "usher": { offer: CONFIG_OFFER, seenAt: AT } });
     // temp + rename: nothing else is left in the folder.
     expect(await readdir(join(dir, "data"))).toEqual(["agent-models.json"]);
   });
 
   it("writes a choice beside the offer and keeps it when the offer is replaced", async () => {
     const store = fileModelStore({ path, now: () => NOW });
-    await store.recordOffer("claude-code", CONFIG_OFFER, AT);
-    await store.recordChoice("claude-code", { model: "model-alpha", effort: "high" });
+    await store.recordOffer("usher", CONFIG_OFFER, AT);
+    await store.recordChoice("usher", { model: "model-alpha", effort: "high" });
     const later = new Date(NOW + 60_000).toISOString();
     const { defaultModel: _default, ...rest } = CONFIG_OFFER;
     const replaced: ConversationModelOffer = { ...rest, models: [CONFIG_OFFER.models[1]!] };
-    await store.recordOffer("claude-code", replaced, later);
-    expect((await store.read())["claude-code"]).toEqual({ offer: replaced, seenAt: later, choice: { model: "model-alpha", effort: "high" } });
+    await store.recordOffer("usher", replaced, later);
+    expect((await store.read())["usher"]).toEqual({ offer: replaced, seenAt: later, choice: { model: "model-alpha", effort: "high" } });
   });
 
   it("keeps no choice for an agent it has no offer of", async () => {
@@ -87,19 +87,19 @@ describe("T803 agent-models.json", () => {
   it("re-reads the file before every write, so another broker's agents stay", async () => {
     const first = fileModelStore({ path, now: () => NOW });
     const second = fileModelStore({ path, now: () => NOW });
-    await first.recordOffer("claude-code", CONFIG_OFFER, AT);
+    await first.recordOffer("usher", CONFIG_OFFER, AT);
     await second.recordOffer("hermes", LIST_OFFER, AT);
-    await first.recordChoice("claude-code", { model: "model-alpha" });
-    expect(Object.keys((await onDisk()).agents).sort()).toEqual(["claude-code", "hermes"]);
+    await first.recordChoice("usher", { model: "model-alpha" });
+    expect(Object.keys((await onDisk()).agents).sort()).toEqual(["hermes", "usher"]);
     expect(await second.read()).toEqual({
-      "claude-code": { offer: CONFIG_OFFER, seenAt: AT, choice: { model: "model-alpha" } },
+      "usher": { offer: CONFIG_OFFER, seenAt: AT, choice: { model: "model-alpha" } },
       hermes: { offer: LIST_OFFER, seenAt: AT },
     });
   });
 
   it("keeps an unreadable file aside as .bad-<time>, logs it, and starts empty", async () => {
     await mkdir(join(dir, "data"), { recursive: true });
-    await writeFile(path, JSON.stringify({ version: 1, agents: { "claude-code": { offer: CONFIG_OFFER, seenAt: AT, extra: true } } }));
+    await writeFile(path, JSON.stringify({ version: 1, agents: { "usher": { offer: CONFIG_OFFER, seenAt: AT, extra: true } } }));
     const logs: string[] = [];
     const store = fileModelStore({ path, now: () => NOW, log: (code, detail) => logs.push(`${code} ${detail ?? ""}`) });
     expect(await store.read()).toEqual({});
@@ -135,12 +135,12 @@ describe("T819 what the pool writes to agent-models.json", () => {
     const env: Record<string, string> = { FAKE_ACP_MODELS: "config" };
     const harness = await poolHarness({ env, models: fileModelStore({ path }) });
     harnesses.push(harness);
-    await start(harness, "claude-code", { model: "model-beta" });
-    expect((await onDisk()).agents["claude-code"]).toMatchObject({ offer: { source: "config" }, choice: { model: "model-beta", effort: "default" } });
+    await start(harness, "usher", { model: "model-beta" });
+    expect((await onDisk()).agents["usher"]).toMatchObject({ offer: { source: "config" }, choice: { model: "model-beta", effort: "default" } });
 
     env.FAKE_ACP_MODELS = "config-no-effort";
-    await start(harness, "claude-code");
-    const stored = (await onDisk()).agents["claude-code"] as { offer: ConversationModelOffer; choice?: unknown };
+    await start(harness, "usher");
+    const stored = (await onDisk()).agents["usher"] as { offer: ConversationModelOffer; choice?: unknown };
     expect(stored.offer.models.map((entry) => entry.name)).toEqual(["Model One", "Model Two", "Model Three"]);
     expect(stored.offer.efforts).toEqual([]);
     expect(stored.choice).toEqual({ model: JSON.stringify(["acme", "model-one"]) });
@@ -149,8 +149,8 @@ describe("T819 what the pool writes to agent-models.json", () => {
   it("an agent that reports none is recorded with an empty offer (no chip)", { timeout: 60_000 }, async () => {
     const harness = await poolHarness({ env: { FAKE_ACP_MODELS: "none" }, models: fileModelStore({ path }) });
     harnesses.push(harness);
-    await start(harness, "claude-code", { model: "model-alpha" });
-    expect((await onDisk()).agents).toEqual({ "claude-code": { offer: { source: "models", models: [], efforts: [] }, seenAt: expect.any(String) } });
+    await start(harness, "usher", { model: "model-alpha" });
+    expect((await onDisk()).agents).toEqual({ "usher": { offer: { source: "models", models: [], efforts: [] }, seenAt: expect.any(String) } });
   });
 
   it("two brokers on one file keep both agents", { timeout: 60_000 }, async () => {
@@ -158,11 +158,13 @@ describe("T819 what the pool writes to agent-models.json", () => {
     const second = await poolHarness({ env: { FAKE_ACP_MODELS: "models" }, models: fileModelStore({ path }) });
     harnesses.push(first, second);
     // One after the other: each write re-reads the file (R-401); two writes in the same instant are not locked.
-    await start(first, "claude-code", { model: "model-alpha" });
-    await start(second, "hermes", { model: "zenith:model-three" });
+    await start(first, "usher", { model: "model-alpha" });
+    // 044: Usher is the one agent a pool starts; the other broker's agent is a key it keeps (a retired one's stays).
+    await second.models.recordOffer("hermes", { source: "models", models: [{ value: "zenith:model-three", name: "Three" }], efforts: [] }, AT);
+    await second.models.recordChoice("hermes", { model: "zenith:model-three" });
     const agents = (await onDisk()).agents as Record<string, { choice?: unknown }>;
-    expect(Object.keys(agents).sort()).toEqual(["claude-code", "hermes"]);
-    expect(agents["claude-code"]?.choice).toEqual({ model: "model-alpha", effort: "default" });
+    expect(Object.keys(agents).sort()).toEqual(["hermes", "usher"]);
+    expect(agents["usher"]?.choice).toEqual({ model: "model-alpha", effort: "default" });
     expect(agents.hermes?.choice).toEqual({ model: "zenith:model-three" });
   });
 });

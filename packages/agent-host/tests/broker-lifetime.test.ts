@@ -148,7 +148,7 @@ describe.runIf(process.platform === "win32")("T522 broker lifetime", () => {
               type: "conversation-command",
               sessionId: (frame as { sessionId: string }).sessionId,
               commandId: "lifetime-start",
-              command: { type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } },
+              command: { type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } },
             }),
           );
         }

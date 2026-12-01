@@ -5,10 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { BrowserContext, Page, TestInfo } from "@playwright/test";
 import { hostDataDirectory } from "@hallpass/agent-host";
-import { conversationEntrySchema } from "@hallpass/contracts";
-import { agentNameOf } from "../../../apps/extension/src/agent-entries.js";
 import { lookup } from "../../../apps/extension/src/locales/catalog.js";
-import { openSettingsPage, settingsPages } from "../fixtures/settings-page-driver.js";
 import { copyFor, localeFromEnv, openSidePanel, waitForAgentPanel, type SidePanelDriver } from "../fixtures/side-panel-driver.js";
 import { expect, readLiveBrowserRecords, test, type PackagedWorker } from "../fixtures/packaged-extension.js";
 
@@ -19,11 +16,12 @@ import { expect, readLiveBrowserRecords, test, type PackagedWorker } from "../fi
  * 2. a permission request for a tool that is not a browser tool is refused, the row says so, the tool does not run;
  * 3. a click on an `ask` site raises Hallpass's own consent card, exactly one (SC-274, FR-605);
  * 4. two calls on one tab at once both complete, in order, neither answered busy (SC-275, FR-606);
- * 5. a stored Codex conversation is listed with its title and date; opened, it shows no messages and no loading
- *    state, and the composer is replaced by the explanation and the MCP-route link (SC-273, as reworded 2026-11-22).
+ * (044 D-044-3, R-591: gate 5 of 042, the read-only view of a retired agent's stored conversation, went with the
+ * view: the host prunes those conversations at start, so there is nothing to open. Its gate, fake-gate-retired, has
+ * no case here any more; `broker-prune-044.test.ts` and the live upgrade check hold the new behaviour.)
  *
- * The acceptance gates it closes are fake-gate-permission (1, 2), fake-gate-consent-single (3), fake-gate-queue (4)
- * and fake-gate-retired (5) of `.claude/acceptance/042-browser-only-agents.json`.
+ * The acceptance gates it closes are fake-gate-permission (1, 2), fake-gate-consent-single (3) and
+ * fake-gate-queue (4) of `.claude/acceptance/042-browser-only-agents.json`.
  *
  * The fake ACP agent (`tests/harness/fake-acp-agent.ts`) stands in for the owner's agent, set up the way
  * `agent-conversation.spec.ts` sets it up: under `HALLPASS_TEST_MODE=1` the browser's relay starts the broker with
@@ -40,12 +38,10 @@ import { expect, readLiveBrowserRecords, test, type PackagedWorker } from "../fi
 const locale = localeFromEnv();
 const copy = copyFor(locale);
 const ui = (key: string): string => lookup(key, locale);
-const agentName = (agent: string): string => agentNameOf(agent, locale);
 const SITE = "https://localhost:19443";
 const execFileAsync = promisify(execFile);
 const FAKE_LOG = process.env.FAKE_ACP_LOG;
 const FAKE_STORE = process.env.FAKE_ACP_STORE;
-const CLAUDE_CODE = agentName("claude-code");
 
 const configured =
   Boolean(process.env.HALLPASS_CDP_ENDPOINT) &&
@@ -209,69 +205,6 @@ test.describe("042 browser-only panel agents - the fake-agent gate (T1176)", () 
     await shootPanel(panel, testInfo, "fake-gate-queue");
   });
 
-  test("gate 5 (fake-gate-retired): a stored Codex conversation is listed with its title; opened, it shows no messages, no loading state and no composer, only the explanation and the MCP-route link", async ({
-    extensionContext,
-    extensionId,
-    extensionWorker,
-  }, testInfo) => {
-    test.setTimeout(180_000);
-    await resetHostConversationState(extensionWorker);
-
-    // The conversations index the broker reads, as an earlier release left it: one Codex conversation.
-    const codexName = agentName("codex");
-    const lastUsedAt = new Date(Date.now() - 60 * 60_000).toISOString();
-    const entry = conversationEntrySchema.parse({
-      conversationId: "retired-codex-conversation-01",
-      agent: "codex",
-      agentSessionId: "codex-session-from-0-26",
-      title: "Plan the billing refactor",
-      folder: { kind: "scratch" },
-      mode: "strict",
-      createdAt: lastUsedAt,
-      lastUsedAt,
-      resumable: true,
-    });
-    await writeFile(join(hostDataDirectory(), "conversations.json"), JSON.stringify({ version: 1, entries: [entry] }), "utf8");
-    // The settings page's connect asks the broker for a fresh overview, which reads the index again.
-    await (await openSettingsPage({ context: extensionContext, worker: extensionWorker, extensionId, locale, route: "#agents" })).close();
-
-    const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
-    await expect.poll(() => selectedTab(panel), { timeout: 15_000 }).toBe("conversation");
-    await showList(panel);
-    await expect
-      .poll(async () => (await listEntries(panel)).map((item) => item.id), { timeout: 30_000, message: await hostStateForMessage(panel) })
-      .toContain(entry.conversationId);
-    const listed = (await listEntries(panel)).find((item) => item.id === entry.conversationId)!;
-    expect(listed.title).toBe(entry.title);
-    expect(listed.meta, "the agent that ran it is named").toContain(codexName);
-    expect(listed.datetime, "its date is listed").toBe(entry.lastUsedAt);
-    expect(listed.timeText.length, "its date is shown").toBeGreaterThan(0);
-
-    // Open it: the retired view, with nothing to wait for.
-    expect(
-      await panel.evaluatePanel(
-        `(()=>{const b=document.querySelector('.agent-conversation-entries li[data-conversation-id=${JSON.stringify(entry.conversationId)}] button.agent-conversation-entry');if(!b)return false;b.click();return true})()`,
-        true,
-      ),
-    ).toBe(true);
-    await expect.poll(() => openConversationId(panel), { timeout: 15_000 }).toBe(entry.conversationId);
-    const explanation = ui("conversation.retired.body").replace(/\{agent\}/gu, () => codexName);
-    // Read at the first moment the view is there, and again once everything the open sends has arrived.
-    for (const moment of ["when it first shows", "after it settled"]) {
-      if (moment === "after it settled") await sleep(2_500);
-      const view = await retiredView(panel);
-      expect(view.explanation, `the explanation, ${moment}`).toBe(explanation);
-      expect(view.link, `the MCP-route link, ${moment}`).toBe(ui("conversation.mcpRoute.link"));
-      expect(view.messages, `no message, ${moment}`).toBe(0);
-      expect(view.composer, `no composer, ${moment}`).toBe(false);
-      expect(view.loading, `no spinner, loading text or busy state, ${moment}`).toEqual([]);
-    }
-    await shootPanel(panel, testInfo, "fake-gate-retired");
-
-    // The link goes where the explanation says the agent went: the settings page at the outside agents.
-    expect(await panel.clickIfPresent(ui("conversation.mcpRoute.link"))).toBe(true);
-    await expect.poll(() => settingsPages(extensionContext, extensionId).map((page) => new URL(page.url()).hash), { timeout: 15_000 }).toContain("#sites");
-  });
 });
 
 /* ------------------------------------------------------------------------------------------- */
@@ -303,17 +236,6 @@ async function shootPanel(panel: SidePanelDriver, testInfo: TestInfo, gate: stri
   await testInfo.attach(gate, { path: saved, contentType: "image/png" });
   // eslint-disable-next-line no-console -- where the owner finds the picture.
   console.log(`[T1176] ${gate} -> ${saved}`);
-}
-
-/** What the failure message of a missing list entry needs: the index, the brokers, and what the drawer shows. */
-async function hostStateForMessage(panel: SidePanelDriver): Promise<string> {
-  const data = hostDataDirectory();
-  const index = await readFile(join(data, "conversations.json"), "utf8").catch((error: unknown) => String(error));
-  const kept = (await readdir(data).catch(() => [] as string[])).filter((name) => name.startsWith("conversations.json."));
-  const listed = await panel.evaluatePanel(
-    "[...document.querySelectorAll('.agent-conversation-entries li')].map(li=>li.getAttribute('data-conversation-id')+' '+li.textContent).join(' | ')",
-  );
-  return JSON.stringify({ index, keptAside: kept, live: await readLiveBrowserRecords(), listed });
 }
 
 /**
@@ -472,41 +394,18 @@ async function ownerCards(panel: SidePanelDriver): Promise<{ hallpass: number; a
   )) as { hallpass: number; agent: number };
 }
 
-/** 020 FR-313: the agent is chosen on the agent chip under the message box (a menu button). */
-const AGENT_CHIP = ".agent-conversation-chips button.agent-conversation-chip[aria-haspopup=menu]";
 /** The open conversation's first message (020 FR-314: a conversation starts with one). */
 const FIRST_MESSAGE = "opening";
 
-async function waitForPicker(panel: SidePanelDriver): Promise<void> {
-  await expect
-    .poll(() => panel.evaluatePanel(`(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});return !!c&&!c.disabled})()`), { timeout: 30_000 })
-    .toBe(true);
-}
-
-/** Chooses the agent in the agent chip's menu, once the worker has reported it. */
-async function pickAgent(panel: SidePanelDriver, name: string): Promise<void> {
-  await waitForPicker(panel);
-  expect(
-    await panel.evaluatePanel(
-      `(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});if(!c)return false;if(c.getAttribute('aria-expanded')!=='true')c.click();return true})()`,
-      true,
-    ),
-  ).toBe(true);
+/** 044 D-044-7: there is no agent chip - the box takes words once Usher is ready and no first-open card is up. */
+async function waitForNewConversation(panel: SidePanelDriver): Promise<void> {
   await expect
     .poll(
       () =>
         panel.evaluatePanel(
-          `(()=>{const b=[...document.querySelectorAll('.agent-conversation-menu-item[role=menuitemradio]')].find((x)=>!x.disabled&&x.querySelector('.agent-conversation-agent-name')?.textContent===${JSON.stringify(name)});if(!b)return false;b.click();return true})()`,
-          true,
+          "(()=>{const e=document.querySelector('.agent-conversation-composer textarea');return !!e&&!e.disabled&&document.querySelector('[data-usher-card]')===null})()",
         ),
       { timeout: 30_000 },
-    )
-    .toBe(true);
-  await expect
-    .poll(() =>
-      panel.evaluatePanel(
-        `(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});return !!c&&c.getAttribute('aria-expanded')==='false'&&(c.textContent??'').trim()===${JSON.stringify(name)}})()`,
-      ),
     )
     .toBe(true);
 }
@@ -542,10 +441,10 @@ async function waitForOpenConversation(panel: SidePanelDriver): Promise<string> 
   return (await openConversationId(panel))!;
 }
 
-/** Consent given on the first-use card, then a scratch conversation with Claude Code, open and idle after its first turn. */
+/** Consent given on the first-use card, then a scratch conversation with Usher (the fake answers as it), open and idle after its first turn. */
 async function startConversation(panel: SidePanelDriver): Promise<string> {
   await expect.poll(() => selectedTab(panel), { timeout: 15_000 }).toBe("conversation");
-  await pickAgent(panel, CLAUDE_CODE);
+  await waitForNewConversation(panel);
   await fillAndSend(panel, FIRST_MESSAGE);
   await expect.poll(() => setupCard(panel), { timeout: 15_000 }).toBe("first-use");
   await panel.clickButton(ui("conversation.firstUse.allow"));
@@ -606,41 +505,4 @@ async function actionRows(panel: SidePanelDriver): Promise<ActionRow[]> {
       `status:li.getAttribute('data-status'),reason:li.getAttribute('data-reason'),` +
       `reasonWords:li.querySelector('.agent-conversation-action-reason')?.textContent?.trim()??null}))`,
   )) as ActionRow[];
-}
-
-/** 020 FR-321: opens the drawer of conversations (its rows exist only while it is open). */
-async function showList(panel: SidePanelDriver): Promise<void> {
-  const open = () => panel.evaluatePanel("document.querySelector('.agent-conversation-drawer[role=dialog]') !== null");
-  if (!(await open())) await panel.clickButton(ui("conversation.header.list"));
-  await expect.poll(open, { timeout: 10_000 }).toBe(true);
-}
-
-async function listEntries(panel: SidePanelDriver): Promise<Array<{ id: string; title: string; meta: string; datetime: string | null; timeText: string }>> {
-  return (await panel.evaluatePanel(
-    `[...document.querySelectorAll('.agent-conversation-entries li')].map((li)=>({id:li.getAttribute('data-conversation-id'),` +
-      `title:(li.querySelector('.agent-conversation-entry-title')?.textContent??'').trim(),` +
-      `meta:(li.querySelector('.agent-conversation-entry-meta')?.textContent??'').replace(/\\s+/g,' ').trim(),` +
-      `datetime:li.querySelector('time[datetime]')?.getAttribute('datetime')??null,` +
-      `timeText:(li.querySelector('time[datetime]')?.textContent??'').trim()}))`,
-  )) as Array<{ id: string; title: string; meta: string; datetime: string | null; timeText: string }>;
-}
-
-/**
- * The open retired conversation as the owner sees it: the explanation and the link that replace the composer,
- * how many messages there are, and anything that says something is still loading (a spinner, a live or starting
- * line, a state line, a busy region, or the words "Loading").
- */
-async function retiredView(panel: SidePanelDriver): Promise<{ explanation: string | null; link: string | null; messages: number; composer: boolean; loading: string[] }> {
-  return (await panel.evaluatePanel(
-    `(()=>{const root=document.querySelector('section.agent-conversation[data-conversation-id]');` +
-      `const retired=root?.querySelector('section.agent-conversation-ended[data-retired]')??null;` +
-      `const link=[...(retired?.querySelectorAll('button')??[])].find((b)=>(b.textContent??'').trim()===${JSON.stringify(ui("conversation.mcpRoute.link"))});` +
-      `const loading=[];` +
-      `for(const [name,selector] of [['spinner','.agent-conversation-spinner'],['live','.agent-conversation-live'],['starting','.agent-conversation-starting'],` +
-      `['state','.agent-conversation-state:not(.agent-sr-only)'],['busy','[aria-busy=true]']])if(root?.querySelector(selector))loading.push(name);` +
-      `if(/loading|載入中/i.test(root?.textContent??''))loading.push('words');` +
-      `return {explanation:retired?.querySelector('p')?.textContent?.trim()??null,link:link?(link.textContent??'').trim():null,` +
-      `messages:root?.querySelectorAll('.agent-conversation-log > *, .agent-conversation-message, .agent-conversation-actions li').length??-1,` +
-      `composer:!!root?.querySelector('.agent-conversation-composer, textarea'),loading}})()`,
-  )) as { explanation: string | null; link: string | null; messages: number; composer: boolean; loading: string[] };
 }

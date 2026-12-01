@@ -510,11 +510,9 @@ export const messages = {
   "conversation.availability.ready": "Ready",
   "conversation.back": "Back",
   // 021 FR-345, FR-350: the worker's notes beside an agent's state.
-  "conversation.note.git-missing": "Git for Windows was not found. Hermes needs it to run commands in automatic mode.",
   "conversation.note.pre-release": "Pre-release version. Hallpass keeps exactly the version it tested.",
   "conversation.version.unreadable": "{agent} was found, but it did not report a version number.",
   "conversation.firstUse.title": "Set up {agent} for the side panel",
-  // 021 FR-350, FR-355: DeepSeek is fetched by Hallpass itself; Hermes is the owner's own install.
   "conversation.firstUse.settings":
     "The agent runs with your own {agent} sign-in and settings, including your MCP servers, hooks and instruction files.",
   "conversation.firstUse.browser":
@@ -525,7 +523,6 @@ export const messages = {
   "conversation.header.agent": "Agent",
   "conversation.header.folder": "Folder",
   "conversation.folder.scratch": "Scratch folder",
-  // 021 D-021-5, D-021-8: Hermes has no folder boundary for commands; both new agents restart on a mode change.
   // 021 D-021-16: the agent keeps the mode its conversation started with.
   "conversation.messages.label": "Messages",
   "conversation.role.owner": "You",
@@ -566,7 +563,7 @@ export const messages = {
   "conversation.questionEnded.agent-exited": "The agent ended before an answer: {message}",
   "conversation.error.question-invalid": "That answer does not fit the question; check the fields and send it again.",
   // 021 FR-354, R-354: a cold start can take minutes; Cancel ends it and nothing is left running.
-  // 023 D-023-5, R-370: every agent's start says how long the first one can take; DeepSeek keeps its own sentence.
+  // 023 D-023-5, R-370: every agent's start says how long the first one can take.
   "conversation.state.startingTimed": "Starting {agent}… (first start can take 30–60 s)",
   "conversation.state.cancelStart": "Cancel",
   "conversation.state.cancelStartLabel": "Cancel starting {agent}",
@@ -599,7 +596,7 @@ export const messages = {
   // 023 D-023-2, D-023-6, R-365, R-369 (FR-364, FR-369, FR-370): notices that carry the agent, or a variable's name.
   "conversation.notice.browser-tools-missing": "{agent} could not take Hallpass's browser tools.",
   "conversation.notice.key-env-not-in-browser":
-    "Hermes' key variable {variable} is set in your Windows user settings, but this browser started before it was set, so Hermes cannot see it. Quit the browser completely (including any copy still running in the background) and open it again.",
+    "The agent's key variable {variable} is set in your Windows user settings, but this browser started before it was set, so the agent cannot see it. Quit the browser completely (including any copy still running in the background) and open it again.",
   // 019 US5, US6, FR-303, FR-304, T563: the list of conversations and the folder chooser.
   "conversation.list.label": "Conversations",
   "conversation.list.cannotContinue": "Cannot continue",
@@ -619,7 +616,6 @@ export const messages = {
   "conversation.folders.notFound": "There is no folder at {path}. Check the path and try again.",
   // 020 US1, FR-312 - FR-315, T588 - T590: the message box first, with its chips.
   "conversation.chips.label": "Conversation settings",
-  "conversation.chip.agent": "Agent: {agent}",
   "conversation.chip.folder": "Folder: {folder}",
   "conversation.chip.fixed": "Fixed for this conversation. For another agent or folder, start a new conversation.",
   // 025 FR-398 - FR-405, R-407: the model chip, its popup, the change line and the two notices.
@@ -640,7 +636,6 @@ export const messages = {
   "conversation.notice.model-unavailable.named": "{agent} no longer offers {model}; using its default model.",
   "conversation.error.model-refused": "The agent did not change its model.",
   "conversation.error.model-unknown": "That model is not on the agent's list any more. Open the list again and choose another.",
-  "conversation.agentMenu.label": "Choose an agent",
   "conversation.new": "New conversation",
   // 020 US5, FR-321, T598: the header's list button and the drawer of conversations.
   "conversation.header.list": "Show conversations",
@@ -689,7 +684,6 @@ export const messages = {
   "conversation.output.empty": "No output from the agent yet.",
   "conversation.output.refresh": "Refresh",
   "conversation.reply.copyLabel": "Copy reply",
-  // 021 FR-357: DeepSeek continues a conversation without replaying it.
   "conversation.noReplay": "{agent} cannot show the earlier messages of this conversation. You can continue it.",
   "conversation.cannotResume.body": "This conversation can't continue (the agent cleared its record). Removing it from the list doesn't touch the agent's own files.",
   "conversation.cannotResume.remove": "Remove from list",
@@ -789,13 +783,6 @@ export const messages = {
   "agent.sessions.openSettings": "Open settings",
   "agent.session.manageSiteLabel": "Manage permissions for {site} (opens settings)",
   "agent.status.settings": "Settings",
-  "conversation.agentMenu.notReady": "{agent} is not ready yet.",
-  "conversation.agentMenu.notReady.download": "{agent} needs a download first.",
-  "conversation.agentMenu.notReady.downloading": "{agent} is still downloading.",
-  "conversation.agentMenu.notReady.missing": "{agent} is not installed.",
-  "conversation.agentMenu.notReady.version":
-    "This version of {agent} does not match the one Hallpass tested.",
-  "conversation.agentMenu.openSettings": "Open settings",
   // 024 T752: the top bar, navigation and the summary (FR-376, FR-389, D-024-20).
   "settings.title": "Hallpass settings",
   "settings.themeLabel": "Theme",
@@ -852,8 +839,7 @@ export const messages = {
     "The helper is older than this extension. Run the Hallpass installer again to update it.",
   // Section introductions (D-024-2..5, D-024-17).
   "settings.agents.desc":
-    "Choose which agents the side panel offers and which one is the default, and check that each one works. API keys stay with each agent, not here.",
-  "settings.agents.defaultHint": "Only a ready, enabled agent can be the default.",
+    "Check that the side panel's Usher works, and download it or sign in when it needs that. API keys stay with the agent, not here.",
   "settings.sites.desc":
     "Decide ahead who may drive this browser, on which sites, in which mode, and which folders files may be uploaded from. Consent cards still appear in the side panel.",
   "settings.tools.desc":
@@ -870,26 +856,14 @@ export const messages = {
   "settings.state.checking": "Checking…",
   // The agent card (FR-377, FR-378, FR-382, FR-383).
   "settings.card.details": "details",
-  "settings.card.installedByYou": "installed by you",
   "settings.card.warnings": "{count} warnings",
   "settings.card.warningsOne": "{count} warning",
-  "settings.card.enabled": "Enabled",
-  "settings.card.enabledLabel": "Enable {agent}",
-  "settings.card.default": "Default",
-  "settings.card.makeDefault": "Make default",
-  "settings.card.makeDefaultLabel": "Make {agent} the default",
-  "settings.card.defaultReason.notReady":
-    "This agent is not ready yet, so it cannot be the default.",
-  "settings.card.defaultReason.off": "Switch this agent on to make it the default.",
-  "settings.default.moved": "Default agent is now {agent}",
-  "settings.default.none": "No ready agent can be the default right now",
   // The checks on an opened card (FR-378, FR-397: local checks only).
   "settings.check.version": "Version",
   "settings.check.prereq": "Prerequisites",
   "settings.check.model": "Model server",
   "settings.check.tools": "Browser tools",
   "settings.check.attach": "Accepts",
-  "settings.check.found": "{item} found",
   "settings.check.helperMissing": "Helper missing",
   "settings.check.helperInstalled": "Helper installed",
   "settings.check.afterDownload": "Checked after the download",
@@ -912,8 +886,6 @@ export const messages = {
   "settings.note.helperWhy": "{agent} needs a helper of about {size} to run in the side panel.",
   "settings.note.notInstalled":
     "Not installed. Press Download and install; the download is about {size} and takes about {estimate} minutes (estimate).",
-  "settings.note.gitMissing":
-    "Git for Windows was not found. Hermes needs it to run commands in automatic mode.",
   "settings.note.preRelease": "Pre-release version. Hallpass keeps exactly the version it tested.",
   "settings.note.versionMismatch":
     "Hallpass works with {agent} {tested}; this computer has {agent} {version}.",
@@ -923,10 +895,6 @@ export const messages = {
     "{agent} was found, but it did not answer --version in time. Hallpass asked it once more in the background; if this stays, press Check again.",
   "settings.warning.versionBusy":
     "{agent} was found, but it did not answer --version within {seconds} s, even when asked again. The computer may be busy; press Check again in a moment.",
-  "settings.warning.mcpMissing":
-    "Browser tools not attached: the optional MCP component is missing.",
-  "settings.warning.keyVariable":
-    "Key variable {variable} is set in Windows, but this browser started before it was set, so it cannot see it. Quit the browser completely (including any copy still running in the background) and open it again.",
   // Actions on a card and the check again (FR-379, FR-380).
   "settings.action.downloadHelper": "Download helper (about {size})",
   "settings.action.downloadAgent": "Download and install (about {size})",
@@ -953,26 +921,13 @@ export const messages = {
   "settings.toast.downloadDone": "{agent} is ready",
   "settings.toast.downloadFailed": "The {agent} download failed",
   "settings.toast.downloadCancelled": "Download cancelled",
-  // Hermes' setup steps (FR-380, D-021-3): Hallpass never installs or updates Hermes.
-  "settings.hermes.intro":
-    "You install Hermes yourself; Hallpass never downloads or updates it. Setup:",
-  "settings.hermes.git": "Install Git",
-  "settings.hermes.command":
-    "Install Hermes following its own guide, so the hermes command is on PATH",
-  "settings.hermes.mcp":
-    "Optional: install Hermes's MCP component, so it can use the browser tools",
-  "settings.hermes.keyVariable": "Set your model's key variable in Windows",
-  "settings.hermes.restart":
-    "Quit the browser completely and open it again, so it can see the variable",
-  "settings.hermes.found": "found",
-  "settings.hermes.notDone": "not done",
   // Test (FR-381, D-024-10): one model call, said beside the button; results in the owner's words.
   "settings.test.button": "Test",
   "settings.test.again": "Test again",
   "settings.test.running": "Testing…",
   "settings.test.label": "Test {agent}",
   "settings.test.cost": "Makes one model call",
-  "settings.test.unavailable": "Test is available once the agent is ready and enabled.",
+  "settings.test.unavailable": "Test is available once the agent is ready.",
   "settings.test.busy": "A test of this agent is already running.",
   "settings.test.lastTest": "Last test {time}",
   "settings.test.passed": "Passed: the model answered in {ms} ms.",
@@ -1089,8 +1044,6 @@ export const messages = {
   "settings.diag.none": "This agent has printed nothing yet.",
   "settings.diag.reading": "Reading…",
   // 024 S3: texts the page needs beyond T752 - kept with the card, the upload list and the toasts.
-  "settings.warning.keyVariableUnnamed":
-    "The key variable is set in Windows, but this browser started before it was set, so it cannot see it. Quit the browser completely (including any copy still running in the background) and open it again.",
   "settings.note.programMissing":
     "{agent} was not found on this computer. Install it yourself, then press Check again.",
   "settings.toast.testDone": "{agent} test finished",
@@ -1104,25 +1057,44 @@ export const messages = {
   "settings.transitions.lastUsed": "Last used {time}",
   "settings.transitions.neverUsed": "Not used since it was allowed",
   "settings.transitions.forget": "Forget {from} → {to}",
-  // 042: neutral, per-entry words (the agent's own name and notes come from its entry).
-  "conversation.agentMenu.notReady.signIn": "{agent} is installed but not signed in yet.",
-  "conversation.setup.title": "Get an agent ready",
-  // #94: while the setup card shows, the composer names no agent that cannot run.
-  "conversation.setup.chip": "Choose an agent",
+  // #94: while the first-open card shows, the composer names no agent that cannot run.
   "conversation.setup.composer": "No agent can start yet",
-  "conversation.setup.panel.title": "Use an agent in this panel",
-  "conversation.setup.panel.lead": "None of these is ready yet:",
+  // 044 R-596: the card's pointer to the MCP route, shown in every state.
   "conversation.setup.mcp.title": "Or use an agent from a terminal",
-  "conversation.setup.mcp.body": "Agents such as Codex or DeepSeek can use this browser from a terminal through Hallpass, under the same site rules. Pair one in the settings page, under Sites & permissions.",
-  "conversation.mcpRoute.link": "Open outside agents",
-  "conversation.retired.body": "{agent} keeps its own record of this conversation, so Hallpass cannot show the messages here. It no longer runs in this panel, so the conversation cannot be continued. {agent} can still use this browser from a terminal through Hallpass.",
-  "conversation.action.reason.tab-busy": "The tab was busy with another step.",
+  "conversation.setup.mcp.body": "Claude Code, Codex and other coding agents can use this browser over MCP from a terminal, under the same site rules.",
+  "conversation.mcpRoute.link": "Pairing steps",
+  // 044 FR-635 - FR-638, R-596: the first-open card (variant A: both steps listed, the current one marked).
+  "conversation.usher.title": "Get Usher ready",
+  "conversation.usher.step1.download": "Download Usher (about {size})",
+  "conversation.usher.step1.body": "Hallpass downloads Usher and runs it on this computer. Usher can only operate the browser; it has no file or command-line tools.",
+  "conversation.usher.allowDownload": "Allow and download",
+  "conversation.usher.download": "Download and install",
+  "conversation.usher.downloading": "Downloading Usher",
+  "conversation.usher.progress.percent": "{percent}%",
+  "conversation.usher.progress.line": "{percent}%, {eta}",
+  "conversation.usher.progress.preparing": "Preparing…",
+  "conversation.usher.eta.minutes": "about {minutes} min left",
+  "conversation.usher.eta.short": "under a minute left",
+  "conversation.usher.cancel": "Cancel",
+  "conversation.usher.failed.title": "The download did not finish",
+  "conversation.usher.failed.interrupted": "The download was interrupted, possibly because the network dropped or the browser closed. Trying again starts from the beginning.",
+  "conversation.usher.failed.failed": "The download failed. Check your network connection and free disk space, then try again.",
+  "conversation.usher.failed.cancelled": "The download was cancelled. Try again when you are ready.",
+  "conversation.usher.tryAgain": "Try again",
+  "conversation.usher.details": "View details",
+  "conversation.usher.done": "Usher is downloaded",
+  "conversation.usher.step2.title": "Give Usher a model key",
+  "conversation.usher.step2.later": "Do this after the download.",
+  "conversation.usher.step2.body": "In a terminal, run this line (or use openai or google), or set that provider's API key variable:",
+  "conversation.usher.copy": "Copy",
+  "conversation.usher.copied": "Copied",
+  "conversation.usher.checkAgain": "Check again",
+  "conversation.usher.checking": "Checking whether Usher can start…",  "conversation.action.reason.tab-busy": "The tab was busy with another step.",
   "conversation.action.reason.queue-timeout": "Waited too long for the tab to be free.",
   "conversation.action.reason.refused-by-site": "Your site rules did not allow it.",
   "conversation.action.reason.not-a-browser-tool": "Only Hallpass's browser tools can be used here.",
   "conversation.action.reason.other": "It did not go through.",
-  "settings.agents.retiredNote": "{agents} no longer run in the side panel. They can still use this browser from a terminal through Hallpass.",
-  "settings.agents.nameSeparator": ", ",
+  "settings.agents.mcpNote": "The side panel runs Usher. Coding agents in a terminal or an editor use this browser through Hallpass over MCP, with the same site rules; pair one under Sites & permissions.",
   "settings.agents.mcpLink": "Open outside agents",
   "settings.tools.mcpRoute": "Side-panel agents take no extra tool servers. Agents in a terminal bring their own and reach Hallpass over MCP.",
   "settings.tools.note.attached": "Attached through Hallpass's tool server.",

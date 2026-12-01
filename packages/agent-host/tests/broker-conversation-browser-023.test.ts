@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { conversationEventSchema, type ConversationAgent, type ConversationEvent, type PanelAgentEntry } from "@hallpass/contracts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { panelAgentEntry, type ConversationAgent, type ConversationEvent, type PanelAgentEntry } from "@hallpass/contracts";
 import { injectTestAgentEntry } from "../src/broker/agents.js";
 import { CONVERSATION_IDLE_MS } from "../src/broker/conversation.js";
 import { fakeBrowserAccess, poolHarness, waitFor, type PoolHarnessOptions } from "./conversation-harness.js";
@@ -7,11 +7,12 @@ import { fakeBrowserAccess, poolHarness, waitFor, type PoolHarnessOptions } from
 /**
  * 023 T714 (R-365, D-023-2, FR-364, FR-374): whether an agent took Hallpass's browser tools. The worker
  * says when a conversation's `hallpass` server greets (`conversation-browser-attached`, handed to the
- * pool as `browserAttached`). Hermes starts its servers before it answers `session/new` / `session/load`,
- * so when no greeting came 10 s after that, it did not take them: one `browser-tools-missing` notice per
- * conversation - a later run does not say it again. An agent whose entry takes no browser tools (042:
- * DeepSeek is retired; an injected fetched entry stands in) hears the notice at once. Claude Code is not
- * checked (no false alarms). Without a browser connection nothing was offered, so nothing is missing.
+ * pool as `browserAttached`). An agent whose entry says it starts its servers before it answers
+ * `session/new` / `session/load` (it was Hermes; 044: an injected entry stands in) did not take them
+ * when no greeting came 10 s after that: one `browser-tools-missing` notice per conversation - a later
+ * run does not say it again. An agent whose entry takes no browser tools (042: DeepSeek is retired; an
+ * injected fetched entry stands in) hears the notice at once. Usher is not checked (no false alarms).
+ * Without a browser connection nothing was offered, so nothing is missing.
  */
 
 const harnesses: Awaited<ReturnType<typeof poolHarness>>[] = [];
@@ -38,10 +39,24 @@ const browserNotices = (h: Awaited<ReturnType<typeof poolHarness>>, id: string) 
 const TEN_SECONDS = 10_000;
 const BOUNDARY_MARGIN = 2_000;
 
-describe("023 T714 Hermes: a greeting within 10 s, or one notice", () => {
+/**
+ * 044: no shipped entry checks the greeting any more (Hermes did); an injected one - Usher's data with
+ * the `checksBrowserTools` host hook - drives the generic check (042 T1145).
+ */
+const CHECKING = "checking-test" as ConversationAgent;
+function injectChecking(): () => void {
+  const { retired: _retired, ...usher } = panelAgentEntry("usher");
+  return injectTestAgentEntry({ ...usher, id: CHECKING, names: { "en-US": "Checking Test", "zh-TW": "Checking Test" } }, { checksBrowserTools: true });
+}
+
+describe("023 T714 an agent that starts its servers first: a greeting within 10 s, or one notice", () => {
+  beforeEach(() => {
+    undo = injectChecking();
+  });
+
   it("says nothing when the conversation's server greeted", async () => {
     const { h } = await setup();
-    const id = await h.start("hermes");
+    const id = await h.start(CHECKING);
     h.pool.browserAttached(id);
     h.clock.advance(TEN_SECONDS);
     expect(browserNotices(h, id)).toEqual([]);
@@ -49,7 +64,7 @@ describe("023 T714 Hermes: a greeting within 10 s, or one notice", () => {
 
   it("says nothing when the greeting came before the session existed", async () => {
     const { h, grants } = await setup({ env: { FAKE_ACP_NEW_DELAY_MS: "400" } });
-    const starting = h.pool.start("hermes", { kind: "scratch" });
+    const starting = h.pool.start(CHECKING, { kind: "scratch" });
     await waitFor(() => grants.some((grant) => grant.token !== null), "the run's token");
     h.pool.browserAttached(grants[0]!.conversationId);
     const started = await starting;
@@ -61,7 +76,7 @@ describe("023 T714 Hermes: a greeting within 10 s, or one notice", () => {
 
   it("says browser-tools-missing once, 10 s after session/new, and not again later", async () => {
     const { h } = await setup();
-    const id = await h.start("hermes");
+    const id = await h.start(CHECKING);
     // TestClock keeps real time under its offset, so the real milliseconds since session/new count
     // too: a 1 ms boundary fails on a slow machine (macOS CI 0.18.0). A 2 s margin keeps the claim.
     h.clock.advance(TEN_SECONDS - BOUNDARY_MARGIN);
@@ -69,8 +84,7 @@ describe("023 T714 Hermes: a greeting within 10 s, or one notice", () => {
     h.clock.advance(BOUNDARY_MARGIN);
     const notices = browserNotices(h, id);
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatchObject({ type: "notice", code: "browser-tools-missing", agent: "hermes" });
-    expect(conversationEventSchema.safeParse(notices[0]).success).toBe(true);
+    expect(notices[0]).toMatchObject({ type: "notice", code: "browser-tools-missing", agent: CHECKING });
 
     h.clock.advance(TEN_SECONDS);
     expect(browserNotices(h, id)).toHaveLength(1);
@@ -78,7 +92,7 @@ describe("023 T714 Hermes: a greeting within 10 s, or one notice", () => {
 
   it("checks again after session/load, once per conversation", async () => {
     const { h } = await setup();
-    const id = await h.start("hermes");
+    const id = await h.start(CHECKING);
     h.pool.browserAttached(id);
     // The idle limit ends the run; opening the conversation continues it with session/load.
     h.clock.advance(CONVERSATION_IDLE_MS);
@@ -90,7 +104,7 @@ describe("023 T714 Hermes: a greeting within 10 s, or one notice", () => {
 
   it("says nothing when the run ended before the 10 s were up", async () => {
     const { h } = await setup();
-    const id = await h.start("hermes");
+    const id = await h.start(CHECKING);
     expect(await h.pool.send(id, "crash")).toEqual({ ok: true });
     await waitFor(() => h.pool.state(id) === "crashed", "the crash");
     h.clock.advance(TEN_SECONDS);
@@ -99,7 +113,7 @@ describe("023 T714 Hermes: a greeting within 10 s, or one notice", () => {
 
   it("says nothing when the owner withdrew the browser before the 10 s were up", async () => {
     const { h } = await setup();
-    const id = await h.start("hermes");
+    const id = await h.start(CHECKING);
     h.pool.revokeBrowserTokens();
     h.clock.advance(TEN_SECONDS);
     expect(browserNotices(h, id)).toEqual([]);
@@ -107,7 +121,7 @@ describe("023 T714 Hermes: a greeting within 10 s, or one notice", () => {
 
   it("says nothing without a browser connection (no tools were offered)", async () => {
     const { h } = await setup({}, false);
-    const id = await h.start("hermes");
+    const id = await h.start(CHECKING);
     h.clock.advance(TEN_SECONDS);
     expect(browserNotices(h, id)).toEqual([]);
   });
@@ -147,8 +161,8 @@ describe("023 T714 an agent that takes no browser tools: the notice at once", ()
   });
 });
 
-describe("023 T714 Claude Code is not checked (FR-374)", () => {
-  it.each<ConversationAgent>(["claude-code"])("%s: never a notice", async (agent) => {
+describe("023 T714 an agent whose entry does not check is not checked (FR-374)", () => {
+  it.each<ConversationAgent>(["usher"])("%s: never a notice", async (agent) => {
     const { h } = await setup();
     const id = await h.start(agent);
     h.clock.advance(TEN_SECONDS);

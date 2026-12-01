@@ -3,22 +3,24 @@ import type { ConversationAgent } from "@hallpass/contracts";
 import { agentOrder, agentState, needsAttention } from "../agent-model.js";
 import { useSettings } from "../context.js";
 import type { SettingsRoute } from "../routes.js";
-import { retiredAgentNames } from "../../agent-entries.js";
 import { AgentCard } from "./AgentCard.js";
 import { SkillSection } from "./SkillSection.js";
 
 /**
  * 024 FR-376, FR-377, T757: the Agents section - what the helper cannot say is told first (the page
- * still opens), then one collapsible card per agent in the fixed order. A card starts open when its
- * agent needs a download or carries a warning, as it is first seen; after that only the owner (or a
- * `#agents/<agent>` route) opens or closes it, so a projection never moves a card under their hands.
+ * still opens), then one collapsible card per offered agent. A card starts open when its agent needs a
+ * download or carries a warning, as it is first seen; after that only the owner (or a `#agents/<agent>`
+ * route) opens or closes it, so a projection never moves a card under their hands.
+ *
+ * 044 US3, D-044-8, FR-639, FR-640: the side panel runs Usher alone, so there is one card - no Make
+ * default, no Enabled switch - and a short note that coding agents reach Hallpass over MCP, with the
+ * button to the pairing steps.
  */
 export function AgentsSection(props: { route: SettingsRoute }): ReactElement {
-  const { state, t, run, nameOf, navigate, locale } = useSettings();
+  const { state, t, run, nameOf, navigate } = useSettings();
   const initial = useRef<Partial<Record<ConversationAgent, boolean>>>({});
   const [chosen, setChosen] = useState<Partial<Record<ConversationAgent, boolean>>>({});
   const discs = useRef<Partial<Record<ConversationAgent, HTMLButtonElement | null>>>({});
-  const focusAfterDefault = useRef<ConversationAgent | undefined>(undefined);
 
   const entries = agentOrder().flatMap((agent) => {
     const entry = state.agents.find((item) => item.agent === agent);
@@ -27,7 +29,7 @@ export function AgentsSection(props: { route: SettingsRoute }): ReactElement {
   for (const entry of entries) {
     // 042 `checking` is no state yet: the card's open state is taken from its first answer.
     if (initial.current[entry.agent] === undefined && entry.availability !== "checking") {
-      initial.current[entry.agent] = needsAttention(agentState(entry, nameOf(entry.agent)), state.choices.enabled[entry.agent] !== false);
+      initial.current[entry.agent] = needsAttention(agentState(entry, nameOf(entry.agent)));
     }
   }
 
@@ -41,25 +43,13 @@ export function AgentsSection(props: { route: SettingsRoute }): ReactElement {
     disc?.focus({ preventScroll: true });
   }, [routed]);
 
-  // Make default turns its own button into the mark; the focus stays on the card.
-  const defaultAgent = state.choices.default;
-  useEffect(() => {
-    if (focusAfterDefault.current !== undefined && focusAfterDefault.current === defaultAgent) {
-      discs.current[defaultAgent]?.focus({ preventScroll: true });
-      focusAfterDefault.current = undefined;
-    }
-  }, [defaultAgent]);
-
   const helperProblem = state.agentsUnavailable !== undefined || state.bridge !== "connected";
   return (
     <>
-      <p className="def-hint" id="def-hint">
-        {t("settings.agents.defaultHint")}
-      </p>
-      {/* 042 US4, FR-589, R-554: the agents that left the panel, named from their entries, and where they went. */}
-      <div className="note info" data-note="retired-agents">
+      {/* 044 FR-640: coding agents in a terminal or an editor use Hallpass over MCP, paired under Sites & permissions. */}
+      <div className="note info" data-note="mcp-route">
         <div className="notes">
-          <p>{t("settings.agents.retiredNote", { agents: retiredAgentNames(locale).join(t("settings.agents.nameSeparator")) })}</p>
+          <p>{t("settings.agents.mcpNote")}</p>
           <div>
             <button type="button" className="btn" onClick={() => navigate({ section: "sites" })}>
               {t("settings.agents.mcpLink")}
@@ -105,9 +95,6 @@ export function AgentsSection(props: { route: SettingsRoute }): ReactElement {
               entry={entry}
               open={chosen[entry.agent] ?? initial.current[entry.agent] ?? false}
               onToggle={() => setChosen((current) => ({ ...current, [entry.agent]: !(current[entry.agent] ?? initial.current[entry.agent] ?? false) }))}
-              onMadeDefault={() => {
-                focusAfterDefault.current = entry.agent;
-              }}
             />
           ))}
         </div>

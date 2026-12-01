@@ -152,7 +152,6 @@ export function createSettingsPort(input: SettingsPortInput): SettingsPort {
       reason: "broker-unavailable" as const,
       consent: "unknown" as const,
       agents: [],
-      choices: undefined,
     };
     return {
       bridge: panel.bridge,
@@ -169,7 +168,6 @@ export function createSettingsPort(input: SettingsPortInput): SettingsPort {
       consent: conversation.consent,
       agents: conversation.agents,
       ...(conversation.available ? {} : { agentsUnavailable: conversation.reason ?? "broker-unavailable" }),
-      choices: conversation.choices ?? (await input.runtime.agentChoices.read()),
       // 026: the Hallpass skill's folders, while a broker of this release is attached.
       ...(conversation.available && conversation.skills !== undefined ? { skills: conversation.skills } : {}),
     };
@@ -217,22 +215,6 @@ export function createSettingsPort(input: SettingsPortInput): SettingsPort {
   async function dispatch(port: AgentPanelPortLike, command: SettingsCommand): Promise<void> {
     const { commandId } = command;
     switch (command.type) {
-      case "ui.settings.choices-set": {
-        // R-380, D-024-15: the worker applies the rules and says where the default went.
-        const outcome = await input.runtime.agentChoices.set(command.payload);
-        if (!outcome.ok) {
-          answer(port, { commandId, ok: false, error: { code: outcome.code } });
-          return;
-        }
-        if (outcome.defaultMovedTo === undefined) {
-          answer(port, { commandId, ok: true });
-          return;
-        }
-        answer(port, { commandId, ok: true, defaultMovedTo: outcome.defaultMovedTo });
-        // FR-383: every open page is told once.
-        postToAll({ type: "worker.settings.toast", payload: { kind: "default-moved", agent: outcome.defaultMovedTo } });
-        return;
-      }
       case "ui.settings.appearance-set":
         // D-024-20: the pages and the panel follow the stored record themselves.
         await appearance.set(command.payload);

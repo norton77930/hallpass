@@ -75,8 +75,8 @@ describe("022 tab-capture-result", () => {
 
 /**
  * 024 T744 - the panel projection additions (contracts/frames.md "Panel projection additions"):
- * `conversation.choices` (AgentChoices, R-380) and a session card's `site` for the permissions link.
- * Both optional, so a 0.15 projection still parses.
+ * `conversation.choices` (AgentChoices, R-380; removed again in 044) and a session card's `site` for
+ * the permissions link.
  */
 describe("024 panel projection additions", () => {
   const base = { paired: [], sessions: [], tabs: [], sites: [], bridge: "connected" };
@@ -85,10 +85,9 @@ describe("024 panel projection additions", () => {
   const session = { sessionId: "s-1", agentId: "a-1", tabs: [] };
   const state = (payload: Record<string, unknown>) => agentPanelMessageSchema.safeParse({ type: "worker.agent.state", payload }).success;
 
-  it("conversation carries the owner's choices, and still parses without them", () => {
+  it("044: conversation carries no stored choices (a 0.28 projection with them is refused)", () => {
     expect(state({ ...base, conversation })).toBe(true);
-    expect(state({ ...base, conversation: { ...conversation, choices } })).toBe(true);
-    expect(state({ ...base, conversation: { ...conversation, choices: { ...choices, default: "codex" } } })).toBe(false);
+    expect(state({ ...base, conversation: { ...conversation, choices } })).toBe(false);
   });
 
   it("a session names the canonical origin it acts on, or nothing", () => {
@@ -108,10 +107,7 @@ describe("024 ui.agent.open-settings", () => {
   it("takes each route R-372 lists", () => {
     for (const route of [
       "#agents",
-      "#agents/claude-code",
-      "#agents/codex",
-      "#agents/hermes",
-      "#agents/deepseek",
+      "#agents/usher",
       "#sites",
       "#sites?site=https://github.com",
       "#sites?site=http://localhost:5173",
@@ -121,6 +117,11 @@ describe("024 ui.agent.open-settings", () => {
     ]) {
       expect(open(route), route).toBe(true);
     }
+  });
+
+  it("044: names only the agent the panel offers", () => {
+    expect(open("#agents/usher")).toBe(true);
+    for (const retired of ["claude-code", "hermes", "codex", "deepseek"]) expect(open(`#agents/${retired}`), retired).toBe(false);
   });
 
   it("refuses another page, an unknown agent or section, a site that is not a canonical origin, and extra fields", () => {

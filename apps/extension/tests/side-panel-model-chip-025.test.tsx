@@ -73,16 +73,11 @@ const settle = async () => {
     await Promise.resolve();
   });
 };
+// 044: Usher is the one agent on the panel; `claude` keeps the name the offers below were written for.
 const claude = (extra: Partial<ConversationAgentAvailability> = {}): ConversationAgentAvailability => ({
-  agent: "claude-code",
+  agent: "usher",
   availability: "ready",
-  version: "2.1.0",
-  ...extra,
-});
-const hermes = (extra: Partial<ConversationAgentAvailability> = {}): ConversationAgentAvailability => ({
-  agent: "hermes",
-  availability: "ready",
-  version: "0.50.0",
+  version: "0.3.0",
   ...extra,
 });
 const READY = (...agents: ConversationAgentAvailability[]): ConversationPanelState => ({ ...CONVERSATION_READY, agents });
@@ -131,7 +126,7 @@ describe("025 the model chip and its popup", () => {
     it("sits after the folder chip, reads the remembered model, and adds the effort only when it is not the default", async () => {
       await open(READY(claude({ models: { offer: CLAUDE_OFFER, choice: { model: "model-beta", effort: "high" } } })));
 
-      expect(chipKinds()).toEqual(["agent", "folder", "model"]);
+      expect(chipKinds()).toEqual(["folder", "model"]);
       expect(chipWords()).toBe("Model Beta · High");
       expect(modelChip()?.getAttribute("aria-label")).toBe(ui("conversation.chip.model").replace("{model}", "Model Beta · High"));
       cleanup();
@@ -161,7 +156,7 @@ describe("025 the model chip and its popup", () => {
       await open(READY(claude({ models: { offer: { source: "models", models: [], efforts: [] } } })));
 
       expect(modelChip()).toBeNull();
-      expect(chipKinds()).toEqual(["agent", "folder"]);
+      expect(chipKinds()).toEqual(["folder"]);
     });
 
     it("lists the models (the agent's default first, the current one checked), a divider and the efforts", async () => {
@@ -182,7 +177,7 @@ describe("025 the model chip and its popup", () => {
       expect(document.activeElement).toBe(modelRadios()[1]);
     });
 
-    it("offers no efforts and no divider for an agent that has none (Hermes)", async () => {
+    it("offers no efforts and no divider for an agent that has none (Usher)", async () => {
       await open(READY(claude({ models: { offer: HERMES_OFFER, choice: { model: "acme:beta" } } })));
 
       expect(chipWords()).toBe("Acme · model-beta");
@@ -262,7 +257,7 @@ describe("025 the model chip and its popup", () => {
       expect(commandsSent(port)).toEqual([
         {
           type: "ui.conversation.start",
-          payload: { agent: "claude-code", folder: { kind: "scratch" }, model: { model: "model-gamma", effort: "low" } },
+          payload: { agent: "usher", folder: { kind: "scratch" }, model: { model: "model-gamma", effort: "low" } },
         },
       ]);
       expectValidCommands(port);
@@ -272,7 +267,7 @@ describe("025 the model chip and its popup", () => {
       // The remembered choice is only shown; the broker applies it itself (FR-401).
       await open(READY(claude({ models: { offer: CLAUDE_OFFER, choice: { model: "model-beta", effort: "high" } } })));
       composeAndSend();
-      expect(commandsSent(port)).toEqual([{ type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } }]);
+      expect(commandsSent(port)).toEqual([{ type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } }]);
     });
 
     it("sends the model alone, with the remembered effort, when only the model was chosen", async () => {
@@ -283,14 +278,12 @@ describe("025 the model chip and its popup", () => {
       composeAndSend();
 
       expect(commandsSent(port)).toEqual([
-        { type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" }, model: { model: "model-gamma", effort: "high" } } },
+        { type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" }, model: { model: "model-gamma", effort: "high" } } },
       ]);
     });
 
     it("sends the effort alone when only an effort was chosen and no model is known (no default, nothing remembered)", async () => {
-      await open(READY(claude(), hermes({ models: { offer: SECOND_OFFER } })));
-      fireEvent.click(screen.getByRole("button", { name: /^Agent: / }));
-      fireEvent.click(within(screen.getByRole("menu", { name: ui("conversation.agentMenu.label") })).getByRole("menuitemradio", { name: /^Hermes/ }));
+      await open(READY(claude({ models: { offer: SECOND_OFFER } })));
 
       fireEvent.click(modelChip()!);
       fireEvent.click(effortRadios()[1]!);
@@ -298,53 +291,19 @@ describe("025 the model chip and its popup", () => {
       composeAndSend();
 
       expect(commandsSent(port)).toEqual([
-        { type: "ui.conversation.start", payload: { agent: "hermes", folder: { kind: "scratch" }, model: { effort: "high" } } },
+        { type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" }, model: { effort: "high" } } },
       ]);
       expectValidCommands(port);
     });
   });
 
-  describe("T820 the chip follows the agent chip", () => {
-    it("shows each agent's own offer and choice, and no chip for an agent with an empty offer", async () => {
-      await open(
-        READY(
-          claude({ models: { offer: CLAUDE_OFFER, choice: { model: "model-beta", effort: "high" } } }),
-          hermes({ models: { offer: SECOND_OFFER, choice: { model: "z-mini", effort: "low" } } }),
-        ),
-      );
-      expect(chipWords()).toBe("Model Beta · High");
-
-      fireEvent.click(screen.getByRole("button", { name: /^Agent: / }));
-      fireEvent.click(within(screen.getByRole("menu", { name: ui("conversation.agentMenu.label") })).getByRole("menuitemradio", { name: /^Hermes/ }));
-      expect(chipWords()).toBe("zenith-mini · Low");
-      fireEvent.click(modelChip()!);
-      expect(radioNames(modelRadios())).toEqual(["z-max", "z-mini"]);
-      expect(checked(modelRadios())).toEqual(["z-mini"]);
-      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-
-      // A pick made for one agent is kept for it while the other is on the chip.
-      fireEvent.click(modelChip()!);
-      fireEvent.click(modelRadios()[0]!);
-      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-      fireEvent.click(screen.getByRole("button", { name: /^Agent: / }));
-      fireEvent.click(within(screen.getByRole("menu", { name: ui("conversation.agentMenu.label") })).getByRole("menuitemradio", { name: /^Claude Code/ }));
-      expect(chipWords()).toBe("Model Beta · High");
-      fireEvent.click(screen.getByRole("button", { name: /^Agent: / }));
-      fireEvent.click(within(screen.getByRole("menu", { name: ui("conversation.agentMenu.label") })).getByRole("menuitemradio", { name: /^Hermes/ }));
-      expect(chipWords()).toBe("zenith-max · Low");
-    });
-
-    it("has no chip once the agent on the chip reports none", async () => {
-      await open(
-        READY(
-          claude({ models: { offer: CLAUDE_OFFER } }),
-          hermes({ models: { offer: { source: "models", models: [], efforts: [] } } }),
-        ),
-      );
+  describe("T820 the chip follows the agent's report", () => {
+    it("has no chip once the agent reports an empty offer", async () => {
+      await open(READY(claude({ models: { offer: CLAUDE_OFFER } })));
       expect(modelChip()).not.toBeNull();
+      cleanup();
 
-      fireEvent.click(screen.getByRole("button", { name: /^Agent: / }));
-      fireEvent.click(within(screen.getByRole("menu", { name: ui("conversation.agentMenu.label") })).getByRole("menuitemradio", { name: /^Hermes/ }));
+      await open(READY(claude({ models: { offer: { source: "models", models: [], efforts: [] } } })));
       expect(modelChip()).toBeNull();
     });
   });
@@ -352,9 +311,8 @@ describe("025 the model chip and its popup", () => {
   describe("T813 a running conversation", () => {
     const running = (extra: Partial<ConversationView> = {}) =>
       OPEN(
-        { models: { ...SECOND_OFFER, current: { model: "z-max", effort: "high" } }, agent: "hermes", ...extra },
-        claude(),
-        hermes({ models: { offer: SECOND_OFFER, choice: { model: "z-max", effort: "high" } } }),
+        { models: { ...SECOND_OFFER, current: { model: "z-max", effort: "high" } }, ...extra },
+        claude({ models: { offer: SECOND_OFFER, choice: { model: "z-max", effort: "high" } } }),
       );
 
     it("shows what the agent reports, and sends one set-model per choice with the popup left open", async () => {
@@ -448,13 +406,13 @@ describe("025 the model chip and its popup", () => {
       emitEvent(port, 1, {
         type: "notice",
         code: "model-refused",
-        text: "Hermes kept zenith-max: it refused zenith-mini (The requested model is not available right now.).",
+        text: "Usher kept zenith-max: it refused zenith-mini (The requested model is not available right now.).",
       });
 
       const notice = log().querySelector("[data-notice-code='model-refused']");
       expect(notice?.textContent).toBe(
         ui("conversation.notice.model-refused.named")
-          .replace("{agent}", "Hermes")
+          .replace("{agent}", "Usher")
           .replace("{asked}", "zenith-mini")
           .replace("{kept}", "zenith-max")
           .replace("{reason}", "The requested model is not available right now."),
@@ -477,26 +435,26 @@ describe("025 the model chip and its popup", () => {
     });
 
     it("says a remembered model that is no longer offered in the panel's words, in zh-TW too", async () => {
-      const text = "Hermes no longer offers zenith-old; the conversation uses zenith-max instead.";
+      const text = "Usher no longer offers zenith-old; the conversation uses zenith-max instead.";
       await open(running());
       emitEvent(port, 1, { type: "notice", code: "model-unavailable", text });
       expect(log().querySelector("[data-notice-code='model-unavailable']")?.textContent).toBe(
-        ui("conversation.notice.model-unavailable.named").replace("{agent}", "Hermes").replace("{model}", "zenith-old"),
+        ui("conversation.notice.model-unavailable.named").replace("{agent}", "Usher").replace("{model}", "zenith-old"),
       );
       cleanup();
 
       await open(running(), "zh-TW");
       emitEvent(port, 1, { type: "notice", code: "model-unavailable", text });
       expect(log().querySelector("[data-notice-code='model-unavailable']")?.textContent).toBe(
-        lookup("conversation.notice.model-unavailable.named", "zh-TW").replace("{agent}", "Hermes").replace("{model}", "zenith-old"),
+        lookup("conversation.notice.model-unavailable.named", "zh-TW").replace("{agent}", "Usher").replace("{model}", "zenith-old"),
       );
     });
 
     it("says a change the agent did not answer within the bound in the panel's words, in zh-TW too", async () => {
-      const text = "Hermes did not answer within 30 s, so the model is unchanged: it keeps zenith-max and did not switch to zenith-mini.";
+      const text = "Usher did not answer within 30 s, so the model is unchanged: it keeps zenith-max and did not switch to zenith-mini.";
       const words = (locale: "en-US" | "zh-TW") =>
         lookup("conversation.notice.model-refused.timeout", locale)
-          .replace("{agent}", "Hermes")
+          .replace("{agent}", "Usher")
           .replace("{seconds}", "30")
           .replace("{kept}", "zenith-max")
           .replace("{asked}", "zenith-mini");
@@ -513,10 +471,10 @@ describe("025 the model chip and its popup", () => {
     it("reads an agent's refusal whose reason sounds like the timeout as the agent's refusal", async () => {
       const reason = "gateway did not answer within 30 s, so the model is unchanged: it keeps zenith-max and did not switch to zenith-mini";
       await open(running());
-      emitEvent(port, 1, { type: "notice", code: "model-refused", text: `Hermes kept zenith-max: it refused zenith-mini (${reason}).` });
+      emitEvent(port, 1, { type: "notice", code: "model-refused", text: `Usher kept zenith-max: it refused zenith-mini (${reason}).` });
       expect(log().querySelector("[data-notice-code='model-refused']")?.textContent).toBe(
         ui("conversation.notice.model-refused.named")
-          .replace("{agent}", "Hermes")
+          .replace("{agent}", "Usher")
           .replace("{asked}", "zenith-mini")
           .replace("{kept}", "zenith-max")
           .replace("{reason}", reason),

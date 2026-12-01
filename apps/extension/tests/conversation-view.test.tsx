@@ -67,26 +67,16 @@ describe("T545 the Conversation tab", () => {
     await settle();
   }
 
-  it("offers both agents with their availability, and starts a scratch conversation with a ready one", async () => {
-    await open({ ...CONVERSATION_READY, agents: [CONVERSATION_READY.agents[0]!, { agent: "hermes", availability: "missing" }] });
+  it("offers no agent choice, and starts a scratch conversation on Usher with a ready one", async () => {
+    await open(CONVERSATION_READY);
 
-    // 020 FR-313: the agents are the agent chip's menu; sending starts the conversation (FR-314).
-    fireEvent.click(screen.getByRole("button", { name: /^Agent: / }));
-    const agents = screen.getByRole("menu", { name: ui("conversation.agentMenu.label") });
-    const claude = within(agents).getByRole("menuitemradio", { name: /^Claude Code/ });
-    const hermes = within(agents).getByRole("menuitemradio", { name: /^Hermes/ });
-    expect(claude.textContent).toContain(ui("conversation.availability.ready"));
-    // 024 D-024-3: an agent that cannot start says why on a line of its own, and cannot be chosen.
-    expect(hermes.hasAttribute("disabled")).toBe(true);
-    expect(hermes.closest("li")?.querySelector(".agent-conversation-reason")?.textContent).toBe(
-      ui("conversation.agentMenu.notReady.missing").replace("{agent}", "Hermes"),
-    );
-
-    fireEvent.click(claude);
+    // 044 D-044-7: no agent chip and no menu; sending starts the conversation on the one agent.
+    expect(screen.queryByRole("button", { name: /^Agent: / })).toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
     composeAndSend();
 
     expect(commandsSent(port)).toEqual([
-      { type: "ui.conversation.start", payload: { agent: "claude-code", folder: { kind: "scratch" } } },
+      { type: "ui.conversation.start", payload: { agent: "usher", folder: { kind: "scratch" } } },
     ]);
     expectValidCommands(port);
   });
@@ -105,16 +95,16 @@ describe("T545 the Conversation tab", () => {
   it("shows the agent and the folder in the header, and no mode chip", async () => {
     await open();
     const region = header();
-    expect(region.textContent).toContain("Claude Code");
+    expect(region.textContent).toContain("Usher");
     expect(region.textContent).toContain(ui("conversation.folder.scratch"));
     expect(document.querySelector("[data-chip=mode]")).toBeNull();
     cleanup();
 
     await open({
       ...CONVERSATION_OPEN,
-      conversations: [{ ...VIEW, agent: "hermes", folder: { kind: "project", path: "D:\\work\\shop" } }],
+      conversations: [{ ...VIEW, folder: { kind: "project", path: "D:\\work\\shop" } }],
     });
-    expect(header().textContent).toContain("Hermes");
+    expect(header().textContent).toContain("Usher");
     // T607 (A1): the folder's name; the whole path is its title.
     expect(header().querySelector(".agent-conversation-folder")?.textContent).toBe("shop");
     expect(header().querySelector(".agent-conversation-folder")?.getAttribute("title")).toBe("D:\\work\\shop");
@@ -225,7 +215,7 @@ describe("T545 the Conversation tab", () => {
 
   it("sends the owner's message for this conversation, without a tab id the shell does not know", async () => {
     await open();
-    const box = screen.getByRole("textbox", { name: ui("conversation.composer.label").replace("{agent}", "Claude Code") });
+    const box = screen.getByRole("textbox", { name: ui("conversation.composer.label").replace("{agent}", "Usher") });
     const send = screen.getByRole("button", { name: ui("conversation.composer.send") });
     expect((send as HTMLButtonElement).disabled).toBe(true);
 
@@ -243,7 +233,7 @@ describe("T545 the Conversation tab", () => {
     await open(CONVERSATION_OPEN, "zh-TW");
     expect(screen.getByRole("region", { name: "對話資訊" }).textContent).toContain("暫存資料夾");
     expect(screen.getByRole("button", { name: "查看對話清單" })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "給 Claude Code 的訊息" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "給 Usher 的訊息" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "傳送" })).toBeTruthy();
   });
 });

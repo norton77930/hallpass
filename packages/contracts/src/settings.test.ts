@@ -4,7 +4,6 @@ import * as settings from "./settings.js";
 import {
   AGENT_SETTINGS_PORT_NAME,
   agentAppearanceSchema,
-  agentChoicesSchema,
   settingsCommandSchema,
   settingsMessageSchema,
 } from "./settings.js";
@@ -25,18 +24,21 @@ describe("024 settings port", () => {
   });
 });
 
-describe("024 AgentChoices", () => {
-  it("names every agent and a default that is enabled, or none", () => {
-    expect(agentChoicesSchema.safeParse({ enabled, default: "codex" }).success).toBe(true);
-    expect(agentChoicesSchema.safeParse({ enabled, default: null }).success).toBe(true);
+describe("044 no stored agent choices", () => {
+  it("refuses ui.settings.choices-set, however it is filled", () => {
+    expect(settingsCommandSchema.safeParse(command("ui.settings.choices-set", { default: null })).success).toBe(false);
+    expect(settingsCommandSchema.safeParse(command("ui.settings.choices-set", { enabled: { usher: true } })).success).toBe(false);
   });
 
-  it("refuses a missing agent, an unknown agent, a default that is switched off, and extra fields", () => {
-    const { deepseek: _deepseek, ...missing } = enabled;
-    expect(agentChoicesSchema.safeParse({ enabled: missing, default: null }).success).toBe(false);
-    expect(agentChoicesSchema.safeParse({ enabled: { ...enabled, other: true }, default: null }).success).toBe(false);
-    expect(agentChoicesSchema.safeParse({ enabled, default: "hermes" }).success).toBe(false);
-    expect(agentChoicesSchema.safeParse({ enabled, default: null, last: "codex" }).success).toBe(false);
+  it("exports no agentChoicesSchema", () => {
+    expect((settings as Record<string, unknown>).agentChoicesSchema).toBeUndefined();
+  });
+
+  it("a result no longer says where a default moved, and no toast says a default moved", () => {
+    const result = (payload: Record<string, unknown>) => settingsMessageSchema.safeParse({ type: "worker.settings.result", payload }).success;
+    expect(result({ commandId: "cmd-1", ok: true, defaultMovedTo: "usher" })).toBe(false);
+    const toast = (payload: Record<string, unknown>) => settingsMessageSchema.safeParse({ type: "worker.settings.toast", payload }).success;
+    expect(toast({ kind: "default-moved", agent: "usher" })).toBe(false);
   });
 });
 
@@ -54,9 +56,6 @@ describe("024 AgentAppearance", () => {
 
 describe("024 settingsCommandSchema", () => {
   const accepted = [
-    command("ui.settings.choices-set", { enabled: { hermes: true } }),
-    command("ui.settings.choices-set", { default: "codex" }),
-    command("ui.settings.choices-set", { default: null }),
     command("ui.settings.appearance-set", { theme: "dark" }),
     command("ui.settings.appearance-set", { language: "zh-TW" }),
     command("ui.agent.site-mode", { site: "https://example.test", mode: "follow-a-plan" }),
@@ -126,14 +125,12 @@ describe("024 settingsCommandSchema", () => {
     for (const value of refused) expect(settingsCommandSchema.safeParse(value).success, value.type).toBe(false);
   });
 
-  it("refuses unknown agents and fields in the page's own commands", () => {
-    expect(settingsCommandSchema.safeParse(command("ui.settings.choices-set", { enabled: { other: true } })).success).toBe(false);
-    expect(settingsCommandSchema.safeParse(command("ui.settings.choices-set", { default: "other" })).success).toBe(false);
+  it("refuses unknown fields in the page's own commands", () => {
     expect(settingsCommandSchema.safeParse(command("ui.settings.appearance-set", { theme: "dark", font: "x" })).success).toBe(false);
   });
 
   it("leaves the panel's own union as it was: the page's commands are not panel commands", () => {
-    expect(agentPanelCommandSchema.safeParse(command("ui.settings.choices-set", { default: null })).success).toBe(false);
+    expect(agentPanelCommandSchema.safeParse(command("ui.settings.appearance-set", { theme: "dark" })).success).toBe(false);
   });
 });
 
@@ -150,11 +147,15 @@ describe("024 worker to settings page", () => {
     sites: [{ site: "https://example.test", mode: "ask", diagnosticsGranted: false }],
     consent: "granted",
     agents,
-    choices: { enabled, default: "codex" },
   };
 
   it("worker.settings.state carries the settings projection", () => {
     expect(settingsMessageSchema.safeParse({ type: "worker.settings.state", payload: state }).success).toBe(true);
+  });
+
+  it("044: the projection refuses the stored choices a 0.28 worker sent", () => {
+    const payload = { ...state, choices: { enabled, default: null } };
+    expect(settingsMessageSchema.safeParse({ type: "worker.settings.state", payload }).success).toBe(false);
   });
 
   it("026: the projection may carry the skill's two locations", () => {
@@ -178,11 +179,9 @@ describe("024 worker to settings page", () => {
     }
   });
 
-  it("worker.settings.result answers one command, with the error on failure and where the default moved", () => {
+  it("worker.settings.result answers one command, with the error on failure", () => {
     const result = (payload: Record<string, unknown>) => settingsMessageSchema.safeParse({ type: "worker.settings.result", payload }).success;
     expect(result({ commandId: "cmd-1", ok: true })).toBe(true);
-    expect(result({ commandId: "cmd-1", ok: true, defaultMovedTo: "claude-code" })).toBe(true);
-    expect(result({ commandId: "cmd-1", ok: true, defaultMovedTo: null })).toBe(true);
     expect(result({ commandId: "cmd-1", ok: false, error: { code: "not-ready", detail: "words" } })).toBe(true);
     expect(result({ commandId: "cmd-1", ok: false })).toBe(false);
     expect(result({ commandId: "cmd-1", ok: true, error: { code: "not-ready" } })).toBe(false);
@@ -191,10 +190,9 @@ describe("024 worker to settings page", () => {
 
   it("worker.settings.toast names its kind and agent", () => {
     const toast = (payload: Record<string, unknown>) => settingsMessageSchema.safeParse({ type: "worker.settings.toast", payload }).success;
-    for (const kind of ["install-done", "install-failed", "test-done", "default-moved"]) expect(toast({ kind, agent: "hermes" }), kind).toBe(true);
-    expect(toast({ kind: "default-moved", agent: null })).toBe(true);
+    for (const kind of ["install-done", "install-failed", "test-done"]) expect(toast({ kind, agent: "usher" }), kind).toBe(true);
     expect(toast({ kind: "install-done", agent: null })).toBe(false);
-    expect(toast({ kind: "celebrate", agent: "hermes" })).toBe(false);
+    expect(toast({ kind: "celebrate", agent: "usher" })).toBe(false);
   });
 
   it("worker.settings.diagnostics answers the page that asked by agent: the agent, when read, the run's conversation if any, the lines", () => {

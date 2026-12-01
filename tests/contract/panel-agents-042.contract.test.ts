@@ -45,8 +45,10 @@ describe("042 panel agent entries", () => {
     }
   });
 
-  it("offers Claude Code, Usher and Hermes, and keeps Codex and DeepSeek retired to the MCP route (R-554)", () => {
-    expect(panelAgents().map((entry) => entry.id)).toEqual(["claude-code", "usher", "hermes"]);
+  it("offers Usher alone, and keeps the others retired to the MCP route (R-554, 044 R-590)", () => {
+    expect(panelAgents().map((entry) => entry.id)).toEqual(["usher"]);
+    expect(panelAgentEntry("claude-code").retired).toEqual({ since: "0.29.0", route: "mcp" });
+    expect(panelAgentEntry("hermes").retired).toEqual({ since: "0.29.0", route: "mcp" });
     expect(panelAgentEntry("codex").retired).toEqual({ since: "0.28.0", route: "mcp" });
     expect(panelAgentEntry("deepseek").retired).toEqual({ since: "0.28.0", route: "mcp" });
     expect(panelAgentEntry("claude-code").lock).toEqual({ kind: "claude-tool-list", minVersion: "2.1.330" });
@@ -102,9 +104,9 @@ describe("042 panel agent entries", () => {
     const sameMark = { ...second, mark: first.mark };
     expect(validateEntries([first, sameMark])).toEqual([expect.objectContaining({ entry: second.id, field: "mark" })]);
 
-    const offeredWithoutTools = { ...first, takesBrowserTools: false };
+    const offeredWithoutTools = { ...second, takesBrowserTools: false };
     expect(validateEntries([offeredWithoutTools])).toEqual([
-      expect.objectContaining({ entry: first.id, field: "takesBrowserTools" }),
+      expect.objectContaining({ entry: second.id, field: "takesBrowserTools" }),
     ]);
   });
 });

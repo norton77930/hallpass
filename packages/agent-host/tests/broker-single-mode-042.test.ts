@@ -2,7 +2,7 @@ import type { ConversationMode } from "@hallpass/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as conversationModule from "../src/broker/conversation.js";
 import { CONVERSATION_IDLE_MS } from "../src/broker/conversation.js";
-import { poolHarness, waitFor } from "./conversation-harness.js";
+import { MODED, injectModedAgent, poolHarness, waitFor } from "./conversation-harness.js";
 
 /**
  * 042 T1139 / T1140 (R-556): one conversation mode. A stored strict or agent-review conversation
@@ -12,13 +12,15 @@ import { poolHarness, waitFor } from "./conversation-harness.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
-const LOCK = { claudeCode: { options: { tools: [], strictMcpConfig: true } } };
-
 type Harness = Awaited<ReturnType<typeof poolHarness>>;
 let h: Harness | undefined;
+// 044: no shipped entry has ACP modes any more; an injected one shows the mode is set after each opening.
+let undo: (() => void) | undefined;
 afterEach(async () => {
   await h?.cleanup();
+  undo?.();
   h = undefined;
+  undo = undefined;
 });
 
 async function idleStop(harness: Harness, id: string): Promise<void> {
@@ -29,9 +31,10 @@ async function idleStop(harness: Harness, id: string): Promise<void> {
 
 describe("one launch shape (R-556)", () => {
   for (const mode of ["strict", "agent-review"] as const satisfies readonly ConversationMode[]) {
-    it(`a stored ${mode} Claude Code conversation starts and resumes in the one shape`, async () => {
+    it(`a stored ${mode} conversation starts and resumes in the one shape`, async () => {
+      undo = injectModedAgent();
       h = await poolHarness();
-      const started = await h.pool.start("claude-code", { kind: "scratch" }, undefined, mode);
+      const started = await h.pool.start(MODED, { kind: "scratch" }, undefined, mode);
       if (!started.ok) throw new Error(started.error.detail);
       const id = started.value!.conversationId;
       await h.turn(id, "hello");
@@ -41,7 +44,8 @@ describe("one launch shape (R-556)", () => {
       const log = await h.log();
       const openings = log.filter((line) => line.method === "session/new" || line.method === "session/load");
       expect(openings.map((line) => line.method)).toEqual(["session/new", "session/load"]);
-      for (const opening of openings) expect(opening.params?.meta).toEqual(LOCK);
+      // 044: no session option rides along any more (Claude Code's tool-list lock went with it).
+      for (const opening of openings) expect(opening.params?.meta ?? null).toBeNull();
       const modes = (await h.requests()).filter((line) => line.method === "session/set_mode").map((line) => line.params?.modeId);
       expect(modes).toEqual(["default", "default"]);
       // The conversation keeps its stored label.
@@ -59,7 +63,7 @@ describe("one launch shape (R-556)", () => {
 describe("an older panel's set-mode (R-556)", () => {
   it("is refused mode-fixed for a live, a stopped and a same-mode request, and nothing reaches the agent", async () => {
     h = await poolHarness();
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     await h.turn(id, "hello");
     const before = (await h.requests()).length;
 

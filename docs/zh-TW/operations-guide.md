@@ -552,7 +552,13 @@ session 繼續,問題留著等下一次呼叫)。要**離開**的呼叫不會被
 
 ## 9.11 019:側欄對話與 broker(0.13.0 起;工具數不變仍是 37)
 
-側欄多了一個「對話」分頁:你直接和**自己電腦上已經裝好、登入好的** Claude Code 或 Codex 對話,不必切到終端機。
+> **0.29.0 起(spec 044)**:側欄只留 **Usher**。Claude Code 與 Hermes 不再出現在側欄(Codex、DeepSeek 在 0.28.0 就已離開);
+> 它們照舊走 MCP 路線,在終端機或編輯器裡用上面第 1–8 節的步驟連到你的瀏覽器。下面這一節描述的是 019 當時的設計,
+> 凡提到 Claude Code / Codex 在面板裡對話、選 agent、預設 agent、啟用開關、轉接器下載的地方,現在都只剩 Usher 一個。
+> 升級後主機啟動時會自動把這些 agent 在面板裡留下的對話從清單移除(只清 Hallpass 的索引,agent 自己的紀錄不動)、
+> 刪掉 Hallpass 為它們留下的 `agents\claude-code` 等資料夾,擴充功能也會清掉舊的 agent 選擇設定。
+
+側欄多了一個「對話」分頁:你直接和側欄裡的 **Usher**(專為側欄做的、只能用瀏覽器工具的 agent;第一次使用要先下載並登入,卡片會一步一步帶你)對話,不必切到終端機。
 原本的側欄內容整個搬進第二個分頁「連線與網站」;外部 agent 的配對卡、同意卡、計畫卡、問題卡仍疊在兩個分頁
 的上面。006 的「側欄不聊天」只對外部 agent 還成立(006 變更紀錄有註記)。使用者看到的說明在 README 的
 「Talk to your agent in the side panel」,隱私面的說明在 `PRIVACY.md`。
@@ -560,7 +566,7 @@ session 繼續,問題留著等下一次呼叫)。要**離開**的呼叫不會被
 **多了哪些程序**
 
 ```
-側欄 ──▶ service worker ──native messaging──▶ relay(native-host.js)──loopback──▶ broker(broker.js)──ACP/stdio──▶ 轉接器 ──▶ 你的 claude / codex
+側欄 ──▶ service worker ──native messaging──▶ relay(native-host.js)──loopback──▶ broker(broker.js)──ACP/stdio──▶ Usher
                                                       │                                │
                                           每個瀏覽器一個 relay                 每個「瀏覽器執行期」一個 broker
                                                                               (另外啟動 mcp-server.js 給 agent 用瀏覽器)
@@ -593,19 +599,18 @@ session 繼續,問題留著等下一次呼叫)。要**離開**的呼叫不會被
 | `brokers\<browserId>.json` | broker 的 sidecar:pid、瀏覽器執行 id、密語的 SHA-256、開始時間 | relay 寫、broker 結束時移除 |
 | `broker.log`(`broker.log.1`) | broker 日誌 | 超過 5 MB 輪替一次 |
 
-- **轉接器怎麼下載**:第一次用某個 agent,面板先跳卡片說明(Claude Code 約 60 MB、Codex 約 20 MB)、等你按「下載」。下載
+- **Usher 怎麼下載**:第一次使用,新對話先以一張卡片說明要下載什麼(約 19 MB)、等你按「下載」。下載
   由**安裝時的那個 Node.js 隨附的 `npm.cmd`** 執行 `npm ci --omit=optional --ignore-scripts --no-audit --no-fund`,
-  依據 zip 內的 `host\agents\<agent>\package.json` 與 `package-lock.json`:每個檔案都照 lockfile 的 integrity 驗證、
-  不跑任何安裝腳本、版本固定(Claude Code 的 `@agentclientprotocol/claude-agent-acp`、Codex 的
-  `@agentclientprotocol/codex-acp`,版本就是 lockfile 裡的那個,以 `packages/agent-host/src/broker/agents.ts` 為準)。
+  依據 zip 內的 `host\agents\usher\package.json` 與 `package-lock.json`:每個檔案都照 lockfile 的 integrity 驗證、
+  不跑任何安裝腳本、版本固定(版本就是 lockfile 裡的那個,以 `packages/agent-host/src/broker/agents.ts` 為準)。
   請求去 `registry.npmjs.org`(你的 npm 另有設定時依你的設定)。Hallpass 不自己寫下載或雜湊程式。
-  轉接器驅動的是**你已安裝的 CLI**(`--omit=optional` 就是不要它附帶的 CLI),所以版本、登入、設定、指示檔與 MCP
-  server 都和你的終端機一樣;測過的 CLI 版本是 Claude Code 2.1.302、Codex 0.162.1,版本不合時面板會說明、不啟動。
+  下載完要在終端機登入一次模型供應商(卡片上有指令可複製),Hallpass 不問、不存金鑰。
+  (019 當時下載的是 Claude Code、Codex 的轉接器,驅動你已安裝的 CLI;那兩個已不在側欄。)
 - **日誌**:`broker.log` 只記穩定代碼與 pid,不記對話內容,也不記密語;帶細節的行會先過同一個遮蔽器(網址裡的帳密、
   長得像 token 的長字串)。常見代碼:`broker.started`、`broker.job-ready`、`broker.job-failed`、`broker.secret-missing`、
   `broker.arguments-invalid`、`broker.agent-started`、`broker.crashed`。agent 自己的 stderr 預設不顯示。
 - **安裝包**(`npm run package`):zip 的 `host\` 多了 `broker.js`、`node_modules\koffi`(只含 win32-x64 的預建檔,
-  共 8 個檔案;koffi 的原生檔無法打包進 `broker.js`,所以是 external)和 `agents\claude-code`、`agents\codex` 各兩個檔
+  共 8 個檔案;koffi 的原生檔無法打包進 `broker.js`,所以是 external)和 `agents\usher` 兩個檔
   (`package.json`、`package-lock.json`)。`install.ps1` 缺任何一個都會在動手前停下來;`uninstall.ps1` 會刪
   `conversations.json`、`folders.json`、`agents\`、`brokers\`、`broker.log`(含 `.1`)、`conversation-consent\`,
   但**保留 `scratch\`**(連 `-Purge` 也不刪),並印出它的位置。有檔案被占用(Chrome 還開著)而刪不掉時只提醒,
@@ -619,9 +624,8 @@ session 繼續,問題留著等下一次呼叫)。要**離開**的呼叫不會被
 |---|---|---|
 | 對話分頁說主機太舊(`host-outdated`) | `%LOCALAPPDATA%\hallpass\native-host.cmd` 指向的是不是舊的 checkout / 舊的解壓縮資料夾 | 重新安裝主機(`install.ps1` 或 `npm run agent-host:install`),再重新載入擴充功能 |
 | 對話分頁說連不到 helper(`broker-unavailable`) | `broker.log` 最後幾行:`broker.job-failed`(建不起 job)、`broker.secret-missing`(relay 沒交密語)、`broker.arguments-invalid`;`brokers\` 裡的 sidecar;`relay.log` | job 失敗時附 `broker.log` 與 Windows 版本回報(不啟動 agent 是刻意的);sidecar 指向已不存在的 pid 時,重開瀏覽器 |
-| 選 agent 時說「沒有安裝」 | 終端機執行 `where claude` / `where codex` | 照官方說明安裝並先在終端機登入一次;Hallpass 不替你安裝或登入 |
-| 說版本不合 | 面板顯示的已安裝版本 vs 測過的版本 | 在終端機更新 agent,再重選;沒有任何對話被啟動 |
-| 轉接器下載失敗 | `agents\<agent>\` 底下是否還有 `.staging-*`(不該有);`npm.cmd` 是否在 Node.js 旁邊(`where npm`);公司 proxy / 內部 registry 設定(`npm config get registry`) | 按「再試一次」;失敗時不留半成品 |
+| 新對話顯示 Usher 的卡片而不是歡迎畫面 | 卡片上寫的是「需要下載」還是「需要登入」 | 照卡片:按下載;或在終端機執行卡片上的登入指令,再按「再檢查一次」;Hallpass 不替你登入 |
+| Usher 下載失敗 | `agents\<agent>\` 底下是否還有 `.staging-*`(不該有);`npm.cmd` 是否在 Node.js 旁邊(`where npm`);公司 proxy / 內部 registry 設定(`npm config get registry`) | 按「再試一次」;失敗時不留半成品 |
 | 說三個 agent 都在忙 | 有沒有三個對話都在跑 | 等一個做完或按「停止」 |
 | 說這個對話在另一個瀏覽器執行中(`in-use-elsewhere`) | 另一個瀏覽器的側欄 | 同一個對話一次只能在一個瀏覽器裡跑;到那邊停掉,或另開對話 |
 | 說需要先同意(`consent-needed`) | 「連線與網站」裡「允許側欄 agent 使用這個瀏覽器」是不是被關掉 | 打開它,或在下一次啟動對話時再同意一次 |

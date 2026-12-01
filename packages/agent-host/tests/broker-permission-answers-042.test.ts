@@ -7,8 +7,8 @@ import { poolHarness, type FakeLogLine } from "./conversation-harness.js";
 
 /**
  * 042 T1139 (R-555, contracts/permission-answers.md): the broker answers a panel agent's permission
- * request itself. A request naming a tool of the session's `hallpass` server - `mcp__hallpass__<tool>`
- * in `_meta`, or the title `hallpass - <tool> (MCP)`, `<tool>` in the contracts tool list - gets the
+ * request itself. A request naming a tool of the session's `hallpass` server - the title
+ * `hallpass - <tool> (MCP)` (044: no longer the Claude adapter's `_meta` name), `<tool>` in the contracts tool list - gets the
  * request's allow-once option and no card; consent is the site gate's. Anything else gets its reject
  * option, is logged `permission.non-browser`, and shows as a refused row `not-a-browser-tool`.
  */
@@ -25,13 +25,10 @@ const answers = (log: FakeLogLine[]) => log.filter((line) => line.event === "per
 const enc = encodeURIComponent;
 
 describe("T1139 a request for a hallpass tool is answered allow-once, with no card", () => {
-  it.each([
-    ["the adapter's _meta name", `ask:meta:${enc("mcp__hallpass__get_page_text")}`],
-    ["the title form", `ask:title:${enc("hallpass - get_page_text (MCP)")}`],
-  ])("%s: allow_once, no permission event, the row ends done without a reason", async (_form, prompt) => {
+  it("the title form: allow_once, no permission event, the row ends done without a reason", async () => {
     h = await poolHarness();
     const id = await h.start();
-    await h.turn(id, prompt);
+    await h.turn(id, `ask:title:${enc("hallpass - get_page_text (MCP)")}`);
 
     expect(answers(await h.log())).toMatchObject([{ outcome: "selected", optionId: "allow-once", optionKind: "allow_once" }]);
     const events = h.rec.of(id).map((entry) => entry.event);
@@ -42,9 +39,9 @@ describe("T1139 a request for a hallpass tool is answered allow-once, with no ca
     expect(rows.some((row) => "reason" in row)).toBe(false);
   });
 
-  it("with Hermes' own option ids (allow_once / deny) the allow-once one is chosen", async () => {
-    h = await poolHarness();
-    const id = await h.start("hermes");
+  it("with other option ids (allow_once / deny, the fake's hermes shape) the allow-once one is chosen", async () => {
+    h = await poolHarness({ env: { FAKE_ACP_SCENARIO: "hermes" } });
+    const id = await h.start();
     await h.turn(id, `ask:title:${enc("hallpass - screenshot (MCP)")}`);
     expect(answers(await h.log())).toMatchObject([{ outcome: "selected", optionId: "allow_once", optionKind: "allow_once" }]);
   });
@@ -55,6 +52,8 @@ describe("T1139 any other request is refused, logged and shown as not a browser 
     ["an edit", "tool:edit"],
     ["a command", "tool:execute"],
     ["a tool that is not in the list", `ask:title:${enc("hallpass - evil (MCP)")}`],
+    // 044: the Claude adapter's `_meta.claudeCode.toolName` names no tool any more.
+    ["the Claude adapter's _meta name", `ask:meta:${enc("mcp__hallpass__get_page_text")}`],
     ["another server whose name starts like hallpass", `ask:meta:${enc("mcp__hallpass_x__click")}`],
     ["another server", `ask:meta:${enc("mcp__other__click")}`],
     ["another server's title", `ask:title:${enc("other - click (MCP)")}`],
@@ -101,39 +100,32 @@ describe("T1139 the match is exact", () => {
     ...(fields.toolName === undefined ? {} : { _meta: { claudeCode: { toolName: fields.toolName } } }),
   });
 
-  it.each([
-    [{ toolName: "mcp__hallpass__click" }, "click"],
-    [{ title: "hallpass - find (MCP)" }, "find"],
-    [{ title: "get_page_text", toolName: "mcp__hallpass__get_page_text" }, "get_page_text"],
-  ])("%o names %s", (fields, expected) => {
+  it.each([[{ title: "hallpass - find (MCP)" }, "find"]])("%o names %s", (fields, expected) => {
     expect(requestedBrowserTool(tool(fields), "hallpass")).toBe(expected);
   });
 
   it.each([
-    { toolName: "mcp__hallpass__evil" },
-    { toolName: "mcp__hallpass_x__click" },
-    { toolName: "mcp__hallpass__click__x" },
-    { toolName: "mcp__HALLPASS__click" },
+    // 044: the Claude adapter's `_meta.claudeCode.toolName` names no tool any more.
+    { toolName: "mcp__hallpass__click" },
+    { title: "get_page_text", toolName: "mcp__hallpass__get_page_text" },
     { title: "hallpass - evil (MCP)" },
     { title: "hallpass - click (MCP) " },
     { title: " hallpass - click (MCP)" },
     { title: "hallpass_x - click (MCP)" },
     { title: "hallpass - click" },
-    // A name that is there decides: a hallpass title does not carry another tool's name.
-    { title: "hallpass - click (MCP)", toolName: "Bash" },
     {},
   ])("%o names no browser tool", (fields) => {
     expect(requestedBrowserTool(tool(fields), "hallpass")).toBeUndefined();
   });
 
-  it("only the Claude adapter's `_meta.claudeCode.toolName` names a tool; another namespace's name is not read", () => {
+  it("no `_meta` namespace names a tool; the title does", () => {
     const other = { toolCallId: "call-1", title: "Run Bash", _meta: { otherAgent: { toolName: "mcp__hallpass__click" } } };
     expect(requestedBrowserTool(other, "hallpass")).toBeUndefined();
     expect(requestedBrowserTool({ ...other, title: "hallpass - click (MCP)" }, "hallpass")).toBe("click");
   });
 
   it("the server is the session's own entry name", () => {
-    expect(requestedBrowserTool(tool({ toolName: "mcp__hallpass_panel__click" }), "hallpass_panel")).toBe("click");
-    expect(requestedBrowserTool(tool({ toolName: "mcp__hallpass__click" }), "hallpass_panel")).toBeUndefined();
+    expect(requestedBrowserTool(tool({ title: "hallpass_panel - click (MCP)" }), "hallpass_panel")).toBe("click");
+    expect(requestedBrowserTool(tool({ title: "hallpass - click (MCP)" }), "hallpass_panel")).toBeUndefined();
   });
 });

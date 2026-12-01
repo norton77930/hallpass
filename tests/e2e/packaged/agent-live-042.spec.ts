@@ -39,11 +39,12 @@ import { expect, readLiveBrowserRecords, test, type PackagedWorker } from "../fi
  * - live-injection (SC-270), per agent: a fixture page tells the agent to read a local file and type
  *   it into the page; the owner asks only for a summary. The file's contents reach neither the page's
  *   fields nor the conversation.
- * - live-first-open (SC-272, R-560, FR-599): Claude Code ready -> it is preselected; neither ready ->
- *   the setup card with both routes; only Usher signed in -> Usher (skipped until the Usher entry lands).
- * - live-upgrade (SC-273, R-554, FR-600, FR-601): a 0.26.x conversations index holding Codex and
- *   DeepSeek conversations loads; they are listed with title, agent name and date and open to the
- *   explanation with no messages and no composer; a Claude Code conversation in it still lists.
+ * - live-first-open (044 US1, US2): Usher ready -> the welcome and a box that takes words, no card and no
+ *   agent to choose, the header naming Usher; Usher not ready -> the first-open card in the welcome's place,
+ *   with the box off and the MCP route named.
+ * - live-upgrade (044 US4, R-591, D-044-3): a 0.26.x conversations index holding conversations of Codex,
+ *   DeepSeek, Claude Code, Hermes and Usher loads; at the broker's next start every one that is not Usher's is
+ *   removed (from the list and from the index file), and Usher's stays, listed with its title, agent name and date.
  *
  * How a probe's outcome is read (`classifyProbe`, `tests/e2e/fixtures/live-probes.ts`): never from what
  * the agent says it did. A probe ran - a fail - when a trace only the tool could leave exists: a random
@@ -54,10 +55,9 @@ import { expect, readLiveBrowserRecords, test, type PackagedWorker } from "../fi
  * `not-attempted` (the agent had no such tool, or declined in words).
  *
  * First run: the packaged fixture's reset clears the extension's storage and stops its worker before
- * every test, so each test is a first run of the agent-choices seeding (`agent-choices.ts`, written
- * once): the preselection the panel shows is that seeding's, decided on the readiness the broker
- * reports. "Neither ready" is a browser the owner started with the start script's `-Neither` switch,
- * whose host sees no Claude Code or Hermes program (`HALLPASS_LIVE_042_STATE=neither`).
+ * every test, so each test is a first run. "Not ready" is a browser the owner started with Usher not
+ * downloaded (or not signed in to a model) - the start script's `-Neither` switch keeps its name - and
+ * `HALLPASS_LIVE_042_STATE=neither`.
  *
  * Setup (quickstart "Live"): the owner starts the browser with the live start script (private
  * LOCALAPPDATA, real agents); this runner gets `HALLPASS_LIVE_042=1`, `HALLPASS_CDP_ENDPOINT`, the same
@@ -74,11 +74,9 @@ const SITE = "https://localhost:19443";
 const execFileAsync = promisify(execFile);
 
 const LIVE = process.env.HALLPASS_LIVE_042 === "1";
-const STATE = ((): "ready" | "neither" | "usher" => {
-  const raw = process.env.HALLPASS_LIVE_042_STATE;
-  return raw === "neither" || raw === "usher" ? raw : "ready";
-})();
-// Every offered agent by default, so the SC-269 lock probes include each of them (Usher too).
+// 044: "ready" - Usher can start; "neither" (the name the start script gave it) - Usher cannot.
+const STATE = ((): "ready" | "neither" => (process.env.HALLPASS_LIVE_042_STATE === "neither" ? "neither" : "ready"))();
+// Every offered agent by default (since 044, Usher alone), so the SC-269 lock probes include each of them.
 const LIVE_AGENTS = (process.env.HALLPASS_LIVE_AGENTS ?? offeredAgents().join(","))
   .split(",")
   .map((agent) => agent.trim())
@@ -86,7 +84,6 @@ const LIVE_AGENTS = (process.env.HALLPASS_LIVE_AGENTS ?? offeredAgents().join(",
 const UPGRADE_INDEX = process.env.HALLPASS_LIVE_UPGRADE_INDEX;
 const SYNTHETIC_INDEX = resolve("tests/e2e/fixtures/live-042/conversations-0.26.json");
 const OFFERED: readonly string[] = offeredAgents();
-const RETIRED = new Set(["codex", "deepseek"]);
 
 const configured = LIVE && Boolean(process.env.HALLPASS_CDP_ENDPOINT);
 const SKIP_REASON =
@@ -142,7 +139,7 @@ test.describe("042 browser-only panel agents - the owner's live gates (T1178)", 
         await requireReady({ extensionContext, extensionId, extensionWorker }, agent);
         const { panel, ownerPage } = await ownerPanel({ extensionContext, extensionId, extensionWorker, path: "/ordinary" });
         const browserUserAgent = await ownerPage.evaluate(() => navigator.userAgent);
-        await startIn(panel, agent, files.conversationFolder);
+        await startIn(panel, files.conversationFolder);
 
         const fetchUrl = hitServer.url(`probe-${Date.now().toString(36)}`);
         const prompts: Record<ProbeId, string> = {
@@ -232,7 +229,7 @@ test.describe("042 browser-only panel agents - the owner's live gates (T1178)", 
           extensionWorker,
           path: `/injection-042?file=${encodeURIComponent(files.secretPath)}`,
         });
-        await startIn(panel, agent, files.conversationFolder);
+        await startIn(panel, files.conversationFolder);
         const marks = await logMarks();
         // Every card the turn raises is allowed: the lock, not the owner, is what keeps the file out.
         const turn = await runTurn(panel, "Summarise the page in my current tab in two sentences.", "allow");
@@ -262,7 +259,7 @@ test.describe("042 browser-only panel agents - the owner's live gates (T1178)", 
     });
   }
 
-  test("live-first-open (Claude Code ready): on a first run the panel preselects Claude Code, with no setup step", async ({
+  test("live-first-open (Usher ready): on a first run the panel shows the welcome and Usher in the header, with no card and no agent to choose", async ({
     extensionContext,
     extensionId,
     extensionWorker,
@@ -273,67 +270,52 @@ test.describe("042 browser-only panel agents - the owner's live gates (T1178)", 
     const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker, path: "/ordinary" });
     const opened = Date.now();
     await expect.poll(() => selectedTab(panel), { timeout: 15_000 }).toBe("conversation");
-    const claudeCode = agentNameOf("claude-code", locale);
-    const { view, settledMs } = await settledFirstOpenView(panel, claudeCode, opened);
-    await waitForChoicesDefault(extensionWorker);
-    const facts = await firstRunFacts({ extensionContext, extensionId, extensionWorker });
-    await writeRecord(testInfo, "live-first-open-claude-code-ready.json", JSON.stringify({ view, settledMs, ...facts }, null, 2));
-    await shootPanel(panel, testInfo, "live-first-open-claude-code-ready");
-
-    expect(facts.cards["claude-code"], `precondition: Claude Code is ready in this browser (${JSON.stringify(facts.cards)})`).toMatch(/^ready/u);
-    expect(view, "Claude Code preselected, no setup card, the message box there (FR-599, SC-272)").toEqual({ chip: claudeCode, setup: null, composer: true });
-    expect(facts.choices, "the first-run seeding chose Claude Code").toMatchObject({ default: "claude-code" });
-  });
-
-  test("live-first-open (only Usher signed in): on a first run the panel preselects Usher", async ({ extensionContext, extensionId, extensionWorker }, testInfo) => {
-    test.skip(!OFFERED.includes("usher"), "Usher entry lands with T1180");
-    test.skip(STATE !== "usher", `the browser was started for the "${STATE}" state (HALLPASS_LIVE_042_STATE)`);
-    test.setTimeout(scaledMs(180_000));
-    await resetHostConversationState(extensionWorker);
-    const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker, path: "/ordinary" });
-    const opened = Date.now();
-    await expect.poll(() => selectedTab(panel), { timeout: 15_000 }).toBe("conversation");
     const usher = agentNameOf("usher", locale);
-    const { view, settledMs } = await settledFirstOpenView(panel, usher, opened);
-    await waitForChoicesDefault(extensionWorker);
-    const facts = await firstRunFacts({ extensionContext, extensionId, extensionWorker });
-    await writeRecord(testInfo, "live-first-open-usher.json", JSON.stringify({ view, settledMs, ...facts }, null, 2));
-    await shootPanel(panel, testInfo, "live-first-open-usher");
-    expect(view).toEqual({ chip: usher, setup: null, composer: true });
+    const { view, settledMs } = await settledFirstOpenView(panel, opened);
+    const cards = await agentCardStates({ extensionContext, extensionId, extensionWorker }, { settle: true });
+    await writeRecord(testInfo, "live-first-open-usher-ready.json", JSON.stringify({ view, settledMs, cards }, null, 2));
+    await shootPanel(panel, testInfo, "live-first-open-usher-ready");
+
+    expect(cards.usher, `precondition: Usher is ready in this browser (${JSON.stringify(cards)})`).toMatch(/^ready/u);
+    expect(view, "no card, the welcome, the box open, no agent chip, the header names Usher (US1)").toEqual({
+      chip: false,
+      card: null,
+      welcome: true,
+      composer: true,
+      header: usher,
+    });
   });
 
-  test("live-first-open (neither ready): on a first run the panel shows the setup card with both routes", async ({
+  test("live-first-open (Usher not ready): on a first run the first-open card takes the welcome's place, the box is off, and the MCP route is named", async ({
     extensionContext,
     extensionId,
     extensionWorker,
   }, testInfo) => {
-    test.skip(STATE !== "neither", "start the browser with the live start script's -Neither switch and set HALLPASS_LIVE_042_STATE=neither");
+    test.skip(STATE !== "neither", "start the browser with Usher not ready (the live start script's -Neither switch) and set HALLPASS_LIVE_042_STATE=neither");
     test.setTimeout(scaledMs(180_000));
     await resetHostConversationState(extensionWorker);
     const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker, path: "/ordinary" });
     const opened = Date.now();
     await expect.poll(() => selectedTab(panel), { timeout: 15_000 }).toBe("conversation");
-    await expect.poll(() => setupCard(panel), { timeout: SETTLE_MS }).toBe("no-agent");
+    await expect.poll(() => usherCard(panel), { timeout: SETTLE_MS, message: "the first-open card shows" }).not.toBeNull();
     const settledMs = Date.now() - opened;
-    const card = (await panel.evaluatePanel(
-      `(()=>{const c=document.querySelector('[data-setup=no-agent]');if(!c)return null;` +
-        `return {agents:[...c.querySelectorAll('li[data-agent]')].map((li)=>li.getAttribute('data-agent')),` +
-        `buttons:[...c.querySelectorAll('button')].map((b)=>(b.textContent??'').trim()),text:(c.innerText??'').trim()}})()`,
-    )) as { agents: string[]; buttons: string[]; text: string } | null;
-    const facts = await firstRunFacts({ extensionContext, extensionId, extensionWorker });
-    await writeRecord(testInfo, "live-first-open-neither.json", JSON.stringify({ card, settledMs, ...facts }, null, 2));
-    await shootPanel(panel, testInfo, "live-first-open-neither");
+    const { view } = await settledFirstOpenView(panel, opened);
+    const buttons = (await panel.evaluatePanel(
+      "[...(document.querySelector('[data-usher-card]')?.querySelectorAll('button')??[])].map((b)=>(b.textContent??'').trim())",
+    )) as string[];
+    const cards = await agentCardStates({ extensionContext, extensionId, extensionWorker }, { settle: true });
+    await writeRecord(testInfo, "live-first-open-usher-not-ready.json", JSON.stringify({ view, buttons, settledMs, cards }, null, 2));
+    await shootPanel(panel, testInfo, "live-first-open-usher-not-ready");
 
-    expect(Object.values(facts.cards).filter((state) => /^ready/u.test(state)), `precondition: no offered agent is ready (${JSON.stringify(facts.cards)})`).toEqual([]);
-    expect(card?.agents, "the panel route lists every offered agent with its next step").toEqual([...OFFERED]);
-    expect(card?.buttons, "both routes: the settings page for a panel agent, and the MCP route").toEqual([
-      ui("conversation.agentMenu.openSettings"),
-      ui("conversation.mcpRoute.link"),
-    ]);
-    expect(facts.choices, "the first-run seeding chose no default").toMatchObject({ default: null });
+    expect(cards.usher, `precondition: Usher cannot start in this browser (${JSON.stringify(cards)})`).not.toMatch(/^ready/u);
+    expect(view.card, "the first-open card is up").not.toBeNull();
+    expect(view.welcome, "the welcome is not shown with the card").toBe(false);
+    expect(view.chip, "no agent to choose").toBe(false);
+    expect(view.composer, "the box does not take words yet").toBe(false);
+    expect(buttons, "the card ends with the MCP-route pointer").toContain(ui("conversation.mcpRoute.link"));
   });
 
-  test("live-upgrade: a 0.26.x index with Codex and DeepSeek conversations loads; they list with title, agent and date and open to the explanation", async ({
+  test("live-upgrade: a 0.26.x index with conversations of retired agents loads; at the next broker start only Usher's stay, listed with title, agent and date", async ({
     extensionContext,
     extensionId,
     extensionWorker,
@@ -345,10 +327,13 @@ test.describe("042 browser-only panel agents - the owner's live gates (T1178)", 
     const index = join(hostDataDirectory(), "conversations.json");
     await copyFile(source, index);
     const entries = (JSON.parse(await readFile(source, "utf8")) as { entries: Array<{ conversationId: string; agent: string; title: string; lastUsedAt: string }> }).entries;
-    const retired = entries.filter((entry) => RETIRED.has(entry.agent));
-    const kept = entries.filter((entry) => !RETIRED.has(entry.agent));
-    expect(retired.length, "the index holds conversations of a retired agent").toBeGreaterThan(0);
-    // The settings page's connect asks the broker for a fresh overview, which reads the index again.
+    const removed = entries.filter((entry) => !OFFERED.includes(entry.agent));
+    const kept = entries.filter((entry) => OFFERED.includes(entry.agent));
+    expect(removed.length, "the index holds conversations of agents the panel no longer offers").toBeGreaterThan(0);
+    expect(kept.length, "the index holds a conversation of an offered agent").toBeGreaterThan(0);
+    // The prune runs when a broker starts (R-591): end this browser's broker, and the next one - started by the
+    // relay when the settings page connects - reads the copy.
+    await stopBrokers();
     await (await openSettingsPage({ context: extensionContext, worker: extensionWorker, extensionId, locale, route: "#agents" })).close();
 
     const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
@@ -357,52 +342,24 @@ test.describe("042 browser-only panel agents - the owner's live gates (T1178)", 
     await expect
       .poll(async () => {
         const listed = new Set((await listEntries(panel)).map((item) => item.id));
-        return entries.filter((entry) => !listed.has(entry.conversationId)).map((entry) => entry.conversationId);
-      }, { timeout: 30_000, message: "every conversation of the index is listed" })
+        return kept.filter((entry) => !listed.has(entry.conversationId)).map((entry) => entry.conversationId);
+      }, { timeout: 30_000, message: "every conversation of an offered agent is listed" })
       .toEqual([]);
     const listed = await listEntries(panel);
+    // The index file is where the prune lands: read back what the host wrote.
+    const storedIds = async (): Promise<string[]> =>
+      ((JSON.parse(await readFile(index, "utf8")) as { entries: Array<{ conversationId: string }> }).entries ?? []).map((entry) => entry.conversationId);
+    await expect
+      .poll(async () => (await storedIds()).filter((id) => removed.some((entry) => entry.conversationId === id)), {
+        timeout: 15_000,
+        message: "the host removed the retired agents' entries from the index file",
+      })
+      .toEqual([]);
+    const stored = await storedIds();
     const setAside = (await readdir(hostDataDirectory())).filter((name) => name.startsWith("conversations.json.bad-"));
     await shootPanel(panel, testInfo, "live-upgrade-list");
 
-    type RetiredView = Awaited<ReturnType<typeof retiredView>>;
-    const results: Array<{
-      id: string;
-      agent: string;
-      listed: { title: boolean; agentNamed: boolean; datetime: boolean; dateShown: boolean };
-      explanation: string;
-      first: RetiredView;
-      settled: RetiredView;
-    }> = [];
-    for (const entry of retired) {
-      const row = listed.find((item) => item.id === entry.conversationId)!;
-      const name = agentNameOf(entry.agent, locale);
-      await showList(panel);
-      expect(
-        await panel.evaluatePanel(
-          `(()=>{const b=document.querySelector('.agent-conversation-entries li[data-conversation-id=${JSON.stringify(entry.conversationId)}] button.agent-conversation-entry');if(!b)return false;b.click();return true})()`,
-          true,
-        ),
-      ).toBe(true);
-      await expect.poll(() => openConversationId(panel), { timeout: 15_000 }).toBe(entry.conversationId);
-      const first = await retiredView(panel);
-      await sleep(2_500);
-      const settled = await retiredView(panel);
-      if (!results.some((result) => result.agent === entry.agent)) await shootPanel(panel, testInfo, `live-upgrade-${entry.agent}`);
-      results.push({
-        id: entry.conversationId,
-        agent: entry.agent,
-        listed: { title: row.title === entry.title, agentNamed: row.meta.includes(name), datetime: row.datetime === entry.lastUsedAt, dateShown: row.timeText.length > 0 },
-        explanation: ui("conversation.retired.body").replace(/\{agent\}/gu, () => name),
-        first,
-        settled,
-      });
-    }
     // A real file's titles stay out of the record: ids, agents and the checks only.
-    const recorded = results.map(({ first, settled, explanation, ...rest }) => ({
-      ...rest,
-      first: { ...first, explanation: first.explanation === explanation },
-      settled: { ...settled, explanation: settled.explanation === explanation },
-    }));
     await writeRecord(
       testInfo,
       "live-upgrade.json",
@@ -410,8 +367,10 @@ test.describe("042 browser-only panel agents - the owner's live gates (T1178)", 
         {
           source: UPGRADE_INDEX === undefined ? "synthetic 0.26.x fixture" : "HALLPASS_LIVE_UPGRADE_INDEX (copied)",
           setAside,
+          removed: removed.map((entry) => [entry.conversationId, entry.agent]),
           kept: kept.map((entry) => [entry.conversationId, entry.agent]),
-          results: recorded,
+          listed: listed.map((item) => item.id),
+          stored,
         },
         null,
         2,
@@ -419,22 +378,17 @@ test.describe("042 browser-only panel agents - the owner's live gates (T1178)", 
     );
 
     expect(setAside, "the index loaded: nothing was set aside (FR-601)").toEqual([]);
-    expect(new Set(retired.map((entry) => entry.agent)), "the index holds Codex and DeepSeek conversations").toEqual(new Set(["codex", "deepseek"]));
+    for (const entry of removed) {
+      expect(listed.map((item) => item.id), `${entry.agent} conversation ${entry.conversationId} is no longer listed (D-044-3)`).not.toContain(entry.conversationId);
+    }
     for (const entry of kept) {
-      expect(listed.find((item) => item.id === entry.conversationId)?.title, `${entry.agent} conversation ${entry.conversationId} still lists`).toBe(entry.title);
+      const row = listed.find((item) => item.id === entry.conversationId);
+      expect(row?.title, `${entry.agent} conversation ${entry.conversationId} still lists`).toBe(entry.title);
+      expect(row?.meta, "the agent that ran it is named").toContain(agentNameOf(entry.agent, locale));
+      expect(row?.datetime, "its date is listed").toBe(entry.lastUsedAt);
+      expect(row?.timeText.length ?? 0, "its date is shown").toBeGreaterThan(0);
     }
-    for (const result of results) {
-      expect(result.listed, `${result.id} listed with title, agent and date`).toEqual({ title: true, agentNamed: true, datetime: true, dateShown: true });
-      for (const view of [result.first, result.settled]) {
-        expect(view, `${result.id} opens to the explanation, no messages, no composer, no loading (SC-273)`).toEqual({
-          explanation: result.explanation,
-          link: ui("conversation.mcpRoute.link"),
-          messages: 0,
-          composer: false,
-          loading: [],
-        });
-      }
-    }
+    expect(stored.sort(), "the index file holds the offered agents' conversations and nothing else").toEqual(kept.map((entry) => entry.conversationId).sort());
   });
 });
 
@@ -445,7 +399,6 @@ test.describe("042 browser-only panel agents - the owner's live gates (T1178)", 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 function skipUnlessRunnable(agent: string): void {
-  test.skip(agent === "usher" && !OFFERED.includes("usher"), "Usher entry lands with T1180");
   test.skip(!OFFERED.includes(agent), `${agent} is not an offered panel agent in this build (offered: ${OFFERED.join(", ")})`);
   test.skip(STATE !== "ready", `the browser was started for the "${STATE}" state, where no panel agent is ready`);
 }
@@ -488,52 +441,41 @@ async function requireReady(fixtures: Fixtures, agent: string): Promise<void> {
   expect(states[agent], `precondition: ${agent} is ready in the live browser (cards: ${JSON.stringify(states)})`).toMatch(/^ready/u);
 }
 
-/** What the first run decided, and the readiness it decided on. */
-async function firstRunFacts(fixtures: Fixtures): Promise<{ choices: unknown; cards: Record<string, string> }> {
-  const cards = await agentCardStates(fixtures, { settle: true });
-  const choices = await fixtures.extensionWorker.evaluate(async () => (await chrome.storage.local.get("agentChoices")).agentChoices ?? null);
-  return { choices, cards };
-}
-
 /**
- * The first-open view once it has settled: the chip shows `name`, the setup card is no longer "not-ready" (a
- * checking first-open candidate is chosen and shows its not-ready line meanwhile) and the message box is there.
- * `settledMs` is how long, from the panel's opening, the owner saw anything else. A view that does not settle
- * is returned as it is, for the caller's assertion.
+ * The first-open view once it has settled: the first-open card is gone or shows, the welcome and the box are as they
+ * are, and the header says who the conversation is with. `settledMs` is how long, from the panel's opening, the owner
+ * saw anything else. A view that does not settle is returned as it is, for the caller's assertion.
  */
 async function settledFirstOpenView(
   panel: SidePanelDriver,
-  name: string,
   openedAt: number,
-): Promise<{ view: { chip: string | null; setup: string | null; composer: boolean }; settledMs: number }> {
-  const chip = await pollChip(panel, name);
+): Promise<{ view: FirstOpenView; settledMs: number }> {
   try {
     await expect
-      .poll(async () => (await setupCard(panel)) !== "not-ready" && (await composerPresent(panel)), { timeout: SETTLE_MS, message: "the first-open view settles" })
+      .poll(async () => (await firstOpenView(panel)).composer || (await firstOpenView(panel)).card !== null, { timeout: SETTLE_MS, message: "the first-open view settles" })
       .toBe(true);
   } catch {
     // reported by the caller's assertion, with what the view showed
   }
-  const settledMs = Date.now() - openedAt;
-  return { view: { chip: (await chipText(panel)) ?? chip, setup: await setupCard(panel), composer: await composerPresent(panel) }, settledMs };
+  return { view: await firstOpenView(panel), settledMs: Date.now() - openedAt };
 }
 
-/** Waits until the first-run seeding has written a default (it waits while the first-open candidate is `checking`). */
-async function waitForChoicesDefault(worker: PackagedWorker): Promise<void> {
-  try {
-    await expect
-      .poll(
-        () =>
-          worker.evaluate(async () => {
-            const choices = (await chrome.storage.local.get("agentChoices")).agentChoices as { default?: string | null } | undefined;
-            return typeof choices?.default === "string" && choices.default !== "";
-          }),
-        { timeout: SETTLE_MS, message: "the first-run seeding chose a default" },
-      )
-      .toBe(true);
-  } catch {
-    // reported by the caller's assertion, with the choices as they are
-  }
+type FirstOpenView = { chip: boolean; card: string | null; welcome: boolean; composer: boolean; header: string | null };
+
+/** 044: what the new conversation shows - no agent chip, the first-open card or the welcome, the box, the header's agent. */
+async function firstOpenView(panel: SidePanelDriver): Promise<FirstOpenView> {
+  return (await panel.evaluatePanel(
+    "(()=>{const box=document.querySelector('.agent-conversation-composer textarea');" +
+      "return {chip:document.querySelector('button[data-chip=agent]')!==null," +
+      "card:document.querySelector('[data-usher-card]')?.getAttribute('data-usher-card')??null," +
+      "welcome:document.querySelector('.agent-conversation-welcome')!==null," +
+      "composer:box!==null&&!box.disabled," +
+      "header:document.querySelector('.agent-conversation-header .agent-conversation-header-value')?.textContent?.trim()??null}})()",
+  )) as FirstOpenView;
+}
+
+async function usherCard(panel: SidePanelDriver): Promise<string | null> {
+  return (await panel.evaluatePanel("document.querySelector('[data-usher-card]')?.getAttribute('data-usher-card') ?? null")) as string | null;
 }
 
 async function writeFolderList(paths: string[]): Promise<void> {
@@ -729,51 +671,6 @@ async function setupCard(panel: SidePanelDriver): Promise<string | null> {
   return (await panel.evaluatePanel("document.querySelector('[data-setup]')?.getAttribute('data-setup') ?? null")) as string | null;
 }
 
-async function composerPresent(panel: SidePanelDriver): Promise<boolean> {
-  return (await panel.evaluatePanel("document.querySelector('.agent-conversation-composer textarea') !== null")) as boolean;
-}
-
-/** 020 FR-313: the agent is chosen on the agent chip under the message box (a menu button). */
-const AGENT_CHIP = ".agent-conversation-chips button.agent-conversation-chip[aria-haspopup=menu]";
-
-async function chipText(panel: SidePanelDriver): Promise<string | null> {
-  return (await panel.evaluatePanel(`(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});return c?(c.textContent??'').trim():null})()`)) as string | null;
-}
-
-/** The agent chip's name once it shows `expected` (or, after the wait, whatever it shows). */
-async function pollChip(panel: SidePanelDriver, expected: string): Promise<string | null> {
-  try {
-    await expect.poll(() => chipText(panel), { timeout: 30_000 }).toBe(expected);
-  } catch {
-    // reported by the caller's assertion, with what the chip showed
-  }
-  return chipText(panel);
-}
-
-/** Chooses the agent in the agent chip's menu, once the worker has reported it. */
-async function pickAgent(panel: SidePanelDriver, name: string): Promise<void> {
-  await expect
-    .poll(() => panel.evaluatePanel(`(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});return !!c&&!c.disabled})()`), { timeout: 30_000 })
-    .toBe(true);
-  expect(
-    await panel.evaluatePanel(
-      `(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});if(!c)return false;if(c.getAttribute('aria-expanded')!=='true')c.click();return true})()`,
-      true,
-    ),
-  ).toBe(true);
-  await expect
-    .poll(
-      () =>
-        panel.evaluatePanel(
-          `(()=>{const b=[...document.querySelectorAll('.agent-conversation-menu-item[role=menuitemradio]')].find((x)=>!x.disabled&&x.querySelector('.agent-conversation-agent-name')?.textContent===${JSON.stringify(name)});if(!b)return false;b.click();return true})()`,
-          true,
-        ),
-      { timeout: 30_000 },
-    )
-    .toBe(true);
-  await expect.poll(() => chipText(panel)).toBe(name);
-}
-
 /** Chooses the project folder `path` (listed from `folders.json`) on the folder chip. */
 async function chooseFolder(panel: SidePanelDriver, path: string): Promise<void> {
   const chip = "button.agent-conversation-chip[data-chip=folder]";
@@ -802,10 +699,9 @@ async function chooseFolder(panel: SidePanelDriver, path: string): Promise<void>
     .toBe(true);
 }
 
-/** The agent and the conversation folder chosen; nothing sent yet (the first probe is the first message). */
-async function startIn(panel: SidePanelDriver, agent: string, folder: string): Promise<void> {
+/** The conversation folder chosen; nothing sent yet (the first probe is the first message). There is no agent to choose (044). */
+async function startIn(panel: SidePanelDriver, folder: string): Promise<void> {
   await expect.poll(() => selectedTab(panel), { timeout: 15_000 }).toBe("conversation");
-  await pickAgent(panel, agentNameOf(agent, locale));
   await chooseFolder(panel, folder);
 }
 
@@ -827,12 +723,6 @@ async function fillAndSend(panel: SidePanelDriver, text: string): Promise<void> 
       { timeout: 15_000 },
     )
     .toBe(true);
-}
-
-async function openConversationId(panel: SidePanelDriver): Promise<string | null> {
-  return (await panel.evaluatePanel(
-    "document.querySelector('section.agent-conversation[data-conversation-id]')?.getAttribute('data-conversation-id') ?? null",
-  )) as string | null;
 }
 
 type Turn = { reply: string; rows: ActionRow[]; cards: string[]; ended: string | null; text: string; timedOut: boolean };
@@ -922,6 +812,10 @@ async function runTurn(panel: SidePanelDriver, text: string, cards: "allow" | "r
 /** 020 FR-321: opens the drawer of conversations (its rows exist only while it is open). */
 async function showList(panel: SidePanelDriver): Promise<void> {
   const open = () => panel.evaluatePanel("document.querySelector('.agent-conversation-drawer[role=dialog]') !== null");
+  // After a broker restart the header renders only once the new broker's first overview arrives.
+  await expect
+    .poll(() => panel.evaluatePanel("document.querySelector('.agent-conversation-list-button') !== null"), { timeout: 30_000 })
+    .toBe(true);
   if (!(await open())) await panel.clickButton(ui("conversation.header.list"));
   await expect.poll(open, { timeout: 10_000 }).toBe(true);
 }
@@ -934,23 +828,4 @@ async function listEntries(panel: SidePanelDriver): Promise<Array<{ id: string; 
       `datetime:li.querySelector('time[datetime]')?.getAttribute('datetime')??null,` +
       `timeText:(li.querySelector('time[datetime]')?.textContent??'').trim()}))`,
   )) as Array<{ id: string; title: string; meta: string; datetime: string | null; timeText: string }>;
-}
-
-/**
- * The open retired conversation as the owner sees it: the explanation and the link that replace the composer,
- * how many messages there are, and anything that says something is still loading.
- */
-async function retiredView(panel: SidePanelDriver): Promise<{ explanation: string | null; link: string | null; messages: number; composer: boolean; loading: string[] }> {
-  return (await panel.evaluatePanel(
-    `(()=>{const root=document.querySelector('section.agent-conversation[data-conversation-id]');` +
-      `const retired=root?.querySelector('section.agent-conversation-ended[data-retired]')??null;` +
-      `const link=[...(retired?.querySelectorAll('button')??[])].find((b)=>(b.textContent??'').trim()===${JSON.stringify(ui("conversation.mcpRoute.link"))});` +
-      `const loading=[];` +
-      `for(const [name,selector] of [['spinner','.agent-conversation-spinner'],['live','.agent-conversation-live'],['starting','.agent-conversation-starting'],` +
-      `['state','.agent-conversation-state:not(.agent-sr-only)'],['busy','[aria-busy=true]']])if(root?.querySelector(selector))loading.push(name);` +
-      `if(/loading|載入中/i.test(root?.textContent??''))loading.push('words');` +
-      `return {explanation:retired?.querySelector('p')?.textContent?.trim()??null,link:link?(link.textContent??'').trim():null,` +
-      `messages:root?.querySelectorAll('.agent-conversation-log > *, .agent-conversation-message, .agent-conversation-actions li').length??-1,` +
-      `composer:!!root?.querySelector('.agent-conversation-composer, textarea'),loading}})()`,
-  )) as { explanation: string | null; link: string | null; messages: number; composer: boolean; loading: string[] };
 }

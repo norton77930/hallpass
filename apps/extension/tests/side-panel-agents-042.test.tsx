@@ -5,7 +5,6 @@ import {
   agentPanelCommandSchema,
   panelAgentEntry,
   panelAgents,
-  type AgentChoices,
   type ConversationAgentAvailability,
   type ConversationPanelState,
 } from "@hallpass/contracts";
@@ -25,18 +24,13 @@ const settle = async () => {
     await Promise.resolve();
   });
 };
-const agentChip = () => document.querySelector<HTMLButtonElement>("button[data-chip=agent]")!;
 const sendButton = (locale: "en-US" | "zh-TW" = "en-US") =>
   screen.getByRole("button", { name: lookup("conversation.composer.send", locale) }) as HTMLButtonElement;
-const rows = () => within(screen.getByRole("menu")).getAllByRole("menuitemradio");
 
 const ready = (agent: ConversationAgentAvailability["agent"]): ConversationAgentAvailability => ({ agent, availability: "ready", version: "1.0.0" });
-const everyAgent = (): ConversationAgentAvailability[] => [ready("claude-code"), ready("codex"), ready("hermes"), ready("deepseek")];
-const ALL_ENABLED: AgentChoices = { enabled: { "claude-code": true, usher: true, codex: true, hermes: true, deepseek: true }, default: null };
 const state = (extra: Partial<ConversationPanelState> = {}): ConversationPanelState => ({
   ...CONVERSATION_READY,
-  agents: everyAgent(),
-  choices: ALL_ENABLED,
+  agents: [ready("usher")],
   ...extra,
 });
 
@@ -59,23 +53,12 @@ describe("T1150 the panel reads the entries", () => {
     await settle();
   }
 
-  it("the agent menu lists the offered entries with the entry's name and mark, and no retired agent", async () => {
+  it("offers no agent chip and no agent menu: Usher is the one agent, named in the header", async () => {
     await open(state());
-    fireEvent.click(agentChip());
 
-    const offered = panelAgents();
-    expect(rows().map((row) => row.querySelector(".agent-conversation-agent-name")?.textContent)).toEqual(offered.map((entry) => entry.names["en-US"]));
-    expect(rows().map((row) => row.querySelector(".agent-conversation-agent-badge")?.textContent)).toEqual(offered.map((entry) => entry.mark));
-    for (const retired of ["Codex", "DeepSeek"]) expect(screen.queryByText(retired)).toBeNull();
-  });
-
-  it("says the agent's name from the entry in the other locale too", async () => {
-    await open(state(), "zh-TW");
-    fireEvent.click(agentChip());
-
-    expect(rows().map((row) => row.querySelector(".agent-conversation-agent-name")?.textContent)).toEqual(
-      panelAgents().map((entry) => entry.names["zh-TW"]),
-    );
+    expect(document.querySelector("button[data-chip=agent]")).toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(panelAgents().map((entry) => entry.id)).toEqual(["usher"]);
   });
 
   it("offers no mode choice: no mode chip in a new conversation or an open one", async () => {
@@ -88,26 +71,26 @@ describe("T1150 the panel reads the entries", () => {
     expect(document.querySelector("[role=menu]")).toBeNull();
   });
 
-  it("a new conversation starts without a mode, in the folder and agent on the chips", async () => {
+  it("a new conversation starts without a mode, in the folder on the chip, for Usher", async () => {
     await open(state());
     fireEvent.change(document.querySelector(".agent-conversation-composer textarea")!, { target: { value: "hello" } });
     fireEvent.click(sendButton());
 
     const start = commandsSent(port).find((command) => (command as { type: string }).type === "ui.conversation.start") as { payload: Record<string, unknown> };
-    expect(start.payload["agent"]).toBe("claude-code");
+    expect(start.payload["agent"]).toBe("usher");
     expect("mode" in start.payload).toBe(false);
     for (const command of port.sent) expect(agentPanelCommandSchema.safeParse(command).success).toBe(true);
     expect(commandsSent(port).some((command) => (command as { type: string }).type === "ui.conversation.set-mode")).toBe(false);
   });
 
   it("a first use says the entry's own notes instead of the general sentence", async () => {
-    await open(state({ consent: "unknown", choices: { ...ALL_ENABLED, default: "hermes" } }));
+    await open(state({ consent: "unknown" }));
     fireEvent.change(document.querySelector(".agent-conversation-composer textarea")!, { target: { value: "hi" } });
     fireEvent.click(sendButton());
 
-    const [note] = panelAgents().find((entry) => entry.id === "hermes")!.notes["en-US"];
+    const [note] = panelAgents().find((entry) => entry.id === "usher")!.notes["en-US"];
     expect(screen.getByText(note!)).toBeTruthy();
-    expect(screen.queryByText(ui("conversation.firstUse.settings").replace("{agent}", "Hermes"))).toBeNull();
+    expect(screen.queryByText(ui("conversation.firstUse.settings").replace("{agent}", "Usher"))).toBeNull();
   });
 });
 
@@ -131,33 +114,20 @@ describe("T1150 an agent that needs to sign in says what to do first (FR-593)", 
         port,
         withConversation(
           state({
-            agents: [{ agent: "claude-code", availability: "needs-sign-in" }, ready("hermes")],
-            choices: { ...ALL_ENABLED, default: "claude-code" },
+            agents: [{ agent: "usher", availability: "needs-sign-in" }],
           }),
         ),
       );
       await settle();
 
-      const step = panelAgentEntry("claude-code").signIn.nextStep[locale];
-      expect(screen.getByText(step)).toBeTruthy();
+      // 044: the card's sign-in step carries the entry's own terminal command (the sentence around it is the card's).
+      const command = panelAgentEntry("usher").signIn.command!;
+      expect(document.querySelector("[data-usher-card=needs-sign-in]")?.textContent).toContain(command);
       fireEvent.change(document.querySelector(".agent-conversation-composer textarea")!, { target: { value: "hello" } });
       expect(sendButton(locale).disabled).toBe(true);
       expect(commandsSent(port).some((command) => (command as { type: string }).type === "ui.conversation.start")).toBe(false);
     });
   }
-
-  it("the menu lists it greyed with its reason, not chosen", async () => {
-    renderShell("en-US");
-    project(port, withConversation(state({ agents: [ready("claude-code"), { agent: "hermes", availability: "needs-sign-in" }] })));
-    await settle();
-    fireEvent.click(agentChip());
-
-    const hermes = rows().find((row) => row.textContent?.includes("Hermes"))!;
-    expect(hermes.hasAttribute("disabled")).toBe(true);
-    expect(document.querySelector("li[data-agent=hermes] .agent-conversation-reason")?.textContent).toBe(
-      ui("conversation.agentMenu.notReady.signIn").replace("{agent}", "Hermes"),
-    );
-  });
 });
 
 describe("T1150 a failed step says why (FR-607)", () => {

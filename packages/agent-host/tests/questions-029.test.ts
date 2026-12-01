@@ -170,54 +170,29 @@ describe("029 summarize (R-436)", () => {
 });
 
 /**
- * R-438: the hints the tested adapters put beside a question. Claude Code's question tool: each
- * question's short tag as the field title and its words as the description (a single question's
- * words are the message), an option preview under `_meta["_claude/askUserQuestionOption"]`, and a
- * free-text field per question marked `_meta._askUserQuestionCustomAnswer.questionId`. Codex's
- * user-input request: the words as the title and the tag as the description, under `_meta.codex`,
- * and a note field marked `_meta.codex.role: "user_note"` with its `questionId`.
+ * R-438: the hints an adapter puts beside a question. Codex's user-input request: the words as the
+ * title and the tag as the description, under `_meta.codex`, and a note field marked
+ * `_meta.codex.role: "user_note"` with its `questionId`. 044: Claude Code's question shape is no longer
+ * read - its form is the plain ACP one.
  */
 describe("029 the adapters' display hints (R-438)", () => {
-  it("Claude Code: the tag becomes the chip, the words the label, the preview stays with its option, the Other box joins its question", () => {
+  it("044: Claude Code's question shape is read as the plain form - no chip, no preview, no joined Other box", () => {
     const question = questionFromRequest(
       form({
         question_0: {
           type: "string",
           title: "Auth",
           description: "Which auth method should we use?",
-          oneOf: [
-            { const: "OAuth", title: "OAuth", description: "Sign in with a browser", _meta: { "_claude/askUserQuestionOption": { preview: "login()" } } },
-            { const: "API key", title: "API key" },
-          ],
+          oneOf: [{ const: "OAuth", title: "OAuth", _meta: { "_claude/askUserQuestionOption": { preview: "login()" } } }],
         },
-        question_0_custom: {
-          type: "string",
-          title: "Other",
-          description: "Type your own answer, or add a note to the option you chose above (optional).",
-          _meta: { _askUserQuestionCustomAnswer: { questionId: "question_0", isCustomAnswer: true } },
-        },
-        question_1: { type: "array", title: "Features", description: "Which features?", items: { anyOf: [{ const: "Search", title: "Search" }] } },
-        question_1_custom: { type: "string", title: "Other", _meta: { _askUserQuestionCustomAnswer: { questionId: "question_1", isCustomAnswer: true } } },
-      }),
-    );
-    const [auth, authOther, features, featuresOther] = question.fields;
-    expect(auth).toMatchObject({ kind: "choice", chip: "Auth", label: "Which auth method should we use?" });
-    expect(auth?.description).toBeUndefined();
-    expect(auth?.options?.[0]).toEqual({ value: "OAuth", label: "OAuth", description: "Sign in with a browser", preview: "login()" });
-    expect(authOther).toMatchObject({ kind: "text", label: "Other", otherFor: "question_0" });
-    expect(authOther?.description).toMatch(/^Type your own answer/u);
-    expect(features).toMatchObject({ kind: "choices", chip: "Features", label: "Which features?" });
-    expect(featuresOther).toMatchObject({ otherFor: "question_1" });
-  });
-
-  it("Claude Code, one question: the tag is the chip and the label; the words stay in the message", () => {
-    const question = questionFromRequest(
-      form({
-        question_0: { type: "string", title: "Auth", oneOf: [{ const: "OAuth", title: "OAuth" }] },
         question_0_custom: { type: "string", title: "Other", _meta: { _askUserQuestionCustomAnswer: { questionId: "question_0" } } },
       }),
     );
-    expect(question.fields[0]).toMatchObject({ chip: "Auth", label: "Auth" });
+    const [auth, other] = question.fields;
+    expect(auth).toMatchObject({ kind: "choice", label: "Auth", description: "Which auth method should we use?" });
+    expect(auth?.chip).toBeUndefined();
+    expect(auth?.options?.[0]).toEqual({ value: "OAuth", label: "OAuth" });
+    expect(other?.otherFor).toBeUndefined();
   });
 
   it("Codex: the words are the label, the tag the chip, and the note joins its question", () => {

@@ -4,8 +4,7 @@ import type { TextVars } from "./settings-text.js";
 
 /**
  * 024 R-374 / D-024-14: what the page says about an agent, derived from the overview entry the worker
- * projects and nothing else. The state says how ready the agent is; whether it is on is the Enabled
- * switch alone, so a switched-off agent keeps its state.
+ * projects and nothing else. The state says how ready the agent is.
  */
 export type AgentState = "ready" | "readyWarnings" | "needsDownload" | "downloading" | "notInstalled" | "needsSignIn" | "checking";
 
@@ -29,11 +28,6 @@ export function downloadKind(agent: ConversationAgent): "helper" | "agent" {
   return agentEntryOf(agent)?.obtain.kind === "fetched" ? "agent" : "helper";
 }
 
-/** The agents the owner installs themselves; Hallpass never downloads or updates them (D-021-3). */
-export function installedByOwner(agent: ConversationAgent): boolean {
-  return agentEntryOf(agent)?.obtain.kind === "installed";
-}
-
 const RUNNING_PHASES = ["preparing", "downloading", "finishing"] as const;
 
 export function isDownloading(entry: ConversationAgentAvailability): boolean {
@@ -47,24 +41,7 @@ export type AgentWarning = { key: string; vars: TextVars };
 export function agentWarnings(entry: ConversationAgentAvailability, name: string): AgentWarning[] {
   if (entry.availability !== "ready") return [];
   const warnings: AgentWarning[] = [];
-  for (const note of entry.notes ?? []) {
-    warnings.push({ key: note === "git-missing" ? "settings.note.gitMissing" : "settings.note.preRelease", vars: { agent: name } });
-  }
-  // An agent the owner sets up themselves (the entry says so) reports its steps; the warnings come from them.
-  if (installedByOwner(entry.agent) && entry.setupSteps !== undefined) {
-    const found = (step: string): boolean | undefined => entry.setupSteps?.find((item) => item.step === step)?.found;
-    if (found("mcp-component") === false) warnings.push({ key: "settings.warning.mcpMissing", vars: { agent: name } });
-    // The variable is set in Windows (found) but this browser started before it was (restart not done).
-    if (found("key-variable") === true && found("browser-restart") === false) {
-      // The name is known only after a Test found it (R-369/R-379); until then the warning says "the key variable".
-      const variable = entry.lastTest?.keyHint;
-      warnings.push(
-        variable === undefined
-          ? { key: "settings.warning.keyVariableUnnamed", vars: { agent: name } }
-          : { key: "settings.warning.keyVariable", vars: { agent: name, variable } },
-      );
-    }
-  }
+  if (entry.notes?.includes("pre-release") === true) warnings.push({ key: "settings.note.preRelease", vars: { agent: name } });
   return warnings;
 }
 
@@ -82,20 +59,15 @@ export function agentState(entry: ConversationAgentAvailability, name: string): 
 
 export const isReadyState = (state: AgentState): boolean => state === "ready" || state === "readyWarnings";
 
-/** Only a ready, enabled agent can be the default (FR-382). */
-export function canBeDefault(state: AgentState, enabled: boolean): boolean {
-  return enabled && isReadyState(state);
-}
-
 /** FR-377: cards needing a download (or a reinstall) or carrying warnings start open. */
-export function needsAttention(state: AgentState, enabled: boolean): boolean {
-  return enabled && (state === "needsDownload" || state === "notInstalled" || state === "needsSignIn" || state === "readyWarnings");
+export function needsAttention(state: AgentState): boolean {
+  return state === "needsDownload" || state === "notInstalled" || state === "needsSignIn" || state === "readyWarnings";
 }
 
 export type AgentSummary = { ready: number; total: number; downloading: number; attention: number; warnings: number };
 
 /**
- * FR-376: the counts in the navigation; an agent that is switched off counts in the total and nowhere else.
+ * FR-376: the counts in the navigation.
  * 042: only the offered agents count - a retired agent has no card to attend to.
  */
 export function summarize(state: SettingsState, nameOf: (agent: ConversationAgent) => string): AgentSummary {
@@ -103,9 +75,8 @@ export function summarize(state: SettingsState, nameOf: (agent: ConversationAgen
   const shown = state.agents.filter((entry) => offered.includes(entry.agent));
   const summary: AgentSummary = { ready: 0, total: shown.length, downloading: 0, attention: 0, warnings: 0 };
   for (const entry of shown) {
-    if (!state.choices.enabled[entry.agent]) continue;
     const kind = agentState(entry, nameOf(entry.agent));
-    // "1 of 4 ready" with Hermes ready-with-warnings counted under warnings (spec US1 scenario 2).
+    // A ready agent with a warning counts under warnings, not under ready (spec US1 scenario 2).
     if (kind === "ready") summary.ready += 1;
     if (kind === "readyWarnings") summary.warnings += 1;
     if (kind === "downloading") summary.downloading += 1;
@@ -132,7 +103,6 @@ export function toolsStatus(entry: ConversationAgentAvailability): ToolsStatus {
   }
   // Before the helper has said: what the entry says - an agent without the tools, or one the owner sets up first.
   if (agentEntryOf(entry.agent)?.takesBrowserTools === false) return "notSupported";
-  if (installedByOwner(entry.agent)) return "needsComponent";
   return entry.availability === "ready" ? "available" : "afterHelper";
 }
 

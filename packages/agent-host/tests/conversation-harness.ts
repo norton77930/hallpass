@@ -1,16 +1,14 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ConversationAgent, ConversationEventPayload } from "@hallpass/contracts";
-import { writeLaunchFiles } from "../src/broker/agent-launch-settings.js";
-import { launchSettings, type AdapterLaunchSpec } from "../src/broker/agents.js";
+import { panelAgentEntry, type ConversationAgent, type ConversationEventPayload } from "@hallpass/contracts";
+import { injectTestAgentEntry, type AdapterLaunchSpec } from "../src/broker/agents.js";
 import { ConversationPool, type Clock, type ClockTimer, type ConversationPoolOptions } from "../src/broker/conversation.js";
 import { memoryConversationIndex, memoryFolderList, type ConversationIndex } from "../src/broker/conversation-index.js";
 import { memoryModelStore, type ModelStore } from "../src/broker/model-store.js";
 import type { ConversationBrowserAccess } from "../src/broker/browser-token.js";
-import type { UserEnvironmentPorts } from "../src/broker/user-environment.js";
 import { scaledMs } from "../../test-kit/dist/time-scale.js";
 
 /**
@@ -22,6 +20,19 @@ import { scaledMs } from "../../test-kit/dist/time-scale.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(HERE, "..", "..", "..");
 export const FAKE_AGENT = join(REPO_ROOT, "tests", "harness", "fake-acp-agent.ts");
+
+/**
+ * 044: an agent with ACP modes. No shipped entry has one any more (Claude Code's `default` mode went
+ * with its panel path), so the tests of the generic mode path (R-316: set, confirmed, drift reset) give
+ * this entry - Usher's data with the `default` mode as a host hook - through the broker's own lookup
+ * (042 T1145). Call `injectModedAgent()` in the test and its undo in `afterEach`.
+ */
+export const MODED = "moded-test" as ConversationAgent;
+export function injectModedAgent(): () => void {
+  const usher = panelAgentEntry("usher");
+  const { retired: _retired, ...entry } = usher;
+  return injectTestAgentEntry({ ...entry, id: MODED, names: { "en-US": "Moded Test", "zh-TW": "Moded Test" } }, { agentMode: "default" });
+}
 
 /** The fake agent as an adapter launch spec: the broker's node on the harness file. */
 export function fakeAgentSpec(env: Record<string, string> = {}): AdapterLaunchSpec {
@@ -180,21 +191,10 @@ export type PoolHarnessOptions = {
   foundVersion?: string;
   /** 023: the browser connection handed to each run (default none: no `mcpServers`, no browser check). */
   browser?: ConversationPoolOptions["browser"];
-  /** 023 R-369: what the "machine" holds for the key-name check (default: nothing at all). */
-  userEnvironment?: ConversationPoolOptions["userEnvironment"];
   /** 025: the remembered offers and choices (default: a fresh one in memory). */
   models?: ModelStore;
   /** 025: the bound on a model or effort set request (default the product's MODEL_SET_BOUND_MS). */
   modelSetBoundMs?: number;
-};
-
-/**
- * 023 R-369: a machine with no Hermes settings and no user variables - the default, so no test reads
- * the real owner's files or runs the real query.
- */
-export const NO_USER_ENVIRONMENT: UserEnvironmentPorts = {
-  readText: async () => Promise.reject(Object.assign(new Error("not there"), { code: "ENOENT" })),
-  run: async () => ({ code: 0, stdout: "" }),
 };
 
 /**
@@ -215,11 +215,12 @@ export function fakeBrowserAccess() {
   return { access, grants };
 }
 
-/** 021 (T653): the fake agent's scenario for each agent - its modes, capabilities and permission shape; an injected entry (042 T1145) runs `claude`. */
+/**
+ * 021 (T653): the fake agent's scenario for an agent - its modes, capabilities and permission shape; an
+ * injected entry (042 T1145) and Usher run `claude` (044: the plain ACP shape), unless `env` names another.
+ */
 const SCENARIO: Readonly<Partial<Record<string, string>>> = {
-  "claude-code": "claude",
   codex: "codex",
-  hermes: "hermes",
   deepseek: "deepseek",
 };
 
@@ -249,35 +250,21 @@ export async function poolHarness(options: PoolHarnessOptions = {}) {
     ...(options.log === undefined ? {} : { log: options.log }),
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     ...(options.modelSetBoundMs === undefined ? {} : { modelSetBoundMs: options.modelSetBoundMs }),
-    userEnvironment: options.userEnvironment ?? NO_USER_ENVIRONMENT,
     onEvent: rec.onEvent,
-    // 042 R-556: the agent's launch settings as a real launch applies them (Hermes' managed layer written
-    // and named, DeepSeek's environment), on top of the fake agent.
-    resolveLaunch: async (agent) => {
-      const settings = launchSettings(agent, dataDir);
-      await writeLaunchFiles(settings.files, {
-        readText: (path) => readFile(path, "utf8"),
-        writeText: async (path, text) => {
-          await mkdir(dirname(path), { recursive: true });
-          await writeFile(path, text, "utf8");
-        },
-      });
-      return {
-        ok: true,
-        spec: fakeAgentSpec({
-          FAKE_ACP_LOG: logPath,
-          FAKE_ACP_REQUEST_LOG: requestLogPath,
-          ...(options.store === false ? {} : { FAKE_ACP_STORE: storePath }),
-          FAKE_ACP_SCENARIO: SCENARIO[agent] ?? "claude",
-          ...settings.env,
-          ...options.env,
-        }),
-        versions: { agent, tested: "1.0.0", found: options.foundVersion ?? "1.0.0" },
-      };
-    },
+    resolveLaunch: async (agent) => ({
+      ok: true,
+      spec: fakeAgentSpec({
+        FAKE_ACP_LOG: logPath,
+        FAKE_ACP_REQUEST_LOG: requestLogPath,
+        ...(options.store === false ? {} : { FAKE_ACP_STORE: storePath }),
+        FAKE_ACP_SCENARIO: SCENARIO[agent] ?? "claude",
+        ...options.env,
+      }),
+      versions: { agent, tested: "1.0.0", found: options.foundVersion ?? "1.0.0" },
+    }),
   });
 
-  const start = async (agent: ConversationAgent = "claude-code"): Promise<string> => {
+  const start = async (agent: ConversationAgent = "usher"): Promise<string> => {
     const started = await pool.start(agent, { kind: "scratch" });
     if (!started.ok) throw new Error(`start failed: ${started.error.code} ${started.error.detail}`);
     return started.value!.conversationId!;

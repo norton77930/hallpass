@@ -112,15 +112,10 @@ export function SettingsView(props: SettingsViewProps): ReactElement {
         notify(reason === undefined ? t("settings.error.generic") : t("settings.skill.writeFailed", { reason }));
         return false;
       }
-      if (command.type === "ui.settings.choices-set" && result.defaultMovedTo !== undefined) {
-        notify(
-          result.defaultMovedTo === null ? t("settings.default.none") : t("settings.default.moved", { agent: nameOf(result.defaultMovedTo) }),
-        );
-      }
       onOk?.(result);
       return true;
     },
-    [nameOf, notify, t],
+    [notify, t],
   );
 
   // The worker's own word that something finished (FR-379: told once, to every open page).
@@ -128,17 +123,13 @@ export function SettingsView(props: SettingsViewProps): ReactElement {
   useEffect(() => {
     const toast = props.toast;
     if (toast === undefined) return;
-    const agent = toast.agent === null ? "" : nameOf(toast.agent);
+    const agent = nameOf(toast.agent);
     notify(
       toast.kind === "install-done"
         ? t("settings.toast.downloadDone", { agent })
         : toast.kind === "install-failed"
           ? t("settings.toast.downloadFailed", { agent })
-          : toast.kind === "test-done"
-            ? t("settings.toast.testDone", { agent })
-            : toast.agent === null
-              ? t("settings.default.none")
-              : t("settings.default.moved", { agent }),
+          : t("settings.toast.testDone", { agent }),
     );
     // Only a new toast speaks; a re-render with the same one is not another toast.
     // eslint-disable-next-line react-hooks/exhaustive-deps

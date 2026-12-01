@@ -316,10 +316,16 @@ describe("024 broker commands", () => {
     expect(conversationCommandSchema.safeParse(diagnostics({})).success).toBe(false);
   });
 
-  it("the new commands are not panel commands", () => {
-    for (const type of ["ui.conversation.check-agents", "ui.conversation.install-cancel", "ui.conversation.test"]) {
-      expect(agentPanelCommandSchema.safeParse({ type, payload: { agent: "codex" }, commandId: "c" }).success, type).toBe(false);
+  it("044: check-agents and install-cancel are panel commands too (the first-open card sends them); test is not", () => {
+    for (const type of ["ui.conversation.check-agents", "ui.conversation.install-cancel"]) {
+      expect(agentPanelCommandSchema.safeParse({ type, payload: { agent: "usher" }, commandId: "c" }).success, type).toBe(true);
+      expect(agentPanelCommandSchema.safeParse({ type, payload: { agent: "usher" } }).success, `${type} without a commandId`).toBe(true);
+      expect(agentPanelCommandSchema.safeParse({ type, payload: { agent: "other" } }).success, `${type} unknown agent`).toBe(false);
+      expect(agentPanelCommandSchema.safeParse({ type, payload: { agent: "usher", extra: 1 } }).success, `${type} extra field`).toBe(false);
     }
+    expect(agentPanelCommandSchema.safeParse({ type: "ui.conversation.check-agents", payload: {} }).success).toBe(true);
+    expect(agentPanelCommandSchema.safeParse({ type: "ui.conversation.install-cancel", payload: {} }).success).toBe(false);
+    expect(agentPanelCommandSchema.safeParse({ type: "ui.conversation.test", payload: { agent: "usher" }, commandId: "c" }).success).toBe(false);
   });
 });
 
@@ -378,7 +384,7 @@ describe("024 overview fields on an agent's availability", () => {
   });
 
   it("takes Hermes' setup steps, and only Hermes'", () => {
-    const setupSteps = ["git", "hermes", "mcp-component", "key-variable", "browser-restart"].map((step) => ({ step, found: step !== "git" }));
+    const setupSteps = ["git", "mcp-component", "key-variable", "browser-restart"].map((step) => ({ step, found: step !== "git" }));
     expect(parse({ setupSteps })).toBe(true);
     expect(parse({ setupSteps: [{ step: "python", found: true }] })).toBe(false);
     expect(conversationAgentAvailabilitySchema.safeParse({ agent: "codex", availability: "ready", setupSteps }).success).toBe(false);

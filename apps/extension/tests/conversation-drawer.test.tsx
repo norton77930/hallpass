@@ -104,7 +104,7 @@ describe("T598 the header and the conversation drawer", () => {
     expect(rowIds()).toEqual([CONVERSATION_ID, "conv-aaaaaaaaaaaaaaaa", "conv-bbbbbbbbbbbbbbbb", "conv-cccccccccccccccc"]);
 
     const lastWeek = drawer().querySelector("li[data-conversation-id='conv-cccccccccccccccc']")!;
-    expect(lastWeek.textContent).toContain("Claude Code");
+    expect(lastWeek.textContent).toContain("Usher");
     expect(lastWeek.textContent).toContain("Last week's checkout bug");
     // T607 (G2): the folder's name; the whole path is its title.
     expect(lastWeek.querySelector(".agent-conversation-folder")?.textContent).toBe("shop");

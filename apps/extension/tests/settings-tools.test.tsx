@@ -26,34 +26,38 @@ describe("T779 the table (FR-386)", () => {
       ui("settings.tools.col.tools"),
       ui("settings.tools.col.notes"),
     ]);
-    expect(within(table).getAllByRole("row")).toHaveLength(4); // header + the three offered agents (042)
+    expect(within(table).getAllByRole("row")).toHaveLength(2); // header + the one offered agent (044)
 
-    expect(rowOf("claude-code").textContent).toContain(ui("settings.toolStatus.available"));
-    expect(rowOf("claude-code").textContent).toContain(ui("settings.tools.note.attached"));
-    expect(rowOf("hermes").textContent).toContain(ui("settings.toolStatus.needsComponent"));
-    expect(rowOf("hermes").textContent).toContain(ui("settings.tools.note.needsComponent", { agent: "Hermes" }));
-    expect(table.querySelector('tr[data-agent="codex"]')).toBeNull();
-    expect(table.querySelector('tr[data-agent="deepseek"]')).toBeNull();
+    expect(rowOf("usher").textContent).toContain(ui("settings.toolStatus.available"));
+    expect(rowOf("usher").textContent).toContain(ui("settings.tools.note.attached"));
+    for (const gone of ["claude-code", "hermes", "codex", "deepseek"]) expect(table.querySelector(`tr[data-agent="${gone}"]`)).toBeNull();
+  });
+
+  it("says a missing browser-tools component's status and reason from its entry", () => {
+    const state = withAgent(prototypeAState(NOW), "usher", (entry) => ({ ...entry, browserTools: "missing-component" }));
+    renderSettings({ route: "tools", state });
+    expect(rowOf("usher").textContent).toContain(ui("settings.toolStatus.needsComponent"));
+    expect(rowOf("usher").textContent).toContain(ui("settings.tools.note.needsComponent", { agent: "Usher" }));
   });
 
   it.each([
     ["needs-helper", "settings.toolStatus.afterHelper", "settings.tools.note.afterHelper"],
     ["not-supported", "settings.toolStatus.notSupported", "settings.tools.note.notSupported"],
-  ] as const)("says a %s agent's status and reason from its entry (042: the two states were Codex's and DeepSeek's)", (browserTools, status, note) => {
-    const state = withAgent(prototypeAState(NOW), "claude-code", (entry) => ({ ...entry, browserTools }));
+  ] as const)("says a %s agent's status and reason from its entry", (browserTools, status, note) => {
+    const state = withAgent(prototypeAState(NOW), "usher", (entry) => ({ ...entry, browserTools }));
     renderSettings({ route: "tools", state });
-    expect(rowOf("claude-code").textContent).toContain(ui(status));
-    expect(rowOf("claude-code").textContent).toContain(ui(note));
+    expect(rowOf("usher").textContent).toContain(ui(status));
+    expect(rowOf("usher").textContent).toContain(ui(note));
   });
 
-  it("follows the helper: Claude Code is available once its helper is there", () => {
-    const missing = withAgent(prototypeAState(NOW), "claude-code", (entry) => ({ ...entry, availability: "needs-install", browserTools: "needs-helper" }));
+  it("follows the download: Usher's tools are available once it is there", () => {
+    const missing = withAgent(prototypeAState(NOW), "usher", (entry) => ({ ...entry, availability: "needs-install", browserTools: "needs-helper" }));
     const first = renderSettings({ route: "tools", state: missing });
-    expect(rowOf("claude-code").textContent).toContain(ui("settings.toolStatus.afterHelper"));
+    expect(rowOf("usher").textContent).toContain(ui("settings.toolStatus.afterHelper"));
     first.unmount();
-    renderSettings({ route: "tools", state: withAgent(prototypeAState(NOW), "claude-code", (entry) => ({ ...entry, availability: "ready", browserTools: "available" })) });
-    expect(rowOf("claude-code").textContent).toContain(ui("settings.toolStatus.available"));
-    expect(rowOf("claude-code").textContent).toContain(ui("settings.tools.note.attached"));
+    renderSettings({ route: "tools", state: withAgent(prototypeAState(NOW), "usher", (entry) => ({ ...entry, availability: "ready", browserTools: "available" })) });
+    expect(rowOf("usher").textContent).toContain(ui("settings.toolStatus.available"));
+    expect(rowOf("usher").textContent).toContain(ui("settings.tools.note.attached"));
   });
 
   it("says plainly that the table is read-only, and has no control in it", () => {

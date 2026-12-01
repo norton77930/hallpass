@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createAgentTestRunner } from "../src/broker/agent-test.js";
 import type { AdapterLaunchSpec } from "../src/broker/agents.js";
 import { spawnAgentProcess } from "../src/broker/conversation.js";
-import { NO_USER_ENVIRONMENT, fakeAgentSpec, killLoggedPids, poolHarness } from "./conversation-harness.js";
+import { fakeAgentSpec, killLoggedPids, poolHarness } from "./conversation-harness.js";
 
 /**
  * 0.16.1 (follow-up of 0.16.0): the Codex connector fails a turn its account cannot run (usage
@@ -78,7 +78,7 @@ describe("0.16.1 a turn error whose words are in `data` (the Codex connector's s
       log: (code, detail) => lines.push(`${code} ${detail ?? ""}`),
     });
     cleanups.push(h.cleanup);
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     await h.turn(id, "fail:turn");
 
     const notices = h.rec.of(id).flatMap((entry) => (entry.event.type === "notice" ? [entry.event] : []));
@@ -92,7 +92,7 @@ describe("0.16.1 a turn error whose words are in `data` (the Codex connector's s
   it("no detail at all: the notice still says the error's own message", async () => {
     const h = await poolHarness({ env: { FAKE_ACP_TURN_ERROR: LIMIT }, spawnAgent: connectorShaped(() => undefined) });
     cleanups.push(h.cleanup);
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     await h.turn(id, "fail:turn");
     const notices = h.rec.of(id).flatMap((entry) => (entry.event.type === "notice" ? [entry.event] : []));
     expect(notices.map((notice) => notice.text)).toEqual(["The agent's turn failed: Internal error"]);
@@ -112,7 +112,6 @@ describe("0.16.1 a turn error whose words are in `data` (the Codex connector's s
         versions: { agent, tested: "1.0.0", found: "1.0.0" },
       }),
       browserTools: async () => "available",
-      userEnvironment: NO_USER_ENVIRONMENT,
       spawnAgent: connectorShaped(() => ({ message: LIMIT, codexErrorInfo: "usageLimitExceeded" })),
     });
     cleanups.push(async () => {

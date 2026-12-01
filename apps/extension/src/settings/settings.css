@@ -358,16 +358,6 @@ body:has(.agent-shell.settings-page) {
   color: var(--text-3);
 }
 
-.settings-page .badge.def {
-  color: var(--accent);
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
-}
-
-.settings-page .badge.def::before {
-  display: none;
-}
-
 @keyframes settings-pulse {
   50% {
     opacity: 0.25;
@@ -392,14 +382,6 @@ body:has(.agent-shell.settings-page) {
   height: 24px;
   font-size: var(--fs-1);
   border-radius: var(--r-1);
-}
-
-.settings-page .av-claude-code {
-  background: var(--group-orange);
-}
-
-.settings-page .av-hermes {
-  background: var(--group-purple);
 }
 
 /* ---------- progress, spinner ---------- */
@@ -999,20 +981,6 @@ body:has(.agent-shell.settings-page) {
   background: var(--bg);
 }
 
-.settings-page .acard.is-default {
-  border-color: var(--accent-line);
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-
-.settings-page .acard.is-off {
-  background: var(--surface);
-}
-
-.settings-page .acard.is-off .checks,
-.settings-page .acard.is-off .notes {
-  opacity: 0.7;
-}
-
 .settings-page .acard-head {
   display: flex;
   align-items: center;
@@ -1065,28 +1033,6 @@ body:has(.agent-shell.settings-page) {
 
 .settings-page .acard .disc[aria-expanded="true"] .chev {
   transform: rotate(45deg) translate(-2px, -1px);
-}
-
-.settings-page .acard-grow {
-  flex: 1;
-}
-
-.settings-page .acard-ctl {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-3);
-}
-
-.settings-page .acard button.btn.mkdef {
-  border-color: var(--line-strong);
-  background: var(--bg);
-  color: var(--text);
-}
-
-.settings-page .acard button.btn.mkdef:disabled {
-  background: transparent;
-  border-color: transparent;
-  color: var(--text-3);
 }
 
 .settings-page .acard-sub {
@@ -1268,14 +1214,6 @@ body:has(.agent-shell.settings-page) {
   color: var(--text-2);
 }
 
-.settings-page .def-hint {
-  color: var(--text-3);
-  font-size: var(--fs-1);
-  max-width: 720px;
-  margin-top: calc(var(--sp-3) * -1);
-  margin-bottom: var(--sp-4);
-}
-
 .settings-page .cards {
   display: grid;
   gap: var(--sp-2);
@@ -1350,16 +1288,6 @@ body:has(.agent-shell.settings-page) {
 @media (max-width: 560px) {
   .settings-page .acard-sub {
     padding-left: var(--sp-4);
-  }
-
-  .settings-page .acard-grow {
-    flex-basis: 100%;
-    height: 0;
-  }
-
-  .settings-page .acard-ctl {
-    width: 100%;
-    justify-content: space-between;
   }
 
   .settings-page .site {

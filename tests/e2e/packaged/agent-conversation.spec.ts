@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { BrowserContext, Page } from "@playwright/test";
 import { hostDataDirectory } from "@hallpass/agent-host";
-import { agentNameOf } from "../../../apps/extension/src/agent-entries.js";
+import { agentNameOf, agentNotesOf } from "../../../apps/extension/src/agent-entries.js";
 import { lookup } from "../../../apps/extension/src/locales/catalog.js";
 import { startMcpClient, type McpHarnessClient } from "../../harness/mcp-client.js";
 import { pairWithFirstCall } from "../fixtures/agent-pairing.js";
@@ -36,7 +36,8 @@ const copy = copyFor(locale);
 const ui = (key: string): string => lookup(key, locale);
 const SITE = "https://127.0.0.1:19443";
 const execFileAsync = promisify(execFile);
-const AGENT_NAME = agentNameOf("claude-code", locale);
+// 044: the side panel runs Usher alone; under the test seam the broker answers as `usher` (R-590).
+const AGENT_NAME = agentNameOf("usher", locale);
 const FAKE_LOG = process.env.FAKE_ACP_LOG;
 const FAKE_STORE = process.env.FAKE_ACP_STORE;
 const IDLE_MS = Number(process.env.HALLPASS_BROKER_TEST_IDLE_MS ?? "0");
@@ -52,14 +53,12 @@ const SKIP_REASON =
   "FAKE_ACP_LOG and FAKE_ACP_STORE, set alike for the browser under test and this runner";
 
 /**
- * 021 T684: the runner's fake agent follows the agent it is launched for (Hermes, Claude Code -
- * `FAKE_ACP_PER_AGENT=1`) and hangs a start at `session/new` while the file `FAKE_ACP_HANG_FLAG`
- * names exists. Without them the 021 cases below are skipped.
+ * 021 T684: the runner's fake agent hangs a start at `session/new` while the file `FAKE_ACP_HANG_FLAG`
+ * names exists. Without it the Cancel-while-starting case below is skipped. (044: the fake no longer
+ * follows the agent it is launched for - the broker's test seam answers as Usher alone.)
  */
 const HANG_FLAG = process.env.FAKE_ACP_HANG_FLAG;
-const perAgent = process.env.FAKE_ACP_PER_AGENT === "1" && Boolean(HANG_FLAG);
-const PER_AGENT_SKIP = "the fake agent per agent: FAKE_ACP_PER_AGENT=1 and FAKE_ACP_HANG_FLAG (.scratch/t602/t602.mjs sets both)";
-const agentLabel = (agent: "claude-code" | "hermes"): string => agentNameOf(agent, locale);
+const HANG_SKIP = "the fake agent's hang flag: FAKE_ACP_HANG_FLAG (.scratch/t602/t602.mjs sets it)";
 
 // The next test's broker starts at its fixture reset and reads the index then: leave it nothing.
 test.afterEach(async () => {
@@ -95,16 +94,16 @@ test.describe("019 side-panel conversation - part 1 (T549)", () => {
     const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
     await expect.poll(() => selectedTab(panel), { timeout: 15_000 }).toBe("conversation");
 
-    // The agent chip offers the agent; with no consent given, sending to it shows the first-use card
-    // (020 FR-314: the message is held until the answer).
-    await waitForPicker(panel);
-    await pickAgent(panel);
+    // 044: there is one agent and no chip to choose it on; with no consent given, sending shows the
+    // first-use card (020 FR-314: the message is held until the answer).
+    await waitForNewConversation(panel);
     await submitFirstMessage(panel);
     await expect.poll(() => setupCard(panel), { timeout: 15_000 }).toBe("first-use");
     const card = await panelSectionText(panel, "[data-setup=first-use]");
     expect(card).toContain(ui("conversation.firstUse.title").replace("{agent}", AGENT_NAME));
     expect(card).toContain(ui("conversation.firstUse.browser"));
-    expect(card).toContain(ui("conversation.firstUse.settings").replace("{agent}", AGENT_NAME));
+    // Usher's entry has notes of its own (042 R-553), which the card says in place of the general sentence.
+    for (const note of agentNotesOf("usher", locale)) expect(card).toContain(note);
     expect(await buttonLabels(panel, "[data-setup=first-use]")).toEqual([
       ui("conversation.firstUse.allow"),
       ui("conversation.firstUse.cancel"),
@@ -113,7 +112,7 @@ test.describe("019 side-panel conversation - part 1 (T549)", () => {
     // US3.2: Cancel closes the card; nothing was started, no consent recorded, nothing listed.
     await panel.clickButton(ui("conversation.firstUse.cancel"));
     await expect.poll(() => setupCard(panel), { timeout: 10_000 }).toBeNull();
-    await waitForPicker(panel);
+    await waitForNewConversation(panel);
     await sleep(1_500);
     expect(await fakeLog(), "Cancel started no agent").toEqual([]);
     expect(await consentFiles(), "Cancel recorded no consent").toEqual([]);
@@ -127,7 +126,6 @@ test.describe("019 side-panel conversation - part 1 (T549)", () => {
     expect(await consentSwitchState({ extensionContext, extensionId, extensionWorker })).not.toBe("granted");
 
     // Asked again on the next send (the agent stays unavailable until the owner says yes).
-    await pickAgent(panel);
     await submitFirstMessage(panel);
     await expect.poll(() => setupCard(panel), { timeout: 10_000 }).toBe("first-use");
     await panel.clickButton(ui("conversation.firstUse.allow"));
@@ -453,39 +451,12 @@ test.describe("019 side-panel conversation - part 3 (T564)", () => {
 });
 
 /* ------------------------------------------------------------------------------------------- */
-/* Part 4 (021 T684, T685; 042): Hermes, Cancel while starting, Claude Code and Hermes            */
+/* Part 4 (021 T684; 044): Cancel while starting                                                  */
 /* ------------------------------------------------------------------------------------------- */
 
-test.describe("021 / 042 Hermes and Claude Code - part 4 (T684, T685)", () => {
+test.describe("021 Cancel while starting - part 4 (T684)", () => {
   test.skip(!configured, SKIP_REASON);
-  test.skip(!perAgent, PER_AGENT_SKIP);
-
-  test("Hermes: started under the managed layer; an edit it asks for is refused with no card and writes nothing (042 R-555, R-558)", async ({
-    extensionContext,
-    extensionId,
-    extensionWorker,
-  }) => {
-    test.setTimeout(180_000);
-    await resetHostConversationState(extensionWorker);
-    const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
-    const hermes = agentLabel("hermes");
-    const id = await startConversation(panel, hermes);
-    expect(await headerValues(panel)).toEqual([hermes, ui("conversation.folder.scratch")]);
-    // Hermes was started with the managed layer and set to `default` after session/new.
-    const log = await fakeLog();
-    expect((log.find((line) => line.event === "start")?.launch as Record<string, string> | undefined)?.HERMES_MANAGED_DIR).toContain("managed");
-    expect(log.filter((line) => line.method === "session/set_mode").map((line) => line.params?.modeId)).toEqual(["default"]);
-
-    await sendMessage(panel, "tool:edit");
-    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/refused:call-\d+/);
-    await waitComposerReady(panel);
-    expect(await agentCardCount(panel), "no card").toBe(0);
-    expect(await lastPermissionAnswer()).toMatchObject({ optionKind: "reject_once" });
-    // Nothing was written: the fake writes nothing, and the scratch folder holds no file of that name.
-    expect(existsSync(join(hostDataDirectory(), "scratch", id, "src", "app.ts")), "the refused edit wrote nothing").toBe(false);
-    // The broker marks an action it refused as `refused`, with the reason (R-562).
-    expect((await actionRows(panel)).map((row) => [row.title, row.status, row.reason])).toEqual([["Edit src/app.ts", "refused", "not-a-browser-tool"]]);
-  });
+  test.skip(!HANG_FLAG, HANG_SKIP);
 
   test("Cancel while starting: the start is listed with Cancel; Cancel ends it, the words return to the box, the agent process is gone within 5 s (SC-159)", async ({
     extensionContext,
@@ -495,12 +466,11 @@ test.describe("021 / 042 Hermes and Claude Code - part 4 (T684, T685)", () => {
     test.setTimeout(180_000);
     await resetHostConversationState(extensionWorker);
     const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
-    const claude = agentLabel("claude-code");
-    const cancelLabel = ui("conversation.state.cancelStartLabel").replace("{agent}", claude);
+    const cancelLabel = ui("conversation.state.cancelStartLabel").replace("{agent}", AGENT_NAME);
     // The agent's next start never answers session/new.
     await writeFile(HANG_FLAG!, "hang");
     await expect.poll(() => selectedTab(panel), { timeout: 15_000 }).toBe("conversation");
-    await pickAgent(panel, claude);
+    await waitForNewConversation(panel);
     await submitFirstMessage(panel);
     await expect.poll(() => setupCard(panel), { timeout: 15_000 }).toBe("first-use");
     await panel.clickButton(ui("conversation.firstUse.allow"));
@@ -514,7 +484,7 @@ test.describe("021 / 042 Hermes and Claude Code - part 4 (T684, T685)", () => {
     } catch (error) {
       throw new Error(`${(error as Error).message}\n[cancel] panel: ${await panel.panelText()}\n[cancel] fake log: ${JSON.stringify(await fakeLog())}\n[cancel] ${await hostStateForMessage(panel)}`);
     }
-    expect(await panelSectionText(panel, ".agent-conversation-starting")).toContain(ui("conversation.state.starting").replace("{agent}", claude));
+    expect(await panelSectionText(panel, ".agent-conversation-starting")).toContain(ui("conversation.state.starting").replace("{agent}", AGENT_NAME));
     // The broker lists the start (and so shows Cancel) before it admits and spawns the agent: wait for the
     // agent to be up and hanging at session/new before cancelling.
     await expect
@@ -539,34 +509,6 @@ test.describe("021 / 042 Hermes and Claude Code - part 4 (T684, T685)", () => {
     expect((await fakeLog()).some((line) => line.method === "session/prompt")).toBe(false);
     await expect.poll(() => pids.filter(alive).length, { timeout: 5_000, message: "the agent process is gone within 5 s" }).toBe(0);
     expect(Date.now() - cancelledAt).toBeLessThan(20_000);
-  });
-
-  test("Claude Code and Hermes: one turn each; an edit asked of either is refused with no card (T685, 042 R-555)", async ({
-    extensionContext,
-    extensionId,
-    extensionWorker,
-  }) => {
-    test.setTimeout(180_000);
-    await resetHostConversationState(extensionWorker);
-    const { panel } = await ownerPanel({ extensionContext, extensionId, extensionWorker });
-    const claude = agentLabel("claude-code");
-    const hermes = agentLabel("hermes");
-
-    const first = await startConversation(panel, claude);
-    expect((await headerValues(panel))[0]).toBe(claude);
-    await sendMessage(panel, "tool:edit");
-    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/refused:call-\d+/);
-    expect(await agentCardCount(panel)).toBe(0);
-    expect(await lastPermissionAnswer()).toMatchObject({ optionKind: "reject_once" });
-    await waitComposerReady(panel);
-
-    await startAnotherConversation(panel, first, hermes);
-    expect((await headerValues(panel))[0]).toBe(hermes);
-    await sendMessage(panel, "tool:edit");
-    await expect.poll(() => logText(panel), { timeout: 20_000 }).toMatch(/refused:call-\d+/);
-    expect(await agentCardCount(panel)).toBe(0);
-    expect(await lastPermissionAnswer()).toMatchObject({ optionKind: "reject_once" });
-    await waitComposerReady(panel);
   });
 });
 
@@ -756,10 +698,6 @@ async function fakeLog(): Promise<FakeLogLine[]> {
     .map((line) => JSON.parse(line) as FakeLogLine);
 }
 
-async function lastPermissionAnswer(): Promise<FakeLogLine | undefined> {
-  return (await fakeLog()).filter((line) => line.event === "permission-answer").at(-1);
-}
-
 async function fakeStoreSessions(): Promise<string[]> {
   const raw = await readFile(FAKE_STORE!, "utf8").catch(() => "{}");
   return Object.keys(JSON.parse(raw) as Record<string, unknown>).sort();
@@ -900,45 +838,21 @@ async function storedAuthorOf(worker: PackagedWorker, site: string): Promise<unk
   }, site);
 }
 
-/** 020 FR-313: the agent is chosen on the agent chip under the message box (a menu button). */
-const AGENT_CHIP = ".agent-conversation-chips button.agent-conversation-chip[aria-haspopup=menu]";
 /** The open conversation's first message (020 FR-314: a conversation starts with one). */
 const FIRST_MESSAGE = "opening";
 
-/** The agent chip is offered: the empty conversation is shown and nothing is held. */
-async function waitForPicker(panel: SidePanelDriver): Promise<void> {
-  await expect
-    .poll(
-      () => panel.evaluatePanel(`(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});return !!c&&!c.disabled})()`),
-      { timeout: 30_000 },
-    )
-    .toBe(true);
-}
-
-/** Chooses the agent in the agent chip's menu, once the worker has reported it. */
-async function pickAgent(panel: SidePanelDriver, name: string = AGENT_NAME): Promise<void> {
-  await waitForPicker(panel);
-  expect(
-    await panel.evaluatePanel(
-      `(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});if(!c)return false;if(c.getAttribute('aria-expanded')!=='true')c.click();return true})()`,
-      true,
-    ),
-  ).toBe(true);
+/**
+ * 044 D-044-7: the empty conversation is shown with Usher ready - no agent chip to wait for, the welcome
+ * in place of the first-open card, and a box that takes words.
+ */
+async function waitForNewConversation(panel: SidePanelDriver): Promise<void> {
   await expect
     .poll(
       () =>
         panel.evaluatePanel(
-          `(()=>{const b=[...document.querySelectorAll('.agent-conversation-menu-item[role=menuitemradio]')].find((x)=>!x.disabled&&x.querySelector('.agent-conversation-agent-name')?.textContent===${JSON.stringify(name)});if(!b)return false;b.click();return true})()`,
-          true,
+          "(()=>{const e=document.querySelector('.agent-conversation-composer textarea');return !!e&&!e.disabled&&document.querySelector('[data-usher-card]')===null})()",
         ),
       { timeout: 30_000 },
-    )
-    .toBe(true);
-  await expect
-    .poll(() =>
-      panel.evaluatePanel(
-        `(()=>{const c=document.querySelector(${JSON.stringify(AGENT_CHIP)});return !!c&&c.getAttribute('aria-expanded')==='false'&&(c.textContent??'').trim()===${JSON.stringify(name)}})()`,
-      ),
     )
     .toBe(true);
 }
@@ -986,9 +900,9 @@ async function waitForOpenConversation(panel: SidePanelDriver, not?: string): Pr
 }
 
 /** Consent given on the first-use card, then a scratch conversation with the agent, open and idle. */
-async function startConversation(panel: SidePanelDriver, name: string = AGENT_NAME): Promise<string> {
+async function startConversation(panel: SidePanelDriver): Promise<string> {
   await expect.poll(() => selectedTab(panel), { timeout: 15_000 }).toBe("conversation");
-  await pickAgent(panel, name);
+  await waitForNewConversation(panel);
   await submitFirstMessage(panel);
   await expect.poll(() => setupCard(panel), { timeout: 15_000 }).toBe("first-use");
   await panel.clickButton(ui("conversation.firstUse.allow"));
@@ -998,10 +912,10 @@ async function startConversation(panel: SidePanelDriver, name: string = AGENT_NA
   return id;
 }
 
-/** 020 FR-315: "New conversation" over the open one, the agent picked, the first message sent. */
-async function startAnotherConversation(panel: SidePanelDriver, previous: string, name: string = AGENT_NAME): Promise<string> {
+/** 020 FR-315: "New conversation" over the open one, the first message sent. */
+async function startAnotherConversation(panel: SidePanelDriver, previous: string): Promise<string> {
   await panel.clickButton(ui("conversation.new"));
-  await pickAgent(panel, name);
+  await waitForNewConversation(panel);
   await submitFirstMessage(panel);
   const id = await waitForOpenConversation(panel, previous);
   await firstTurnDone(panel);

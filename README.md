@@ -153,13 +153,12 @@ page's *Connection & diagnostics* shows what this browser is called — rename i
 ### The settings page
 
 Standing decisions live on a settings page in a full tab: open it from the side panel's menu, from
-the agent picker, or from *Extension options* at `chrome://extensions`. It has four sections:
+the first-open card, or from *Extension options* at `chrome://extensions`. It has four sections:
 
-- **Agents**: one card per side-panel agent with its state (ready, ready with warnings, needs a
-  download, downloading, not installed), version and checks; the download it needs, with progress and
-  Cancel; **Test**, one short model call that says whether the agent starts, answers and gets the
-  browser tools; an **Enabled** switch and **Make default** for what the side panel offers. Below
-  the cards, **Skill for your coding agents** installs a short guide (`skills/hallpass/SKILL.md`) into
+- **Agents**: Usher's card with its state (ready, ready with warnings, needs a download,
+  downloading, not installed), version and checks; the download it needs, with progress and Cancel;
+  **Test**, one short model call that says whether Usher starts, answers and gets the browser tools.
+  Below the card, **Skill for your coding agents** installs a short guide (`skills/hallpass/SKILL.md`) into
   Claude Code's and the shared agents' skill folders in your profile, so an outside agent knows how
   pairing and consent cards work and does not retry what you declined. It is written only when you
   press Install, never into a project, and the uninstall removes it unless you changed it.
@@ -181,33 +180,27 @@ other way: its **Conversation** tab lets you talk to an agent about the page you
 without switching to a terminal. The other tab, **Sessions**, shows the connection and the sessions
 described above, and a consent card from an external agent stays above both tabs.
 
-A panel agent is **locked to the browser tools**: it can use Hallpass's browser tools and nothing
-else on your computer - no files, no shell, no web fetch or search of its own. Each agent below is
-launched that way, whatever its own settings allow, and Hallpass refuses to start one whose lock it
-cannot confirm instead of starting it unlocked.
+The side panel talks to one agent, **Usher** - a browser-only agent made for the panel. It is
+**locked to the browser tools**: it can use Hallpass's browser tools and nothing else on your
+computer - no files, no shell, no web fetch or search of its own - whatever its own settings allow,
+and Hallpass refuses to start it if it cannot confirm the lock instead of starting it unlocked.
 
-- **Claude Code** - the one you installed and signed in to (Hallpass does not install or sign in to it
-  for you). It is started with every tool except Hallpass's browser tools switched off and no MCP
-  server but Hallpass's, for the panel's conversations only; your own Claude Code settings, sign-in
-  and terminal sessions are not changed. Version 2.1.330 or later; an older one is shown as a version
-  problem. A small pinned *connector* (about 60 MB) is downloaded once, with your consent, so the
-  panel can talk to it.
-- **Hermes** - the one you installed. It runs with its own model and settings; Hallpass puts one
-  managed settings layer over it that leaves it no tools of its own, and never asks for or stores a
-  key. Its browser tools need Hermes' optional MCP component; the settings page says when it is
-  missing.
-- **Usher** - a browser-only agent made for the panel. It is downloaded once, with your consent (one
-  pinned package of about 19 MB, no install script), and uses the model of a provider you give it a
-  key for: run its `login` command in a terminal (the setup card shows it) or set that provider's API
-  key variable. Hallpass never asks for or stores the key. It takes attached pages and pictures.
+Usher is downloaded once, with your consent (one pinned package of about 19 MB, no install script),
+and uses the model of a provider you give it a key for: run its `login` command in a terminal (the
+first-open card shows it) or set that provider's API key variable. Hallpass never asks for or stores
+the key. It takes attached pages and pictures. There is no agent to pick; the conversation header
+says "Usher" and the folder. Claude Code, Codex and other coding agents are not in the side panel:
+they use the browser over MCP from a terminal (see [Other agents through the MCP
+route](#other-agents-through-the-mcp-route)).
 
 How a conversation works:
 
-- **One-time download, with your consent.** An agent that needs a download says so in the panel's
-  agent picker, with a link to its card on the settings page; the card shows what it is about to fetch
-  and waits for you. The connector is downloaded by the `npm` that comes with your Node.js, with
-  `npm ci` against a lockfile shipped in the Hallpass package: every file is checked against its
-  pinned hash, no install script runs, and the connector never updates itself. The request goes to
+- **One-time download, with your consent.** Until Usher can start, a new conversation shows one card
+  in place of the welcome, with the download, its sign-in step and *Check again*; the card shows what
+  it is about to fetch and waits for you, and the box stays off until Usher is ready. Usher is
+  downloaded by the `npm` that comes with your Node.js, with `npm ci` against a lockfile shipped in
+  the Hallpass package: every file is checked against its pinned hash, no install script runs, and
+  Usher never updates itself. The request goes to
   the npm registry (`registry.npmjs.org`, unless your own npm is configured otherwise); Hallpass adds
   no data of its own. It is stored under `%LOCALAPPDATA%\hallpass\agents\`. Nothing is downloaded
   before you agree.
@@ -230,31 +223,32 @@ How a conversation works:
   tell the agent you chose not to answer; **Stop** ends the turn without answering. A field that asks
   for a secret hides what you type, and the conversation shows only that it was answered. Hallpass
   shows forms only; it never opens a link an agent asks you to visit.
-- **Model and reasoning effort.** The model chip lists the models the agent itself offers (its default
+- **Model and reasoning effort.** The model chip lists the models Usher itself offers (its default
   first) and, where it has them, its reasoning-effort levels. Pick before the first message or between
-  turns; a change adds one line to the conversation. Hallpass remembers each agent's list and your last
-  choice in its own data folder and never writes the agent's own settings. If the agent refuses, the
-  conversation keeps its model and shows what the agent said.
+  turns; a change adds one line to the conversation. Hallpass remembers Usher's list and your last
+  choice in its own data folder and never writes Usher's own settings. If Usher refuses, the
+  conversation keeps its model and shows what Usher said.
 - **The browser tools are the same tools.** When the agent uses the page, the call is listed in the
   conversation and the site's mode applies exactly as for an external agent. Calls on the same tab
   wait their turn instead of being refused, and a step that fails says why. The agent starts on the
   tab you were viewing when you sent the message, and tabs it opens go into its own tab group;
   `tabs_create` answers with the new tab's address and title.
-- **Old conversations stay listed.** A conversation with an agent that has left the panel (Codex,
-  DeepSeek) keeps its title and date in the list but shows no messages - the agent keeps its own record,
-  and Hallpass stores no message content - and cannot continue; it explains why and points to the next
-  section.
+- **Earlier conversations with other agents are removed from the list.** Conversations that Claude
+  Code, Hermes, Codex or DeepSeek had in the panel are dropped from Hallpass's list when the helper
+  starts (their title, folder and dates; Hallpass stored no message content). What those agents kept
+  in their own folders is left alone, and Hallpass's own download folders for Claude Code and Hermes
+  are removed. Use them from a terminal over MCP instead.
 - **Lifetime.** Closing the side panel does not stop a running agent, and reopening it shows the same
   conversation. Closing the browser ends every agent, and you can continue the conversation later. An
-  agent idle for 10 minutes is stopped and comes back on your next message. At most three panel agents
-  run at once. No agent process outlives the browser.
+  agent idle for 10 minutes is stopped and comes back on your next message. No agent process
+  outlives the browser.
 
 ## Other agents through the MCP route
 
-Codex, DeepSeek and any other coding agent that speaks stdio MCP - in a terminal or an editor - use
-your browser through the same Hallpass MCP server, with the same pairing, site modes and consent
-cards as the tools above. They are not offered in the side panel: Hallpass cannot confirm that they
-stay locked to the browser tools there, and the terminal route is unchanged.
+Claude Code, Codex, Hermes, DeepSeek and any other coding agent that speaks stdio MCP - in a terminal
+or an editor - use your browser through the same Hallpass MCP server, with the same pairing, site
+modes and consent cards as the tools above. They are not offered in the side panel (it keeps Usher
+alone), and the terminal route is unchanged.
 
 Set them up with the steps under [Install](#install): add `node "<folder>\host\mcp-server.js"` as a
 stdio MCP server in the agent's own configuration (step 4; the zip's `README.md` shows where Claude

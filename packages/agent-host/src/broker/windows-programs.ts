@@ -17,7 +17,6 @@ const systemRoot = (): string => process.env.SystemRoot ?? "C:\\Windows";
 export const system32 = (name: string): string => win32.join(systemRoot(), "System32", name);
 
 export const TASKKILL = system32("taskkill.exe");
-export const WHERE_EXE = system32("where.exe");
 export const EXPLORER_EXE = win32.join(systemRoot(), "explorer.exe");
 /** Windows PowerShell, which every Windows carries; not `pwsh`, which the owner may not have. */
 export const WINDOWS_POWERSHELL = system32(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"));

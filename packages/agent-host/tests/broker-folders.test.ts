@@ -140,7 +140,7 @@ describe("T561 scratch folders", () => {
 
     const h = await poolHarness({ dir });
     try {
-      const started = await h.start("claude-code");
+      const started = await h.start("usher");
       const path = scratchFolderPath(data, started);
       expect(h.pool.folderOf((await h.index.get(started))!)).toBe(path);
       expect((await h.pool.remove(started)).ok).toBe(true);

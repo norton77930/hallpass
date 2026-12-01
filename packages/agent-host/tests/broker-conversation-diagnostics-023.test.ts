@@ -66,7 +66,7 @@ describe("023 T725 the last 50 lines, scrubbed, each at most 500 characters", ()
       FAKE_ACP_STDERR_LINES: "80",
       FAKE_ACP_STDERR_LINE: `line {n} setting={env:${VARIABLE}} key ${VENDOR_KEY}`,
     });
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     await written(h);
     await waitFor(() => h.pool.diagnostics(id).at(-1)?.startsWith("line 80 ") === true, "the last line");
     const lines = h.pool.diagnostics(id);
@@ -87,7 +87,7 @@ describe("023 T725 the last 50 lines, scrubbed, each at most 500 characters", ()
       FAKE_ACP_STDERR_LINES: "1",
       FAKE_ACP_STDERR_LINE: `${"a".repeat(CONVERSATION_DIAGNOSTIC_LINE_MAX_CHARS - 10)}{env:${VARIABLE}}${"b".repeat(600)}`,
     });
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     await written(h);
     await waitFor(() => h.pool.diagnostics(id).length === 1, "the line");
     const [line] = h.pool.diagnostics(id);
@@ -109,7 +109,7 @@ describe("023 T725 the last 50 lines, scrubbed, each at most 500 characters", ()
       FAKE_ACP_STDERR_LINES: "1",
       FAKE_ACP_STDERR_LINE: `${`{env:${bigVariable}}`.repeat(8)}${"c".repeat(filler)}{env:${VARIABLE}}${"d".repeat(100)}`,
     });
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     await written(h);
     await waitFor(() => h.pool.diagnostics(id).length === 1, "the line");
     const [line] = h.pool.diagnostics(id);
@@ -119,7 +119,7 @@ describe("023 T725 the last 50 lines, scrubbed, each at most 500 characters", ()
 
   it("reads 1 MB without the agent stalling, and keeps only the last 50 lines, cut", async () => {
     const { h } = await setup({ FAKE_ACP_STDERR_BYTES: String(1024 * 1024), FAKE_ACP_STDERR_LINES: "3" });
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     await h.turn(id, "hello");
     await written(h);
     await waitFor(() => h.pool.diagnostics(id).at(-1) === "stderr line 3", "the last line");
@@ -133,7 +133,7 @@ describe("023 T725 the last 50 lines, scrubbed, each at most 500 characters", ()
 describe("023 T725 the panel's request and the conversation's end", () => {
   it("answers ui.conversation.diagnostics with conversation-diagnostics; an unknown conversation has none", async () => {
     const { h } = await setup({ FAKE_ACP_STDERR_LINES: "2" });
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     await written(h);
     await waitFor(() => h.pool.diagnostics(id).length === 2, "two lines");
     const { handler, sent } = handlerFor(h);
@@ -157,7 +157,7 @@ describe("023 T725 the panel's request and the conversation's end", () => {
 
   it("keeps the lines of a run that crashed, and drops them with the conversation", async () => {
     const { h } = await setup({ FAKE_ACP_STDERR_LINES: "2" });
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     await written(h);
     await waitFor(() => h.pool.diagnostics(id).length === 2, "two lines");
     expect(await h.pool.send(id, "crash")).toEqual({ ok: true });

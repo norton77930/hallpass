@@ -25,7 +25,7 @@ afterEach(async () => {
 });
 
 const names = (line: FakeLogLine | undefined) => ((line?.params?.servers ?? []) as Array<{ name: string }>).map((server) => server.name);
-const SAVED = `${JSON.stringify({ version: 1, servers: [{ name: "github", command: "npx", args: ["x"], variables: [], agents: ["claude-code", "hermes"] }] }, null, 2)}\n`;
+const SAVED = `${JSON.stringify({ version: 1, servers: [{ name: "github", command: "npx", args: ["x"], variables: [], agents: ["usher", "hermes"] }] }, null, 2)}\n`;
 
 describe("042 FR-609 panel sessions get only the hallpass server", () => {
   it("with a saved list of extra servers, new and the next run's load carry hallpass alone; the list is left as it was", async () => {
@@ -34,7 +34,7 @@ describe("042 FR-609 panel sessions get only the hallpass server", () => {
     await mkdir(h.dataDir, { recursive: true });
     await writeFile(list, SAVED, "utf8");
 
-    const id = await h.start("claude-code");
+    const id = await h.start("usher");
     expect(names(requests(await h.log(), "session/new")[0])).toEqual(["hallpass"]);
 
     h.clock.advance(CONVERSATION_IDLE_MS);
@@ -47,7 +47,7 @@ describe("042 FR-609 panel sessions get only the hallpass server", () => {
 
   it("without a browser connection the session carries no server at all", async () => {
     h = await poolHarness();
-    await h.start("claude-code");
+    await h.start("usher");
     expect(names(requests(await h.log(), "session/new")[0])).toEqual([]);
   });
 });

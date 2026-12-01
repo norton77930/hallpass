@@ -14,7 +14,6 @@ import {
   CONVERSATION_TAB_TEXT_MAX_CHARS,
   CONVERSATION_TAB_TITLE_MAX_CHARS,
   CONVERSATION_TAB_URL_MAX_CHARS,
-  CONVERSATION_AGENTS,
   conversationBrowserAttachedFrameSchema,
   conversationBrowserTokenFrameSchema,
   conversationCommandFrameSchema,
@@ -30,6 +29,7 @@ import {
   conversationResultFrameSchema,
   relayGoneFrameSchema,
 } from "./conversation.js";
+import { panelAgents } from "./panel-agents.js";
 
 /**
  * The closed boundaries of the local-agent bridge (003).
@@ -4739,7 +4739,7 @@ export type AgentPanelMessage = z.infer<typeof agentPanelMessageSchema>;
 export const SETTINGS_ROUTE_MAX_CHARS = 512;
 
 /**
- * 024 R-372: whether `route` is one of the settings page's routes - `#agents`, `#agents/<agent>`,
+ * 024 R-372: whether `route` is one of the settings page's routes - `#agents`, `#agents/<offered agent>`,
  * `#sites`, `#sites?site=<canonical origin>` (the origin raw or URI-encoded), `#tools`,
  * `#connection` - and nothing else: no other page, section, agent or query field.
  */
@@ -4747,7 +4747,9 @@ function isSettingsRoute(route: string): boolean {
   if (route.length > SETTINGS_ROUTE_MAX_CHARS) return false;
   if (route === "#agents" || route === "#sites" || route === "#tools" || route === "#connection") return true;
   if (route.startsWith("#agents/")) {
-    return (CONVERSATION_AGENTS as readonly string[]).includes(route.slice("#agents/".length));
+    // 044: the settings page lists the agents the panel offers; a retired agent has no card to open.
+    const id = route.slice("#agents/".length);
+    return panelAgents().some((entry) => entry.id === id);
   }
   if (!route.startsWith("#sites?")) return false;
   const query = new URLSearchParams(route.slice("#sites?".length));

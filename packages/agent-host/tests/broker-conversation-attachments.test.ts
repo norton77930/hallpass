@@ -137,7 +137,7 @@ async function setup(options: FakeOptions = {}, extra: Parameters<typeof poolHar
   const fake = fakeAgents(options);
   const h = await poolHarness({ spawnAgent: fake.spawn, store: false, ...extra });
   harnesses.push(h);
-  const id = await h.start(options.scenario === "codex" ? "codex" : "claude-code");
+  const id = await h.start(options.scenario === "codex" ? "codex" : "usher");
   return { h, fake, id };
 }
 
@@ -208,7 +208,7 @@ describe("022 T616 what the agent accepts (R-336, R-344)", () => {
     const { h, id } = await setup({ promptCapabilities: { image: true, embeddedContext: false } });
     const view = (await h.pool.views()).find((entry) => entry.conversationId === id);
     expect(view?.accepts).toEqual({ image: true, context: false });
-    expect(h.pool.agentAccepts("claude-code")).toEqual({ image: true, context: false });
+    expect(h.pool.agentAccepts("usher")).toEqual({ image: true, context: false });
     expect(h.pool.agentAccepts("codex")).toBeUndefined();
   });
 
@@ -223,7 +223,7 @@ describe("022 T616 what the agent accepts (R-336, R-344)", () => {
     const { handler, sent } = handlerFor(h);
     await handler.sendOverview();
     const overview = conversationOverviewFrameSchema.parse(sent.at(-1));
-    expect(overview.agents.find((entry) => entry.agent === "claude-code")?.accepts).toEqual({ image: true, context: true });
+    expect(overview.agents.find((entry) => entry.agent === "usher")?.accepts).toEqual({ image: true, context: true });
     expect(overview.agents.find((entry) => entry.agent === "codex")?.accepts).toBeUndefined();
   });
 });
@@ -475,7 +475,7 @@ describe("022 T618 review fixes in the pool and the handler", () => {
   it.runIf(process.platform === "win32")("with no other to evict, a new start is refused too-many-running while a piece is on its way", async () => {
     const { h, id } = await setup({ promptCapabilities: BOTH }, { cap: 1 });
     expect(await h.pool.attach(id, file("f1", "a.txt", "abc", false))).toEqual({ ok: true });
-    expect(codeOf(await h.pool.start("claude-code", { kind: "scratch" }))).toBe("too-many-running");
+    expect(codeOf(await h.pool.start("usher", { kind: "scratch" }))).toBe("too-many-running");
     expect(h.pool.state(id)).toBe("idle");
     expect(await parts(h, id)).toEqual([".f1.part"]);
   });
