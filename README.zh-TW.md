@@ -1,4 +1,4 @@
-# Hallpass(瀏覽器代理橋接)
+# Hallpass
 
 **讓 coding agent 操作你自己的 Chrome,每一步都由你放行。**
 

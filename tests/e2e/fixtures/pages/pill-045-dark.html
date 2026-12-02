@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pill 045 dark page</title>
+<style>
+  /* 045/T1291 - the plain dark page the page indicator's captures are taken on
+     (tests/e2e/packaged/agent-pill-045.spec.ts). Our own content, no script, nothing at the corners:
+     the card is the only thing that differs between two shots of the same state. */
+  html, body { margin: 0; padding: 0; background: #14161a; color: #e6e9ee; }
+  body { font: 16px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans TC", sans-serif; }
+  main { max-width: 40rem; margin: 0 auto; padding: 4.5rem 1.25rem 2rem; }
+  h1 { margin: 0 0 .5rem; font-size: 1.6rem; }
+  p { margin: .9rem 0; color: #b4bbc6; }
+  .rule { height: 1px; background: #2c313a; margin: 1.5rem 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Notes on a quiet evening</h1>
+  <p>A plain page with a dark ground and light text. It has no controls near the corners, so a card drawn there reads on its own.</p>
+  <div class="rule"></div>
+  <p>The lamp is low, the window is shut, and the list for the night is short: read a chapter, write two lines of it down, and leave the rest for the morning.</p>
+  <p>Whatever is drawn over this page, the page itself stays the same from one capture to the next.</p>
+</main>
+</body>
+</html>

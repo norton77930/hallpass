@@ -128,9 +128,18 @@ the host needs no reinstall.
    also appears there — *allow once*, *allow on this site for this session*, *deny* — and either
    answer settles it.
 4. Tabs the agent drives sit in a tab group named **Hallpass** in the session's own colour — `⌛`
-   while it works, `🔔` while it waits for you — with a glow at the page edge. The session appears
-   as a card in the panel, titled with the agent and its project folder, with **End session**,
-   **Interrupt this step** and **Take back tabs**.
+   while it works, `🔔` while it waits for you. The session appears as a card in the panel, titled
+   with the agent and its project folder (a side-panel Usher conversation is titled with the
+   conversation's title, or "Usher"), with **End session**, **Interrupt this step** and
+   **Take back tabs**.
+5. In a tab the agent holds, a small card sits at the top right of the page (at the bottom right if
+   you chose that), in the browser's light or dark scheme. While the agent acts it reads
+   **Working in this tab**, with **Stop**, a **⋯** menu, and a glow at the page edge. While the
+   session only holds the tab it shrinks to a quiet **Hallpass · idle** card with no Stop and no
+   glow; pressing it opens the same menu: back to the agent's tab, open the side panel, move to the
+   other edge and, for an outside agent, **Stop this agent**. A Stop pressed when nothing is running
+   says "Nothing to stop right now". A stopped outside agent shows **Stopped** and **Resume**. Only
+   your own press counts; a page cannot press them.
 
 ![The side panel: a question card, the status row "Connected · 2 sessions", and two session cards named by project folder, one waiting for you and one idle, each with its colour stripe](docs/media/016-panel-en-US-light.png)
 

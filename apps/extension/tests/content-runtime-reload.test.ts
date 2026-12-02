@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectFromActiveTab } from "../src/service-worker/content-broker.js";
 import { TEST_NONCE } from "./helpers/content-frames.js";
+import { showMessage } from "./pill-words.js";
 
 type RuntimeListener = (
   message: unknown,
@@ -99,7 +100,7 @@ describe("content runtime reinjection after extension reload", () => {
       ["marks", { type: "marks", hidden: true }],
       ["cursor", { type: "cursor", x: 1, y: 2 }],
       ["pointer-step", { type: "pointer-step", words: "Clicking", mode: "travel" }],
-      ["indicator", { type: "indicator", show: true, label: "Agent", action: "Back" }],
+      ["indicator", showMessage()],
       ["a string", "marks"],
       ["null", null],
       ["an array", ["content.probe"]],

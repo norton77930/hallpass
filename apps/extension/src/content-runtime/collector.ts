@@ -300,14 +300,21 @@ function depthUnder(node: unknown, root: unknown): number {
  * The indicator is furniture this extension put on the page; it is not page content and never
  * belongs in a collection. An agent that read its own indicator back out of `read_page` would be
  * reading its own tail - and its control would be offered as an element to click.
+ *
+ * The card (045/R-602) lives in an open shadow root under the marked host, and the walk enters open
+ * roots: so the climb leaves a shadow root through its host, which `parentElement` alone never does.
  */
 function withinIndicator(node: unknown): boolean {
   let current: unknown = node;
   let steps = 0;
   while (current && steps < 64) {
-    const element = current as { getAttribute?: (name: string) => string | null; parentElement?: unknown };
+    const element = current as {
+      getAttribute?: (name: string) => string | null;
+      parentElement?: unknown;
+      parentNode?: { host?: unknown } | null;
+    };
     if (typeof element.getAttribute?.(INDICATOR_MARKER_ATTRIBUTE) === "string") return true;
-    current = element.parentElement;
+    current = element.parentElement ?? element.parentNode?.host ?? null;
     steps += 1;
   }
   return false;

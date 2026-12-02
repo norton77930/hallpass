@@ -17,6 +17,7 @@ import { planTravel } from "../src/content-runtime/cursor-motion.js";
 import { placePill, INDICATOR_PILL_ATTRIBUTE } from "../src/content-runtime/indicator.js";
 import { INDICATOR_MARKER_ATTRIBUTE } from "../src/content-runtime/indicator-marker.js";
 import { visibleTextOf } from "../src/content-runtime/visible-text.js";
+import { showMessage } from "./pill-words.js";
 
 /**
  * 004/T126 - the phantom cursor (US5, FR-064, R-119); 033/T991-T995 - it says what the agent is doing.
@@ -925,8 +926,6 @@ describe("035/T1039 the entry steps the pill aside", () => {
     sendResponse: (response: unknown) => void,
   ) => boolean | void;
 
-  const words = { label: "Agent is working", action: "Back", moveToTop: "Move to top", moveToBottom: "Move to bottom" };
-
   function bind(): Listener {
     const captured: { listener?: Listener } = {};
     bindAgentContentRuntime(
@@ -954,7 +953,7 @@ describe("035/T1039 the entry steps the pill aside", () => {
   }
 
   function drawPill(listener: Listener, edge?: "top" | "bottom"): void {
-    listener({ type: "indicator", show: true, ...words, ...(edge ? { edge } : {}) }, from, () => undefined);
+    listener(showMessage(edge ? { edge } : {}), from, () => undefined);
   }
 
   beforeEach(() => {
@@ -1167,7 +1166,7 @@ describe("033/T996 marks hidden for an agent capture", () => {
 
   function drawEverything(listener: Listener): void {
     const from = { id: EXTENSION };
-    listener({ type: "indicator", show: true, label: "Agent", action: "Back" }, from, () => undefined);
+    listener(showMessage(), from, () => undefined);
     listener({ type: "pointer-step", words: "Clicking", mode: "travel" }, from, () => undefined);
     listener({ type: "cursor", x: 140, y: 50, press: true }, from, () => undefined);
     expect(marks()).toHaveLength(5);

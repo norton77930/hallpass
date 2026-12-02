@@ -22,36 +22,46 @@ import { lookup } from "../../locales/catalog.js";
  */
 
 /**
- * 034 R-518 (contracts/pill-messages.md): the pill's state. `working` shows Stop, `held` the held
- * label and Resume, `conversation` (a side-panel conversation's session) Stop and never Resume.
+ * 045 R-599 (specs/045-pill-redesign/contracts/pill-messages.md): the card's state. `acting` shows Stop
+ * and the menu, `idle` the mark and the menu and no Stop, `held` the held label and Resume (034).
  */
-export type PillMode = "working" | "held" | "conversation";
+export type PillMode = "acting" | "idle" | "held";
+
+/**
+ * 045 R-599: whose session it is - a side-panel conversation's (`panel`) or an outside agent's - because
+ * the menu differs: only an outside agent's offers "Stop this agent" (FR-652).
+ */
+export type PillKind = "panel" | "outside";
+
+/** Every word a show message carries (045 R-603); the page refuses one missing any of them. */
+export type PillWords = {
+  actingLabel: string;
+  idleLabel: string;
+  heldLabel: string;
+  stop: string;
+  resume: string;
+  menu: string;
+  backToTab: string;
+  openPanel: string;
+  /** 035 R-532: what the card says when the open did not succeed. */
+  panelUnopened: string;
+  moveTop: string;
+  moveBottom: string;
+  stopAgent: string;
+  nothingToStop: string;
+  stopUndelivered: string;
+  resumeUndelivered: string;
+};
 
 /**
  * The worker's copy of the message; the page's is `content-runtime/indicator.ts`. Both follow
- * contracts/pill-messages.md and change together (034 R-518, 035 R-530).
- *
- * 035: `edge` is the owner's edge; `moveToTop` and `moveToBottom` are the move control's words while
- * the pill is drawn at the bottom or at the top; `openPanel` is the open control's words and
- * `panelUnopened` what the pill says when the open did not succeed.
+ * specs/045-pill-redesign/contracts/pill-messages.md and change together (045 R-603). `{ show: false }`
+ * takes the card down; a show message carries the mode, the kind, the owner's edge (035) and every word,
+ * whatever the mode.
  */
-export type IndicatorMessage = {
-  type: "indicator";
-  show: boolean;
-  label?: string;
-  action?: string;
-  mode?: PillMode;
-  stop?: string;
-  resume?: string;
-  heldLabel?: string;
-  stopUndelivered?: string;
-  resumeUndelivered?: string;
-  edge?: "top" | "bottom";
-  moveToTop?: string;
-  moveToBottom?: string;
-  openPanel?: string;
-  panelUnopened?: string;
-};
+export type IndicatorMessage =
+  | { type: "indicator"; show: false }
+  | ({ type: "indicator"; show: true; mode: PillMode; kind: PillKind; edge: "top" | "bottom" } & PillWords);
 
 /** What a freshly loaded content script sends; the worker answers with the tab's state. */
 export const AGENT_ANNOUNCE = "ui.agent.announce" as const;
@@ -83,10 +93,12 @@ export type AgentIndicatorDeps = {
   /** The owner's language, as the browser reports it. */
   locale: () => string;
   /**
-   * 034 R-518: which pill a session's tabs show. Synchronous on purpose: a raise must leave in the
-   * order it was asked, or a lower sent right after it could reach the page first. Absent: working.
+   * 045 R-599: which card a session's tabs show. Synchronous on purpose: a raise must leave in the
+   * order it was asked, or a lower sent right after it could reach the page first. Absent: acting.
    */
   modeOf?: (sessionId: string) => PillMode;
+  /** 045 R-599: whose session it is, for the menu. Synchronous for the same reason. Absent: outside. */
+  kindOf?: (sessionId: string) => PillKind;
   /** 034: the tabs a session holds right now, by its leases - what `raiseSession` tells. */
   tabsOf?: (sessionId: string) => Promise<number[]>;
   /**
@@ -101,10 +113,10 @@ export type AgentIndicatorDeps = {
 export type AgentIndicator = {
   /**
    * A tab joined a session: it says so on the page from now on, in the session's pill state (034).
-   * Without a session the pill is the working one.
+   * Without a session the card is an outside agent's acting one.
    */
   raise: (tabId: number, sessionId?: string) => void;
-  /** 034 R-515: the session was held or resumed - every tab it holds redraws its pill. */
+  /** 034 R-515, 045 R-600: the session was held or resumed, or its mode moved - every tab it holds redraws. */
   raiseSession: (sessionId: string) => Promise<void>;
   /** A tab left one - released, closed, the session ended, or the owner unpaired its agent. */
   lower: (tabId: number) => void;
@@ -114,47 +126,37 @@ export type AgentIndicator = {
 
 export function createAgentIndicator(deps: AgentIndicatorDeps): AgentIndicator {
   /**
-   * The one place the pill's words are chosen (034 FR-523, FR-524). The not-delivered words go with
-   * the state, because the worker may be the very thing a press cannot reach (R-517).
+   * The one place the card's words are chosen (034 FR-523, FR-524; 045 R-603). Every word travels with
+   * every state: the not-delivered words because the worker may be the very thing a press cannot reach
+   * (034 R-517), the rest because the page holds no text of its own and the state can change under an
+   * open menu.
    */
-  function shown(mode: PillMode): IndicatorMessage {
+  function shown(sessionId: string | undefined): IndicatorMessage {
     const locale = deps.locale();
-    const action = lookup("agent.indicator.focusMain", locale);
-    // 035 R-530: the owner's edge and the four words of the move and open controls travel with every
-    // pill, in either state; the page draws the controls from the words it is given.
-    const common = {
-      edge: deps.pillEdge?.current() ?? ("top" as const),
-      moveToTop: lookup("agent.indicator.moveToTop", locale),
-      moveToBottom: lookup("agent.indicator.moveToBottom", locale),
-      openPanel: lookup("agent.indicator.openPanel", locale),
-      panelUnopened: lookup("agent.indicator.panelUnopened", locale),
-    };
-    if (mode === "held") {
-      return {
-        type: "indicator",
-        show: true,
-        mode,
-        heldLabel: lookup("agent.indicator.held", locale),
-        action,
-        resume: lookup("agent.indicator.resume", locale),
-        resumeUndelivered: lookup("agent.indicator.resumeUndelivered", locale),
-        ...common,
-      };
-    }
+    const words = (key: string): string => lookup(key, locale);
     return {
       type: "indicator",
       show: true,
-      mode,
-      label: lookup("agent.indicator.active", locale),
-      action,
-      stop: lookup("agent.indicator.stop", locale),
-      stopUndelivered: lookup("agent.indicator.stopUndelivered", locale),
-      ...common,
+      mode: sessionId === undefined ? "acting" : (deps.modeOf?.(sessionId) ?? "acting"),
+      kind: sessionId === undefined ? "outside" : (deps.kindOf?.(sessionId) ?? "outside"),
+      edge: deps.pillEdge?.current() ?? "top",
+      actingLabel: words("agent.indicator.acting"),
+      idleLabel: words("agent.indicator.idle"),
+      heldLabel: words("agent.indicator.held"),
+      stop: words("agent.indicator.stop"),
+      resume: words("agent.indicator.resume"),
+      menu: words("agent.indicator.menu"),
+      backToTab: words("agent.indicator.focusMain"),
+      openPanel: words("agent.indicator.openPanel"),
+      panelUnopened: words("agent.indicator.panelUnopened"),
+      moveTop: words("agent.indicator.moveToTop"),
+      moveBottom: words("agent.indicator.moveToBottom"),
+      stopAgent: words("agent.indicator.stopAgent"),
+      nothingToStop: words("agent.indicator.nothingToStop"),
+      stopUndelivered: words("agent.indicator.stopUndelivered"),
+      resumeUndelivered: words("agent.indicator.resumeUndelivered"),
     };
   }
-
-  const modeOf = (sessionId: string | undefined): PillMode =>
-    sessionId === undefined ? "working" : (deps.modeOf?.(sessionId) ?? "working");
 
   /**
    * 035 R-528: the owner's edge is loaded from storage once per worker start. Until it has been, every
@@ -189,7 +191,7 @@ export function createAgentIndicator(deps: AgentIndicatorDeps): AgentIndicator {
     // this tab's state, so nothing is resent here. Only the raise does this: a failed lower has
     // nothing on the page to take down, and the announcement's answer never injects - which is
     // what keeps inject -> announce -> answer from ever becoming a loop.
-    void dispatch(tabId, shown(modeOf(sessionId))).catch(() =>
+    void dispatch(tabId, shown(sessionId)).catch(() =>
       deps.inject(tabId).catch(() => deps.reportDiagnostic("agent.indicator.inject-failed")),
     );
   }
@@ -205,7 +207,7 @@ export function createAgentIndicator(deps: AgentIndicatorDeps): AgentIndicator {
     async answerAnnouncement(tabId) {
       const holder = await deps.holderOf(tabId);
       // 034 US3.4: a page that reloads while its session is held draws the held pill again.
-      void dispatch(tabId, holder === undefined ? { type: "indicator", show: false } : shown(modeOf(holder))).catch(
+      void dispatch(tabId, holder === undefined ? { type: "indicator", show: false } : shown(holder)).catch(
         () => undefined,
       );
     },

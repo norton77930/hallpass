@@ -42,19 +42,19 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 describe("T239 the product's identity is Hallpass", () => {
-  it("names the extension Hallpass in both locales, with the zh-TW subtitle kept", () => {
+  it("names the extension Hallpass in both locales (045 R-604: no zh-TW subtitle), tooltip and shortcut stay translated", () => {
     expect(enMessages["extName.agent"]).toBe("Hallpass");
     expect(enMessages["agent.appTitle"]).toBe("Hallpass");
     expect(enMessages["extActionTitle.agent"]).toContain("Hallpass");
     expect(enMessages["extCommandDescription.agent"]).toContain("Hallpass");
-    expect(zhMessages["extName.agent"]).toBe("Hallpass 瀏覽器代理橋接");
-    expect(zhMessages["agent.appTitle"]).toBe("Hallpass 瀏覽器代理橋接");
+    expect(zhMessages["extName.agent"]).toBe("Hallpass");
+    expect(zhMessages["agent.appTitle"]).toBe("Hallpass");
     expect(zhMessages["extActionTitle.agent"]).toContain("Hallpass");
   });
 
-  it("advertises the MCP server as hallpass at version 0.29.0, the same version the extension carries", () => {
+  it("advertises the MCP server as hallpass at version 0.30.0, the same version the extension carries", () => {
     expect(SERVER_NAME).toBe("hallpass");
-    expect(SERVER_VERSION).toBe("0.29.0");
+    expect(SERVER_VERSION).toBe("0.30.0");
     expect(AGENT_EXTENSION_VERSION).toBe(SERVER_VERSION);
   });
 

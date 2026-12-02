@@ -421,6 +421,15 @@ describe("034 session resume, heldAt and the hold activity lines", () => {
     expect(state({ ...session, heldAt: 1763195400000 })).toBe(false);
   });
 
+  // 045 T1287 (R-605): a side-panel session's view names its conversation, bounded as the conversation id.
+  it("a session view carries an optional conversationId bounded as a conversation id, and refuses an unknown field", () => {
+    expect(state({ ...session, conversationId: "conv-0123456789abcdef" })).toBe(true);
+    expect(state({ ...session, conversationId: "short" })).toBe(false);
+    expect(state({ ...session, conversationId: "conv 0123456789abcdef" })).toBe(false);
+    expect(state({ ...session, conversationId: "c".repeat(65) })).toBe(false);
+    expect(state({ ...session, conversationTitle: "Tidy the invoices" })).toBe(false);
+  });
+
   it("an activity line reads hold/held and resume/resumed, and refuses a mismatched outcome", () => {
     expect(parses({ at: 1, kind: "hold", outcome: "held" })).toBe(true);
     expect(parses({ at: 1, kind: "resume", outcome: "resumed" })).toBe(true);

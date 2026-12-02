@@ -31,8 +31,7 @@ const WORDS = {
     resume: "Resume",
     cardHeld: "Stopped from the page",
     cardResume: "Resume",
-    stopUndelivered:
-      "Stop didn't reach Hallpass. Open the side panel (toolbar icon or Alt+A) and choose End session.",
+    stopUndelivered: "Stop didn't reach Hallpass",
   },
   "zh-TW": {
     stop: "停止",
@@ -40,7 +39,7 @@ const WORDS = {
     resume: "繼續",
     cardHeld: "已從頁面停止",
     cardResume: "繼續",
-    stopUndelivered: "停止沒有送達。請打開側邊欄（工具列圖示或 Alt+A），按「結束工作階段」。",
+    stopUndelivered: "停止沒有送達",
   },
 } as const;
 const words = WORDS[locale];
@@ -228,7 +227,7 @@ test.describe("pill stop", () => {
       expect(await clickedText(page)).toBe(baseline);
 
       await pressOnPill(journey.context, page, words.resume);
-      await waitForWorkingPill(page);
+      await waitForUnheldPill(page);
       await shootPill(page, testInfo, "s06-pill-resumed");
       await expect
         .poll(async () => (await cardViews(journey.panel)).filter((card) => card.held !== null).length, { timeout: 5_000 })
@@ -254,7 +253,7 @@ test.describe("pill stop", () => {
         .poll(async () => (await cardViews(journey.panel)).filter((card) => card.held !== null).length, { timeout: 5_000 })
         .toBe(0);
       await shootPanel(journey.panel, testInfo, "s06-card-resumed");
-      await waitForWorkingPill(page);
+      await waitForUnheldPill(page);
       await page.waitForTimeout(1_500);
       expect(await clickedText(page), "the second refused click must not run after Resume").toBe(afterFirst);
       await callOk(client, "click", { tabId, target: { ref: await refFor(client, tabId, "Safe action") } });
@@ -384,8 +383,10 @@ test.describe("pill stop", () => {
           message: "no answer to the press: the pill must say Stop did not arrive within 3 s",
         })
         .toContain(words.stopUndelivered);
-      // The pill keeps its previous state: Stop is still there to press again.
-      expect((await readPill(page))?.buttons).toContain(words.stop);
+      // 045: while the note shows, the card is the warning mark, the note and the menu button only: no Stop, no Resume.
+      const noted = await readPill(page);
+      expect(noted?.buttons, JSON.stringify(noted)).not.toContain(words.stop);
+      expect(noted?.buttons, JSON.stringify(noted)).not.toContain(words.resume);
     } finally {
       await journey.close();
     }
@@ -623,13 +624,14 @@ type PillView = { text: string; label: string; buttons: string[] };
 async function readPill(page: Page): Promise<PillView | undefined> {
   try {
     return await page.evaluate((attribute) => {
-      const pill = document.querySelector(`[${attribute}]`);
-      if (!pill) return undefined;
-      const label = pill.querySelector("span");
+      // 045: the controls live in an open shadow root under the host element.
+      const root = document.querySelector(`[${attribute}]`)?.shadowRoot;
+      const card = root?.querySelector(".card");
+      if (!root || !card) return undefined;
       return {
-        text: pill.textContent ?? "",
-        label: label?.textContent ?? "",
-        buttons: [...pill.querySelectorAll("button")].map((button) => button.textContent ?? ""),
+        text: [...root.querySelectorAll(".card")].map((one) => one.textContent ?? "").join(" "),
+        label: card.querySelector(".text")?.textContent ?? "",
+        buttons: [...root.querySelectorAll("button")].map((button) => button.textContent ?? ""),
       };
     }, PILL);
   } catch {
@@ -655,6 +657,19 @@ async function waitForHeldPill(page: Page, timeoutMs = 10_000): Promise<void> {
     .toBe(true);
 }
 
+/** After Resume: the card is no longer stopped (acting while a call is in flight or lingering, idle after). */
+async function waitForUnheldPill(page: Page, timeoutMs = 10_000): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const view = await readPill(page);
+        return view !== undefined && view.label !== words.held && !view.buttons.includes(words.resume);
+      },
+      { timeout: timeoutMs, message: "the pill never left the stopped state" },
+    )
+    .toBe(true);
+}
+
 async function waitForWorkingPill(page: Page, timeoutMs = 20_000): Promise<void> {
   await expect
     .poll(async () => isWorkingPill(await readPill(page)), { timeout: timeoutMs, message: "the pill never offered Stop" })
@@ -670,8 +685,8 @@ async function pressOnPill(context: BrowserContext, page: Page, label: string): 
   await page.bringToFront();
   const centre = await page.evaluate(
     ({ attribute, wanted }) => {
-      const pill = document.querySelector(`[${attribute}]`);
-      const control = [...(pill?.querySelectorAll("button") ?? [])].find((button) => button.textContent === wanted);
+      const root = document.querySelector(`[${attribute}]`)?.shadowRoot;
+      const control = [...(root?.querySelectorAll("button") ?? [])].find((button) => button.textContent === wanted);
       if (!control) return undefined;
       const rect = control.getBoundingClientRect();
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
@@ -694,8 +709,8 @@ async function pressOnPill(context: BrowserContext, page: Page, label: string): 
 async function pageMadeClicks(page: Page, label: string, times: number): Promise<number> {
   return page.evaluate(
     ({ attribute, wanted, count }) => {
-      const pill = document.querySelector(`[${attribute}]`);
-      const control = [...(pill?.querySelectorAll("button") ?? [])].find((button) => button.textContent === wanted);
+      const root = document.querySelector(`[${attribute}]`)?.shadowRoot;
+      const control = [...(root?.querySelectorAll("button") ?? [])].find((button) => button.textContent === wanted);
       if (!(control instanceof HTMLButtonElement)) return -1;
       for (let index = 0; index < count; index += 1) control.click();
       return count;
@@ -1147,7 +1162,11 @@ async function stoppedSaid(panel: SidePanelDriver): Promise<boolean> {
 /** The pill (and a margin of page around it) and the whole viewport, as the owner sees them. */
 async function shootPill(page: Page, testInfo: TestInfo, name: string): Promise<void> {
   await page.bringToFront();
-  const box = await page.locator(`[${PILL}]`).boundingBox();
+  // 045: the card sits in the host's shadow root, and the host itself has no size of its own.
+  const box = await page.evaluate((attribute) => {
+    const rect = document.querySelector(`[${attribute}]`)?.shadowRoot?.querySelector(".card")?.getBoundingClientRect();
+    return rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null;
+  }, PILL);
   if (box) {
     const clip = {
       x: Math.max(0, box.x - 16),

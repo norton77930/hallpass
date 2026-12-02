@@ -30,15 +30,14 @@ const WORDS034 = {
     held: "Stopped",
     resume: "Resume",
     cardHeld: "Stopped from the page",
-    stopUndelivered:
-      "Stop didn't reach Hallpass. Open the side panel (toolbar icon or Alt+A) and choose End session.",
+    stopUndelivered: "Stop didn't reach Hallpass",
   },
   "zh-TW": {
     stop: "停止",
     held: "已停止",
     resume: "繼續",
     cardHeld: "已從頁面停止",
-    stopUndelivered: "停止沒有送達。請打開側邊欄（工具列圖示或 Alt+A），按「結束工作階段」。",
+    stopUndelivered: "停止沒有送達",
   },
 } as const;
 const words = {
@@ -103,9 +102,12 @@ test.describe("pill move", () => {
       for (const page of [first.page, second.page]) {
         const view = await readPill(page);
         expect(view?.place, JSON.stringify(view)).toBe("top");
-        expect(view?.buttons, "the move control names the edge the pill is not at").toContain(words.moveToBottom);
-        expect(view?.buttons).toContain(words.openPanel);
       }
+      // 045: the move control is an item of the card's menu, and it names the edge the pill is not at.
+      await openMenu(journey.context, first.page);
+      const menuView = await readPill(first.page);
+      expect(menuView?.buttons, "the move item names the edge the pill is not at").toContain(words.moveToBottom);
+      expect(menuView?.buttons).toContain(words.openPanel);
       await shootPill(first.page, testInfo, "s01-pill-top");
 
       await pressOnPill(journey.context, first.page, words.moveToBottom);
@@ -216,6 +218,8 @@ test.describe("pill move", () => {
       const { page } = await openHeldTab(journey, client, FIXTURE);
       const before = await storedEdge(journey);
 
+      // The owner opens the menu (the item is only on the page then); the page then clicks the item.
+      await openMenu(journey.context, page);
       expect(await pageMadeClicks(page, words.moveToBottom, 20), "the pill's move control was not on the page").toBe(20);
       await page.waitForTimeout(1_500);
       const view = await readPill(page);
@@ -436,6 +440,8 @@ test.describe("pill move", () => {
       await closePanels(journey);
       await expect.poll(() => panelContexts(journey), { timeout: 10_000, message: "the panel must be closed" }).toEqual([]);
 
+      // The owner opens the card's menu; the page then clicks its Open side panel item.
+      await openMenu(journey.context, page);
       expect(await pageMadeClicks(page, words.openPanel, 20), "the pill's open control was not on the page").toBe(20);
       await page.waitForTimeout(2_500);
 
@@ -496,7 +502,12 @@ test.describe("pill move", () => {
       await shootPill(page, testInfo, "s12-pill-held-at-bottom");
 
       await pressOnPill(journey.context, page, words.resume);
-      await waitForWorkingPill(page);
+      await expect
+        .poll(async () => {
+          const resumed = await readPill(page);
+          return resumed !== undefined && resumed.label !== words.held && !resumed.buttons.includes(words.resume);
+        }, { timeout: 10_000, message: "the pill never left the stopped state" })
+        .toBe(true);
       expect((await readPill(page))?.place, "the resumed pill stays at the bottom").toBe("bottom");
       await expect
         .poll(async () => (await cardViews(journey.panel)).filter((card) => card.held !== null).length, { timeout: 5_000 })
@@ -531,7 +542,9 @@ test.describe("pill move", () => {
         .toContain(words.stopUndelivered);
       const view = await readPill(page);
       expect(view?.place, "the message sits in the pill, which stays at the bottom").toBe("bottom");
-      expect(view?.buttons).toContain(words.stop);
+      // 045: while the note shows, the card is the warning mark, the note and the menu button only: no Stop, no Resume.
+      expect(view?.buttons, JSON.stringify(view)).not.toContain(words.stop);
+      expect(view?.buttons, JSON.stringify(view)).not.toContain(words.resume);
       await shootPill(page, testInfo, "s12b-pill-undelivered-at-bottom");
     } finally {
       await journey.close();
@@ -666,7 +679,7 @@ async function restoreEdgeToTop(journey: Journey): Promise<void> {
   if ((await storedEdge(journey)) !== "bottom") return;
   for (const page of journey.context.pages()) {
     const view = await readPill(page);
-    if (view?.buttons.includes(words.moveToTop)) {
+    if (view?.place === "bottom") {
       await pressOnPill(journey.context, page, words.moveToTop);
       break;
     }
@@ -688,14 +701,16 @@ type PillView = { text: string; label: string; buttons: string[]; place: Place }
 async function readPill(page: Page): Promise<PillView | undefined> {
   try {
     return await page.evaluate((attribute) => {
-      const pill = document.querySelector(`[${attribute}]`);
-      if (!pill) return undefined;
-      const label = pill.querySelector("span");
-      const box = pill.getBoundingClientRect();
+      // 045: the card and its controls live in an open shadow root under the host element; the menu's items
+      // (`.mi` buttons) are in it only while the menu is open.
+      const root = document.querySelector(`[${attribute}]`)?.shadowRoot;
+      const card = root?.querySelector(".card");
+      if (!root || !card) return undefined;
+      const box = card.getBoundingClientRect();
       return {
-        text: pill.textContent ?? "",
-        label: label?.textContent ?? "",
-        buttons: [...pill.querySelectorAll("button")].map((button) => button.textContent ?? ""),
+        text: [...root.querySelectorAll(".card")].map((one) => one.textContent ?? "").join(" "),
+        label: card.querySelector(".text")?.textContent ?? "",
+        buttons: [...root.querySelectorAll("button")].map((button) => button.textContent ?? ""),
         place: (box.top + box.height / 2 < window.innerHeight / 2 ? "top" : "bottom") as "top" | "bottom",
       };
     }, PILL);
@@ -704,9 +719,9 @@ async function readPill(page: Page): Promise<PillView | undefined> {
   }
 }
 
-/** At `place`, with the move control naming the other edge. */
+/** At `place`. (The move item's word is in the menu, which is not open here; the menu is checked where it matters.) */
 function pillAt(view: PillView | undefined, place: Place): boolean {
-  return view !== undefined && view.place === place && view.buttons.includes(place === "bottom" ? words.moveToTop : words.moveToBottom);
+  return view !== undefined && view.place === place;
 }
 
 function isHeldPill(view: PillView | undefined): boolean {
@@ -735,20 +750,41 @@ async function waitForWorkingPill(page: Page, timeoutMs = 20_000): Promise<void>
  */
 async function pressOnPill(context: BrowserContext, page: Page, label: string): Promise<void> {
   await page.bringToFront();
-  const centre = await page.evaluate(
+  let centre = await controlCentre(page, label);
+  if (centre === undefined && MENU_ITEMS.includes(label)) {
+    // 045: move, open and back are items of the card's menu; the owner opens it first (with a press on the
+    // menu button, or on the idle card itself).
+    await openMenu(context, page);
+    centre = await controlCentre(page, label);
+  }
+  expect(centre, `the pill has no ${label} control to press`).toBeDefined();
+  await trustedPress(context, page, centre ?? { x: 0, y: 0 });
+}
+
+/** The menu's item words (the ones the card shows only while its menu is open). */
+const MENU_ITEMS: string[] = [words.moveToTop, words.moveToBottom, words.openPanel];
+
+/** The centre of the control with this text, or of the menu button (`.ib`, else the idle card) for `"more"`. */
+async function controlCentre(page: Page, label: string | "more"): Promise<{ x: number; y: number } | undefined> {
+  return page.evaluate(
     ({ attribute, wanted }) => {
-      const pill = document.querySelector(`[${attribute}]`);
-      const control = [...(pill?.querySelectorAll("button") ?? [])].find((button) => button.textContent === wanted);
+      const root = document.querySelector(`[${attribute}]`)?.shadowRoot;
+      const control =
+        wanted === "more"
+          ? (root?.querySelector(".ib") ?? root?.querySelector("button.card.idle"))
+          : [...(root?.querySelectorAll("button") ?? [])].find((button) => button.textContent === wanted);
       if (!control) return undefined;
       const rect = control.getBoundingClientRect();
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     },
     { attribute: PILL, wanted: label },
   );
-  expect(centre, `the pill has no ${label} control to press`).toBeDefined();
+}
+
+async function trustedPress(context: BrowserContext, page: Page, centre: { x: number; y: number }): Promise<void> {
   const cdp = await context.newCDPSession(page);
   try {
-    const point = { x: centre?.x ?? 0, y: centre?.y ?? 0, button: "left" as const, clickCount: 1 };
+    const point = { x: centre.x, y: centre.y, button: "left" as const, clickCount: 1 };
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, clickCount: 0 });
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...point });
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point });
@@ -757,12 +793,26 @@ async function pressOnPill(context: BrowserContext, page: Page, label: string): 
   }
 }
 
+/** The owner opens the card's menu (a trusted press on its button) and waits for its items to be drawn. */
+async function openMenu(context: BrowserContext, page: Page): Promise<void> {
+  await page.bringToFront();
+  const more = await controlCentre(page, "more");
+  expect(more, "the card has no menu button to press").toBeDefined();
+  await trustedPress(context, page, more ?? { x: 0, y: 0 });
+  await expect
+    .poll(async () => page.evaluate((attribute) => document.querySelector(`[${attribute}]`)?.shadowRoot?.querySelector(".menu") !== null, PILL), {
+      timeout: 5_000,
+      message: "the menu never opened",
+    })
+    .toBe(true);
+}
+
 /** The page's own `click()` on a pill control, `times` times; what a hostile page can do to its document. */
 async function pageMadeClicks(page: Page, label: string, times: number): Promise<number> {
   return page.evaluate(
     ({ attribute, wanted, count }) => {
-      const pill = document.querySelector(`[${attribute}]`);
-      const control = [...(pill?.querySelectorAll("button") ?? [])].find((button) => button.textContent === wanted);
+      const root = document.querySelector(`[${attribute}]`)?.shadowRoot;
+      const control = [...(root?.querySelectorAll("button") ?? [])].find((button) => button.textContent === wanted);
       if (!(control instanceof HTMLButtonElement)) return -1;
       for (let index = 0; index < count; index += 1) control.click();
       return count;
@@ -1037,7 +1087,11 @@ async function reloadExtension(endpoint: string): Promise<void> {
 /** The pill (and a margin of page around it) and the whole viewport, as the owner sees them. */
 async function shootPill(page: Page, testInfo: TestInfo, name: string): Promise<void> {
   await page.bringToFront();
-  const box = await page.locator(`[${PILL}]`).boundingBox();
+  // 045: the card sits in the host's shadow root, and the host itself has no size of its own.
+  const box = await page.evaluate((attribute) => {
+    const rect = document.querySelector(`[${attribute}]`)?.shadowRoot?.querySelector(".card")?.getBoundingClientRect();
+    return rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null;
+  }, PILL);
   if (box) {
     const clip = {
       x: Math.max(0, box.x - 16),

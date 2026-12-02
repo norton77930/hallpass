@@ -60,15 +60,17 @@ function post(runtime: ChromeAgentRuntime, message: AgentContentMessage): void {
 }
 
 /**
- * A pill press (034/R-517): sent, and the worker's `{ accepted }` reply handed back. A rejected or
- * throwing send, and any answer of another shape, resolve as `undefined` - "no reply" - which the
- * pill answers with its resend and its not-delivered words.
+ * A pill press (034/R-517): sent, and the worker's `{ accepted }` reply handed back, with `outcome:
+ * "nothing"` (045/R-601: a Stop with nothing to stop) when the worker said so and no other outcome. A
+ * rejected or throwing send, and any answer of another shape, resolve as `undefined` - "no reply" - which
+ * the pill answers with its resend and its not-delivered words.
  */
 async function press(runtime: ChromeAgentRuntime, message: PillPress): Promise<PillPressReply | undefined> {
   try {
     const reply = await runtime.sendMessage?.(message);
-    const accepted = (reply as { accepted?: unknown } | undefined | null)?.accepted;
-    return typeof accepted === "boolean" ? { accepted } : undefined;
+    const { accepted, outcome } = (reply ?? {}) as { accepted?: unknown; outcome?: unknown };
+    if (typeof accepted !== "boolean") return undefined;
+    return outcome === "nothing" ? { accepted, outcome } : { accepted };
   } catch {
     return undefined;
   }

@@ -678,6 +678,7 @@ export function AgentShell(props: { locale: string }): ReactElement {
           locale={props.locale}
           now={now}
           agentName={agentName}
+          conversationTitles={new Map((state.conversation?.conversations ?? []).map((entry) => [entry.conversationId, entry.title]))}
           handlers={{
             onManageSite: (site) => openSettings(`#sites?site=${encodeURIComponent(site)}`),
             onStop: (sessionId) => {

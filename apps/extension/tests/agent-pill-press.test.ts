@@ -239,6 +239,12 @@ function installChrome(seed: { local?: Record<string, unknown>; session?: Record
 const FROM_TAB = { id: EXTENSION_ID, tab: { id: TAB } };
 const STOP = { type: "ui.agent.pill-stop" };
 const RESUME = { type: "ui.agent.pill-resume" };
+/**
+ * 045 R-601: the idle menu's "Stop this agent" - the 034 hold path for an outside agent, whether or not a
+ * call is in flight. The tests below that are about the hold itself (its order, its store, its greetings)
+ * press it rather than Stop, because since 045 a Stop on a session with nothing running holds nothing.
+ */
+const HOLD = { type: "ui.agent.pill-hold" };
 
 function answerFor(port: FakePort, callId: string): Record<string, unknown> | undefined {
   return port.sent.find(
@@ -285,6 +291,9 @@ describe("T1008 a press on the pill", () => {
       ["one naming a session", { ...STOP, sessionId: SESSION }, FROM_TAB],
       ["one naming a tab", { ...STOP, tabId: TAB }, FROM_TAB],
       ["a Resume naming a session", { ...RESUME, sessionId: SESSION }, FROM_TAB],
+      ["a hold naming a session", { ...HOLD, sessionId: SESSION }, FROM_TAB],
+      ["another extension's hold", HOLD, { id: "some-other-extension", tab: { id: TAB } }],
+      ["a hold from a tab nobody holds", HOLD, { id: EXTENSION_ID, tab: { id: UNHELD_TAB } }],
     ])("refuses %s press and changes nothing", async (_name, message, sender) => {
       const { fake, runtime } = await outsideSession();
 
@@ -310,7 +319,7 @@ describe("T1008 a press on the pill", () => {
       expect(storedHolds(fake)).toEqual({});
     });
 
-    it("keeps every other content message unanswered: the listener returns true for the two presses only", async () => {
+    it("keeps every other content message unanswered: the listener returns true for the three presses only", async () => {
       const { fake } = await outsideSession();
 
       expect(fake.press({ type: "ui.agent.announce" }, FROM_TAB).returned).toBe(false);
@@ -319,6 +328,68 @@ describe("T1008 a press on the pill", () => {
       expect(fake.press("nonsense", FROM_TAB).returned).toBe(false);
       expect(fake.press(STOP, FROM_TAB).returned).toBe(true);
       expect(fake.press(RESUME, FROM_TAB).returned).toBe(true);
+      expect(fake.press(HOLD, FROM_TAB).returned).toBe(true);
+    });
+  });
+
+  /**
+   * 045/T1275 (R-601, FR-651): Stop re-derives the session's mode when it arrives. While the session is
+   * acting it does what 034 did; once it has turned idle there is nothing to stop, so nothing is stopped
+   * or held and the answer says so, for the page to tell the owner.
+   */
+  describe("045 Stop on an idle session", () => {
+    it("holds nothing for an idle outside session and answers that there was nothing to stop", async () => {
+      const { fake, port, runtime } = await outsideSession();
+
+      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true, outcome: "nothing" });
+
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(storedHolds(fake)).toEqual({});
+      const card = (await runtime.projection()).sessions[0];
+      expect(card).not.toHaveProperty("heldAt");
+      expect(card?.activity ?? []).toEqual([]);
+      port.emit({ callId: "call-after", sessionId: SESSION, tool: "tabs_context", args: {} });
+      await vi.waitFor(() => expect(answerFor(port, "call-after")).toMatchObject({ outcome: "ok" }));
+    });
+
+    it("holds an outside session whose last call ended a moment ago: it is still acting", async () => {
+      const { fake, port } = await outsideSession();
+      port.emit({ callId: "call-done", sessionId: SESSION, tool: "tabs_context", args: {} });
+      await vi.waitFor(() => expect(answerFor(port, "call-done")).toMatchObject({ outcome: "ok" }));
+
+      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+
+      await vi.waitFor(() => expect(Object.keys(storedHolds(fake))).toEqual([SESSION]));
+    });
+  });
+
+  /**
+   * 045/T1279 (R-601, FR-652): the idle menu's "Stop this agent" holds an outside agent exactly as 034's
+   * Stop does, idle or acting; a side-panel conversation's menu never offers it, so the worker refuses it.
+   */
+  describe("045 Stop this agent", () => {
+    it("holds an idle outside session as Stop holds an acting one", async () => {
+      const { fake, port, runtime } = await outsideSession();
+
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+
+      await vi.waitFor(() => expect(storedHolds(fake)).toEqual({ [SESSION]: { at: expect.any(String), tabId: TAB, sessionKnown: true } }));
+      const card = (await runtime.projection()).sessions[0];
+      expect(card?.heldAt).toEqual(expect.any(String));
+      expect(card?.activity).toEqual([expect.objectContaining({ kind: "hold", outcome: "held" })]);
+      port.emit({ callId: "call-after", sessionId: SESSION, tool: "tabs_context", args: {} });
+      await vi.waitFor(() => expect(answerFor(port, "call-after")).toMatchObject({ outcome: "stopped", reason: "owner-held" }));
+    });
+
+    it("holds an acting outside session and ends its call as an interrupt does", async () => {
+      const { fake, port, runtime } = await outsideSession();
+      port.emit({ callId: "call-w", sessionId: SESSION, tool: "wait", args: { tabId: TAB, forMs: 15_000 } });
+      await vi.waitFor(async () => expect((await runtime.projection()).sessions[0]?.inFlight).toBe(1));
+
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+
+      await vi.waitFor(() => expect(answerFor(port, "call-w")).toMatchObject({ outcome: "stopped", reason: "owner-interrupted" }));
+      await vi.waitFor(() => expect(Object.keys(storedHolds(fake))).toEqual([SESSION]));
     });
   });
 
@@ -364,7 +435,7 @@ describe("T1008 a press on the pill", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(answerFor(port, "call-mid"), "the call was not parked in its admission check").toBeUndefined();
 
-      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
       release();
 
       await vi.waitFor(() => expect(answerFor(port, "call-mid")).toBeDefined());
@@ -390,7 +461,7 @@ describe("T1008 a press on the pill", () => {
       const before = fake.pageMessages.length;
 
       // Pressed on the second tab: every tab of the session goes held, not only the one pressed.
-      await expect(fake.press(STOP, { id: EXTENSION_ID, tab: { id: SECOND_TAB } }).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, { id: EXTENSION_ID, tab: { id: SECOND_TAB } }).reply).resolves.toEqual({ accepted: true });
 
       await vi.waitFor(() => expect(fake.pageMessages.length - before).toBe(4));
       const after = fake.pageMessages.slice(before);
@@ -417,7 +488,7 @@ describe("T1008 a press on the pill", () => {
      */
     it("keeps the first hold on a second Stop, and draws the held pill again", async () => {
       const { fake, runtime } = await outsideSession();
-      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
       await vi.waitFor(() => expect(Object.keys(storedHolds(fake))).toEqual([SESSION]));
       const first = structuredClone(storedHolds(fake));
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -446,7 +517,7 @@ describe("T1008 a press on the pill", () => {
       const { fake, port } = await outsideSession();
       fake.holdWritesFail = true;
 
-      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
 
       expect(storedHolds(fake)).toEqual({});
       port.emit({ callId: "call-after", sessionId: SESSION, tool: "tabs_context", args: {} });
@@ -459,7 +530,7 @@ describe("T1008 a press on the pill", () => {
       // The press's own lease lookup succeeds; every read after it fails.
       fake.leaseReadsLeft = 1;
 
-      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
 
       fake.leaseReadsLeft = undefined;
       await vi.waitFor(() => expect(Object.keys(storedHolds(fake))).toEqual([SESSION]));
@@ -480,7 +551,7 @@ describe("T1008 a press on the pill", () => {
       port.emit({ type: "upload-consent-request", sessionId: SESSION, callId: "u1", files: [{ path: `${directory}\\a.txt`, directory }] });
       await vi.waitFor(() => expect(parked.reached(), "the question did not look up the site").toBe(true));
 
-      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
       await vi.waitFor(async () => expect((await runtime.projection()).sessions[0]?.heldAt).toEqual(expect.any(String)));
       parked.release();
 
@@ -496,7 +567,7 @@ describe("T1008 a press on the pill", () => {
      */
     it("keeps an outside session's hold when it greets again with a panel token", async () => {
       const { fake, port } = await outsideSession();
-      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
       await vi.waitFor(() => expect(Object.keys(storedHolds(fake))).toEqual([SESSION]));
 
       // Review round 3 (H1): the greeting rewrites the session's kind, so a second token greeting
@@ -548,7 +619,7 @@ describe("T1008 a press on the pill", () => {
       await runtime.pairing.decide("agent-1", true);
       await vi.waitFor(async () => expect((await runtime.pairing.state()).paired).toHaveLength(1));
       await runtime.tabs.adopt(SESSION, TAB);
-      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
       await vi.waitFor(() => expect(Object.keys(storedHolds(fake))).toEqual([SESSION]));
 
       await expectHeldThrough(fake, port, [
@@ -560,7 +631,7 @@ describe("T1008 a press on the pill", () => {
     /** Review round 4: known at the press, so a restarted worker's first greeting carrying a token keeps it too. */
     it("keeps a hold set while the session was known when its first greeting to a restarted worker carries a token", async () => {
       const first = await outsideSession();
-      await expect(first.fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(first.fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
       await vi.waitFor(() => expect(Object.keys(storedHolds(first.fake))).toEqual([SESSION]));
       const fake = installChrome({ local: first.fake.local, session: first.fake.session });
       const port = fakePort();
@@ -582,7 +653,7 @@ describe("T1008 a press on the pill", () => {
       const fake = installChrome({ local: first.fake.local, session: first.fake.session });
       const port = fakePort();
       composeAgentRuntime({ connectNative: () => port }).start();
-      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
       await vi.waitFor(() => expect(Object.keys(storedHolds(fake))).toEqual([SESSION]));
 
       await expectHeldThrough(fake, port, [
@@ -602,6 +673,11 @@ describe("T1008 a press on the pill", () => {
     it("keeps a batch's steps from the page when Stop lands before the batch's first step", async () => {
       const { fake, port, runtime } = await outsideSession();
       await runtime.siteModes.set(SITE, { mode: "skip-checks" });
+      // 045 R-600: acting already (a call just ended, inside the linger), so the batch's start redraws no
+      // card and the parked page message is the batch's own.
+      port.emit({ callId: "call-before", sessionId: SESSION, tool: "tabs_context", args: {} });
+      await vi.waitFor(() => expect(answerFor(port, "call-before")).toMatchObject({ outcome: "ok" }));
+      await vi.waitFor(() => expect(messagesTo(fake, "indicator").at(-1)?.message).toMatchObject({ mode: "acting" }));
       await new Promise((resolve) => setTimeout(resolve, 20));
       const parked = fake.parkNext("tabs.sendMessage");
       port.emit({
@@ -627,7 +703,7 @@ describe("T1008 a press on the pill", () => {
 
     it("answers a reloaded page of a held tab with the held pill", async () => {
       const { fake } = await outsideSession();
-      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
       await new Promise((resolve) => setTimeout(resolve, 20));
       const before = fake.pageMessages.length;
 
@@ -639,9 +715,9 @@ describe("T1008 a press on the pill", () => {
   });
 
   describe("Resume", () => {
-    it("lifts the hold, draws the working pill again and notes it; the next call runs", async () => {
+    it("lifts the hold, draws the idle card again and notes it; the next call runs", async () => {
       const { fake, port, runtime } = await outsideSession();
-      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
       await vi.waitFor(() => expect(Object.keys(storedHolds(fake))).toEqual([SESSION]));
       await new Promise((resolve) => setTimeout(resolve, 20));
       const before = fake.pageMessages.length;
@@ -653,7 +729,8 @@ describe("T1008 a press on the pill", () => {
       for (const tabId of [TAB, SECOND_TAB]) {
         expect(fake.pageMessages.slice(before)).toContainEqual({
           tabId,
-          message: expect.objectContaining({ type: "indicator", show: true, mode: "working", stop: lookup("agent.indicator.stop", "en-US") }),
+          // 045 data-model: held -> Resume -> idle (or acting at the next call).
+          message: expect.objectContaining({ type: "indicator", show: true, mode: "idle", kind: "outside" }),
         });
       }
       const card = (await runtime.projection()).sessions[0];
@@ -723,12 +800,86 @@ describe("T1008 a press on the pill", () => {
       await vi.waitFor(() => expect(answerFor(port, "call-q")).toMatchObject({ outcome: "ok" }));
     });
 
-    it("draws the conversation pill: Stop, never Resume", async () => {
-      const { fake } = await panelSession();
+    /** The broker's overview naming the conversation in `state`. */
+    const overviewIn = (state: string) => ({
+      type: "conversation-overview",
+      sessionId: BROKER,
+      conversations: [
+        {
+          conversationId: CONVERSATION,
+          agent: "usher",
+          title: "Tidy the invoices",
+          folder: { kind: "scratch" },
+          mode: "strict",
+          createdAt: "2026-10-19T08:00:00.000Z",
+          lastUsedAt: "2026-10-19T08:00:00.000Z",
+          resumable: true,
+          state,
+        },
+      ],
+      agents: [{ agent: "usher", availability: "ready" }],
+      folders: [],
+    });
 
-      await vi.waitFor(() => expect(messagesTo(fake, "indicator")).toHaveLength(1));
-      expect(messagesTo(fake, "indicator")[0]?.message).toMatchObject({ mode: "conversation", stop: lookup("agent.indicator.stop", "en-US") });
-      expect(messagesTo(fake, "indicator")[0]?.message).not.toHaveProperty("resume");
+    /**
+     * 045 R-599, R-600: a conversation's card is a panel session's - idle between turns, acting while the
+     * broker says its turn runs, and redrawn on the session's tabs when that changes.
+     */
+    it("draws a panel session's card idle between turns and acting while its turn runs", async () => {
+      const { fake, port } = await panelSession();
+      /**
+       * The modes the tab was told, a repeat of the same mode counted once: an earlier test's runtime is
+       * never stopped and still reaches this test's fake `chrome`, so it may redraw the same session's
+       * tab with the mode it already shows.
+       */
+      const modes = () =>
+        messagesTo(fake, "indicator")
+          .map((sent) => `${String(sent.message.mode)}/${String(sent.message.kind)}`)
+          .filter((mode, at, all) => at === 0 || all[at - 1] !== mode);
+      await vi.waitFor(() => expect(modes()).toEqual(["idle/panel"]));
+
+      port.emit(overviewIn("running"));
+      await vi.waitFor(() => expect(modes()).toEqual(["idle/panel", "acting/panel"]));
+
+      port.emit(overviewIn("running"));
+      port.emit(overviewIn("idle"));
+      await vi.waitFor(() => expect(modes()).toEqual(["idle/panel", "acting/panel", "idle/panel"]));
+    });
+
+    it("stops a conversation whose turn runs with no browser call in flight", async () => {
+      const { fake, port } = await panelSession();
+      port.emit(overviewIn("running"));
+      await vi.waitFor(() => expect(messagesTo(fake, "indicator")).toHaveLength(2));
+
+      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+
+      expect(stopCommands(port).map((frame) => frame.command)).toEqual([
+        { type: "ui.conversation.stop", payload: { conversationId: CONVERSATION } },
+      ]);
+      expect(storedHolds(fake)).toEqual({});
+    });
+
+    it("stops nothing for an idle conversation and answers that there was nothing to stop", async () => {
+      const { fake, port } = await panelSession();
+      port.emit(overviewIn("idle"));
+
+      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true, outcome: "nothing" });
+
+      expect(stopCommands(port)).toEqual([]);
+      expect(storedHolds(fake)).toEqual({});
+    });
+
+    it("refuses Stop this agent for a conversation and holds nothing, idle or acting", async () => {
+      const { fake, port } = await panelSession();
+
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: false });
+      port.emit(overviewIn("running"));
+      await vi.waitFor(() => expect(messagesTo(fake, "indicator")).toHaveLength(2));
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: false });
+
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(stopCommands(port)).toEqual([]);
+      expect(storedHolds(fake)).toEqual({});
     });
 
     /**
@@ -744,7 +895,7 @@ describe("T1008 a press on the pill", () => {
       const runtime = composeAgentRuntime({ connectNative: () => port });
       runtime.start();
 
-      await expect(fake.press(STOP, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
       port.emit({ type: "relay-started", relayPid: 4242 });
       await vi.waitFor(() => expect(port.sent).toContainEqual(expect.objectContaining({ type: "relay-ack" })));
       port.emit({ type: "hello", sessionId: BROKER, agentId: "hallpass-broker", displayName: "Hallpass", role: "broker" });
@@ -759,7 +910,10 @@ describe("T1008 a press on the pill", () => {
     });
 
     it("answers accepted false when no broker is connected", async () => {
-      const { fake, port } = await panelSession();
+      const { fake, port, runtime } = await panelSession();
+      // 045 R-601: acting, so the press is a Stop to forward rather than "nothing to stop".
+      port.emit({ callId: "call-p", sessionId: PANEL_SESSION, tool: "wait", args: { tabId: TAB, forMs: 15_000 } });
+      await vi.waitFor(async () => expect((await runtime.projection()).sessions[0]?.inFlight).toBe(1));
       // A new relay: the broker has not greeted it yet, and the tokens wait out its window.
       port.emit({ type: "relay-started", relayPid: 4343 });
 

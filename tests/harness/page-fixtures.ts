@@ -228,6 +228,12 @@ const PAGE_FILES = [
    */
   "frame-removal-041",
   "frame-removal-041-child",
+  /**
+   * 045/T1291: a plain light and a plain dark page of our own content, the grounds the page indicator's
+   * captures are taken on (`tests/e2e/packaged/agent-pill-045.spec.ts`). No script, nothing near a corner.
+   */
+  "pill-045-light",
+  "pill-045-dark",
 ] as const;
 
 type PageFileName = (typeof PAGE_FILES)[number];

@@ -65,7 +65,7 @@ describe("T081 release build", () => {
     ) as { name: string };
     expect(agentManifest.name).toBe("__MSG_extName__");
     expect(messages("en_US").extName?.message).toBe("Hallpass");
-    expect(messages("zh_TW").extName?.message).toBe("Hallpass 瀏覽器代理橋接");
+    expect(messages("zh_TW").extName?.message).toBe("Hallpass");
     expect(messages("en_US").extActionTitle?.message).toContain("Hallpass");
     expect(messages("en_US").extCommandDescription?.message).toContain("Hallpass");
   });

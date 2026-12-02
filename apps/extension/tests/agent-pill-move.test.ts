@@ -15,24 +15,24 @@ import { lookup } from "../src/locales/catalog.js";
 
 const WORDS = {
   "en-US": {
-    moveToTop: "Move to top",
-    moveToBottom: "Move to bottom",
+    moveTop: "Move to top",
+    moveBottom: "Move to bottom",
     openPanel: "Open side panel",
-    panelUnopened: "The side panel didn't open. Use the toolbar icon or Alt+A.",
+    panelUnopened: "Side panel didn't open",
   },
   "zh-TW": {
-    moveToTop: "移到上方",
-    moveToBottom: "移到下方",
+    moveTop: "移到上方",
+    moveBottom: "移到下方",
     openPanel: "打開側邊欄",
-    panelUnopened: "側邊欄沒有打開。請按工具列圖示或 Alt+A。",
+    panelUnopened: "側邊欄沒有打開",
   },
 } as const;
 
 describe("T1025 the pill's move and open words (FR-536, R-532)", () => {
   for (const locale of ["en-US", "zh-TW"] as const) {
     it(`has the four words in ${locale}`, () => {
-      expect(lookup("agent.indicator.moveToTop", locale)).toBe(WORDS[locale].moveToTop);
-      expect(lookup("agent.indicator.moveToBottom", locale)).toBe(WORDS[locale].moveToBottom);
+      expect(lookup("agent.indicator.moveToTop", locale)).toBe(WORDS[locale].moveTop);
+      expect(lookup("agent.indicator.moveToBottom", locale)).toBe(WORDS[locale].moveBottom);
       expect(lookup("agent.indicator.openPanel", locale)).toBe(WORDS[locale].openPanel);
       expect(lookup("agent.indicator.panelUnopened", locale)).toBe(WORDS[locale].panelUnopened);
     });
@@ -52,7 +52,7 @@ describe("T1029 the indicator composer carries the owner's edge and the four wor
       inject: async () => undefined,
       reportDiagnostic: () => undefined,
       holderOf: async (tabId) => (tabId === 3 ? undefined : "session-a"),
-      modeOf: (sessionId) => (sessionId === "held-session" ? "held" : "working"),
+      modeOf: (sessionId) => (sessionId === "held-session" ? "held" : "acting"),
       tabsOf: async () => [5, 7],
       locale: () => options.locale ?? "en-US",
       pillEdge: { ready: () => options.ready ?? Promise.resolve(), current: () => state.edge },
@@ -61,9 +61,11 @@ describe("T1029 the indicator composer carries the owner's edge and the four wor
   }
 
   const wordsIn = (locale: "en-US" | "zh-TW") => WORDS[locale];
+  /** 045 R-603: a show message carries the edge; a lower carries none. */
+  const edgeOf = (message: IndicatorMessage) => (message.show ? message.edge : undefined);
 
   for (const locale of ["en-US", "zh-TW"] as const) {
-    it(`puts the stored edge and the four words in ${locale} on a raise, working or held`, async () => {
+    it(`puts the stored edge and the four words in ${locale} on a raise, acting or held`, async () => {
       const { indicator, sent } = composed({ locale, edge: "bottom" });
 
       indicator.raise(7, "session-a");
@@ -73,7 +75,7 @@ describe("T1029 the indicator composer carries the owner's edge and the four wor
       for (const { message } of sent) {
         expect(message).toMatchObject({ show: true, edge: "bottom", ...wordsIn(locale) });
       }
-      expect(sent.map((entry) => entry.message.mode)).toEqual(["working", "held"]);
+      expect(sent.map((entry) => (entry.message.show ? entry.message.mode : undefined))).toEqual(["acting", "held"]);
     });
   }
 
@@ -108,7 +110,7 @@ describe("T1029 the indicator composer carries the owner's edge and the four wor
 
     indicator.raise(7, "session-a");
 
-    await expect.poll(() => sent.map((entry) => entry.message.edge), { timeout: 1000 }).toEqual(["top", "bottom"]);
+    await expect.poll(() => sent.map((entry) => edgeOf(entry.message)), { timeout: 1000 }).toEqual(["top", "bottom"]);
   });
 
   it("sends nothing until the store has loaded, then sends with the loaded edge, in the order asked", async () => {
@@ -133,8 +135,8 @@ describe("T1029 the indicator composer carries the owner's edge and the four wor
       [7, false],
       [5, true],
     ]);
-    expect(sent[0]?.message.edge).toBe("bottom");
-    expect(sent[2]?.message.edge).toBe("bottom");
+    expect(edgeOf(sent[0]!.message)).toBe("bottom");
+    expect(edgeOf(sent[2]!.message)).toBe("bottom");
   });
 
   it("sends at once, in the call, once the store has loaded", async () => {
@@ -359,7 +361,7 @@ describe("T1031 the move press (R-529, FR-533)", () => {
     const redrawn = fake.pageMessages.slice(before);
     expect(redrawn.map((sent) => sent.tabId).sort()).toEqual([TAB, SECOND_TAB, OTHER_SESSION_TAB].sort());
     for (const { message } of redrawn) {
-      expect(message).toMatchObject({ type: "indicator", show: true, mode: "working", edge: "bottom" });
+      expect(message).toMatchObject({ type: "indicator", show: true, mode: "idle", edge: "bottom" });
     }
     expect(fake.events[0], "the press is answered before the pills are redrawn").toBe("reply");
   });

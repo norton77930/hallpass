@@ -153,23 +153,42 @@ function installChrome(): {
   };
 }
 
+/**
+ * 045 R-603 (contracts/pill-messages.md): every word the card can show travels with every show message,
+ * in the owner's locale; the page chooses none. The keys are the worker's (agent.indicator.*).
+ */
+function pillWordsIn(locale: string) {
+  const words = (key: Parameters<typeof lookup>[0]) => lookup(key, locale);
+  return {
+    actingLabel: words("agent.indicator.acting"),
+    idleLabel: words("agent.indicator.idle"),
+    heldLabel: words("agent.indicator.held"),
+    stop: words("agent.indicator.stop"),
+    resume: words("agent.indicator.resume"),
+    menu: words("agent.indicator.menu"),
+    backToTab: words("agent.indicator.focusMain"),
+    openPanel: words("agent.indicator.openPanel"),
+    panelUnopened: words("agent.indicator.panelUnopened"),
+    moveTop: words("agent.indicator.moveToTop"),
+    moveBottom: words("agent.indicator.moveToBottom"),
+    stopAgent: words("agent.indicator.stopAgent"),
+    nothingToStop: words("agent.indicator.nothingToStop"),
+    stopUndelivered: words("agent.indicator.stopUndelivered"),
+    resumeUndelivered: words("agent.indicator.resumeUndelivered"),
+  };
+}
+
 const RAISED = {
   type: "indicator",
   show: true,
+  // 045 R-599: a session that claimed a tab and has no call in flight is idle; an outside agent's.
+  mode: "idle",
+  kind: "outside",
+  // 035 R-530: the owner's edge (top until a move press).
+  edge: "top",
   // The owner's locale, chosen by the worker: a content script in a page has no business picking
   // what the owner is told, and the browser under test runs in zh-TW here.
-  label: lookup("agent.indicator.active", "zh-TW"),
-  action: lookup("agent.indicator.focusMain", "zh-TW"),
-  // 034 R-518: a session that is not held shows Stop, with the words for a press nobody answers.
-  mode: "working",
-  stop: lookup("agent.indicator.stop", "zh-TW"),
-  stopUndelivered: lookup("agent.indicator.stopUndelivered", "zh-TW"),
-  // 035 R-530: the owner's edge (top until a move press) and the move and open controls' words.
-  edge: "top",
-  moveToTop: lookup("agent.indicator.moveToTop", "zh-TW"),
-  moveToBottom: lookup("agent.indicator.moveToBottom", "zh-TW"),
-  openPanel: lookup("agent.indicator.openPanel", "zh-TW"),
-  panelUnopened: lookup("agent.indicator.panelUnopened", "zh-TW"),
+  ...pillWordsIn("zh-TW"),
 };
 const LOWERED = { type: "indicator", show: false };
 
@@ -433,18 +452,19 @@ describe("the sender's injection fallback, by its deps", () => {
 });
 
 /**
- * 034/T1009 - the pill's state and words (R-518, data-model "Pill state", contracts/pill-messages.md).
+ * 034/T1009, 045/T1274 - the indicator's state and words (R-599, R-603, contracts/pill-messages.md).
  *
- * One composer chooses every word the pill shows, in the owner's locale, for the three states a
- * session can be in: working (Stop), held (the held label and Resume) and a side-panel conversation
- * (Stop, never Resume). The not-delivered words travel with the state, because the worker may be the
- * thing that does not answer the press. A page that reloads while its session is held is answered
- * with the held pill, from the same composer.
+ * One composer chooses every word the card shows, in the owner's locale, for the three modes a session
+ * can be in - acting, idle and held - and says whose the session is (a side-panel conversation's or an
+ * outside agent's), because the menu differs. Every show message carries every word, whatever the
+ * mode: the page holds no text of its own, and refuses a show message missing any of them. A page that
+ * reloads while its session is held is answered with the held card, from the same composer.
  */
-describe("T1009 the pill's state and words", () => {
-  type Mode = "working" | "held" | "conversation";
+describe("T1009/T1274 the indicator's state and words", () => {
+  type Mode = "acting" | "idle" | "held";
+  type Kind = "panel" | "outside";
 
-  function composed(mode: Mode, locale: string) {
+  function composed(mode: Mode, locale: string, kind?: Kind) {
     const sent: Array<{ tabId: number; message: IndicatorMessage }> = [];
     const indicator = createAgentIndicator({
       send: async (tabId, message) => {
@@ -454,64 +474,66 @@ describe("T1009 the pill's state and words", () => {
       reportDiagnostic: () => undefined,
       holderOf: async (tabId) => (tabId === 3 ? undefined : "session-a"),
       modeOf: () => mode,
+      ...(kind === undefined ? {} : { kindOf: () => kind }),
       tabsOf: async () => [5, 7],
       locale: () => locale,
     });
     return { indicator, sent };
   }
 
-  function expected(mode: Mode, locale: string): IndicatorMessage {
-    const words = (key: Parameters<typeof lookup>[0]) => lookup(key, locale);
-    // 035 R-530: every pill carries the owner's edge and the move and open controls' words.
-    const common = {
-      edge: "top" as const,
-      moveToTop: words("agent.indicator.moveToTop"),
-      moveToBottom: words("agent.indicator.moveToBottom"),
-      openPanel: words("agent.indicator.openPanel"),
-      panelUnopened: words("agent.indicator.panelUnopened"),
-    };
-    if (mode === "held") {
-      return {
-        type: "indicator",
-        show: true,
-        mode: "held",
-        heldLabel: words("agent.indicator.held"),
-        action: words("agent.indicator.focusMain"),
-        resume: words("agent.indicator.resume"),
-        resumeUndelivered: words("agent.indicator.resumeUndelivered"),
-        ...common,
-      };
-    }
-    return {
-      type: "indicator",
-      show: true,
-      mode,
-      label: words("agent.indicator.active"),
-      action: words("agent.indicator.focusMain"),
-      stop: words("agent.indicator.stop"),
-      stopUndelivered: words("agent.indicator.stopUndelivered"),
-      ...common,
-    };
+  function expected(mode: Mode, locale: string, kind: Kind = "outside"): IndicatorMessage {
+    return { type: "indicator", show: true, mode, kind, edge: "top", ...pillWordsIn(locale) };
   }
 
   for (const locale of ["en-US", "zh-TW"]) {
-    for (const mode of ["working", "held", "conversation"] as const) {
-      it(`fills the ${mode} pill's words in ${locale}`, async () => {
-        const { indicator, sent } = composed(mode, locale);
+    for (const mode of ["acting", "idle", "held"] as const) {
+      for (const kind of ["panel", "outside"] as const) {
+        it(`fills the ${mode} card of a ${kind} session with every word in ${locale}`, async () => {
+          const { indicator, sent } = composed(mode, locale, kind);
 
-        indicator.raise(7, "session-a");
+          indicator.raise(7, "session-a");
 
-        await expect.poll(() => sent, { timeout: 1000 }).toEqual([{ tabId: 7, message: expected(mode, locale) }]);
-      });
+          await expect.poll(() => sent, { timeout: 1000 }).toEqual([{ tabId: 7, message: expected(mode, locale, kind) }]);
+        });
+      }
     }
   }
+
+  it("says an outside agent's session when nothing says whose it is", async () => {
+    const { indicator, sent } = composed("acting", "en-US");
+
+    indicator.raise(7, "session-a");
+
+    await expect.poll(() => sent, { timeout: 1000 }).toEqual([{ tabId: 7, message: expected("acting", "en-US") }]);
+  });
+
+  it("speaks the prototype's words (045 T1274)", () => {
+    expect(pillWordsIn("en-US")).toMatchObject({
+      actingLabel: "Working in this tab",
+      idleLabel: "Hallpass · idle",
+      heldLabel: "Stopped",
+      menu: "More options",
+      backToTab: "Back to the agent's tab",
+      openPanel: "Open side panel",
+      stopAgent: "Stop this agent",
+      nothingToStop: "Nothing to stop right now",
+    });
+    expect(pillWordsIn("zh-TW")).toMatchObject({
+      actingLabel: "正在操作這個分頁",
+      idleLabel: "Hallpass · 閒置",
+      menu: "更多選項",
+      stopAgent: "停止這個代理",
+      nothingToStop: "目前沒有要停止的動作",
+    });
+  });
 
   it("words differ between the two locales, so the locale is really read", () => {
     expect(lookup("agent.indicator.stop", "zh-TW")).not.toBe(lookup("agent.indicator.stop", "en-US"));
     expect(lookup("agent.indicator.held", "zh-TW")).not.toBe(lookup("agent.indicator.held", "en-US"));
+    expect(lookup("agent.indicator.acting", "zh-TW")).not.toBe(lookup("agent.indicator.acting", "en-US"));
   });
 
-  it("answers a held session's reloaded page with the held pill", async () => {
+  it("answers a held session's reloaded page with the held card", async () => {
     const { indicator, sent } = composed("held", "en-US");
 
     await indicator.answerAnnouncement(7);
@@ -519,7 +541,7 @@ describe("T1009 the pill's state and words", () => {
     await expect.poll(() => sent, { timeout: 1000 }).toEqual([{ tabId: 7, message: expected("held", "en-US") }]);
   });
 
-  it("still answers a tab nobody holds with no pill, whatever the mode", async () => {
+  it("still answers a tab nobody holds with no card, whatever the mode", async () => {
     const { indicator, sent } = composed("held", "en-US");
 
     await indicator.answerAnnouncement(3);

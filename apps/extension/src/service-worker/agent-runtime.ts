@@ -37,6 +37,7 @@ import {
 import { createAgentTabManager, type AgentTab, type AgentTabManager } from "./agent-tab-manager.js";
 import { createDownloadObserver, downloadSourceOrigin, type DownloadHolder } from "./download-observer.js";
 import { createGroupPresenter } from "./group-presenter.js";
+import { createActivityWatch } from "./agent-activity-watch.js";
 import {
   createPairingController,
   readPairingState,
@@ -70,6 +71,7 @@ import {
   createAgentIndicator,
   isAgentAnnounceMessage,
   type IndicatorMessage,
+  type PillKind,
   type PillMode,
 } from "./agent-tools/indicator.js";
 import { createHoldStore, type SessionHold } from "./hold-store.js";
@@ -225,13 +227,16 @@ function isFocusMainMessage(message: unknown): message is FocusMainMessage {
  * the type and nothing else - no session, no tab - so the worker decides everything from Chrome's
  * own attribution of the sender (R-522).
  */
-type PillPressType = "ui.agent.pill-stop" | "ui.agent.pill-resume";
+type PillPressType = "ui.agent.pill-stop" | "ui.agent.pill-resume" | "ui.agent.pill-hold";
 
-/** Whether the listener answers this message at all: the two press types, whatever else they carry. */
+/** 045 R-601: the answer to a press; `outcome: "nothing"` is a Stop that found the session idle. */
+type PillPressAnswer = { accepted: boolean; outcome?: "nothing" };
+
+/** Whether the listener answers this message at all: the three press types (045 adds the hold), whatever else they carry. */
 function isPillPressType(message: unknown): message is { type: PillPressType } {
   if (!message || typeof message !== "object") return false;
   const type = (message as { type?: unknown }).type;
-  return type === "ui.agent.pill-stop" || type === "ui.agent.pill-resume";
+  return type === "ui.agent.pill-stop" || type === "ui.agent.pill-resume" || type === "ui.agent.pill-hold";
 }
 
 /**
@@ -720,8 +725,9 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
     reportDiagnostic: reportTestDiagnostic,
     holderOf: async (tabId) => (await tabs.leases()).find((lease) => lease.tabId === tabId)?.sessionId,
     locale: ownerLocale,
-    // 034 R-518: working, held or a side-panel conversation, read from the hold mirror and the session.
+    // 045 R-599: acting, idle or held, from the activity watcher; and whose session it is, for the menu.
     modeOf: (sessionId) => pillModeOf(sessionId),
+    kindOf: (sessionId) => pillKindOf(sessionId),
     tabsOf: async (sessionId) =>
       (await tabs.leases()).filter((lease) => lease.sessionId === sessionId).map((lease) => lease.tabId),
   });
@@ -909,8 +915,12 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
     onBrowserToken: ({ conversationId, token, startTabId }) => {
       panelTokens.set(conversationId, token, startTabId);
       reportTestDiagnostic(token === null ? "agent.panel.token-revoked" : "agent.panel.token-issued");
+      // 045 R-600: which session the conversation is may have moved with its token.
+      activityWatch.conversationChanged(conversationId);
       notify();
     },
+    // 045 R-600: a conversation's turn started or ended; its session's page card may change.
+    onConversationState: (conversationId) => activityWatch.conversationChanged(conversationId),
   });
   /**
    * 019 T572 (architecture S1): the panel tokens across a relay restart. The broker re-attaches a
@@ -1097,10 +1107,13 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
     if (!holds.has(request.sessionId)) return undefined;
     return { callId: request.callId, outcome: "stopped", reason: "owner-held", hint: HELD_HINT };
   }
-  /** 034 R-518, R-520: the pill a session's tabs show. */
+  /** 045 R-599: the card a session's tabs show - held (the 034 hold mirror), else acting or idle. */
   function pillModeOf(sessionId: string): PillMode {
-    if (holds.has(sessionId)) return "held";
-    return sessions.get(sessionId)?.kind === "panel" ? "conversation" : "working";
+    return activityWatch.modeOf(sessionId);
+  }
+  /** 045 R-599: a side-panel conversation's session, or an outside agent's (any session not known as one). */
+  function pillKindOf(sessionId: string): PillKind {
+    return sessions.get(sessionId)?.kind === "panel" ? "panel" : "outside";
   }
   /**
    * The runners' view of it: a session this worker does not know holds nothing and is granted
@@ -1356,6 +1369,29 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
    * token revoked a moment ago refuses the very next call.
    */
   const panelTokenOf = new Map<string, string>();
+  /** 045 R-600: the conversation a live side-panel session belongs to, through the token it greeted with. */
+  function conversationOfSession(sessionId: string): string | undefined {
+    if (sessions.get(sessionId)?.kind !== "panel") return undefined;
+    const token = panelTokenOf.get(sessionId);
+    return token === undefined ? undefined : panelTokens.conversationOf(token);
+  }
+  /**
+   * 045 R-599, R-600: what each session's page card says it is doing, redrawn on every tab it holds when
+   * that changes. Told by the stop registry (a call's count moved) and the conversation relay (a
+   * conversation's state moved); the relay knows no sessions and the watcher knows neither side, so the
+   * mapping between a conversation and its session is made here, from the panel tokens.
+   */
+  const activityWatch = createActivityWatch({
+    inFlight: (sessionId) => stops.inFlight(sessionId),
+    held: (sessionId) => holds.has(sessionId),
+    conversationOf: conversationOfSession,
+    conversationState: (conversationId) => conversations.conversationState(conversationId),
+    sessionsOf: (conversationId) =>
+      [...panelTokenOf.keys()].filter((sessionId) => conversationOfSession(sessionId) === conversationId),
+    raise: (sessionId) =>
+      void indicator.raiseSession(sessionId).catch(() => reportTestDiagnostic("agent.pill.raise-failed")),
+  });
+  stops.onChange((sessionId) => activityWatch.callsChanged(sessionId));
   /**
    * Sessions being ended because another agent greeted under their id (security review 2026-11-05
    * S15). The old record stays until `releaseSession` is done with it, and the relay does not wait
@@ -2699,6 +2735,8 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
     await deleteHolds([ending]);
     // 019 R-321: and the token it greeted with, which only a fresh greeting can present again.
     panelTokenOf.delete(ending);
+    // 045 R-600: and its page card's linger, which would otherwise redraw tabs it no longer holds.
+    activityWatch.end(ending);
     /**
      * And once more now that the session is gone, which no approval can get past: one that was
      * checked while the session was still live and queued its write behind the clear above lands
@@ -2826,21 +2864,32 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
    * Answers whether the press was taken: the pill shows its not-delivered words only when no answer
    * comes at all, so `false` is for a press that was not this worker's to act on.
    */
-  async function pillPressed(message: unknown, sender: ContentMessageSender): Promise<boolean> {
-    if (!isPillPressType(message) || Object.keys(message).length !== 1) return false;
-    if (!sender.id || sender.id !== chrome.runtime?.id) return false;
+  async function pillPressed(message: unknown, sender: ContentMessageSender): Promise<PillPressAnswer> {
+    const refused = { accepted: false } as const;
+    if (!isPillPressType(message) || Object.keys(message).length !== 1) return refused;
+    if (!sender.id || sender.id !== chrome.runtime?.id) return refused;
     const from = sender.tab?.id;
-    if (from === undefined) return false;
+    if (from === undefined) return refused;
     const lease = (await tabs.leases()).find((held) => held.tabId === from);
-    if (!lease) return false;
+    if (!lease) return refused;
     await holdsLoaded();
     const { sessionId } = lease;
     if (message.type === "ui.agent.pill-resume") {
       // Not held (already resumed, or a conversation's pill): nothing to lift, and nothing wrong.
       await resumeSession(sessionId);
-      return true;
+      return { accepted: true };
     }
-    if (sessions.get(sessionId)?.kind === "panel") return stopPanelConversation(sessionId);
+    const panel = sessions.get(sessionId)?.kind === "panel";
+    // 045 R-601, FR-652: "Stop this agent" is the hold path, idle or acting - for an outside agent only.
+    if (message.type === "ui.agent.pill-hold") return panel ? refused : { accepted: await holdFromPill(sessionId, from) };
+    // 045 R-601, FR-651: Stop re-derives the mode on arrival; a session that turned idle has nothing to stop.
+    if (!holds.has(sessionId) && activityWatch.modeOf(sessionId) === "idle") return { accepted: true, outcome: "nothing" };
+    if (panel) return { accepted: stopPanelConversation(sessionId) };
+    return { accepted: await holdFromPill(sessionId, from) };
+  }
+
+  /** 034 R-515: the owner's hold from the page, pressed on tab `from` (unchanged by 045, only routed to). */
+  async function holdFromPill(sessionId: string, from: number): Promise<boolean> {
     /**
      * A second Stop, from any of the session's tabs, keeps the first hold - its time, its tab, its
      * line on the card - and only draws the held pill again (review N2): a page still showing Stop is
@@ -3644,6 +3693,7 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
         tabs: AgentTab[];
         lastActivityAt: string;
         label?: string;
+        conversationId?: string;
         startedAt?: string;
         colour?: (typeof AGENT_SESSION_COLOURS)[number];
         sitePlan?: { origins: string[] };
@@ -3673,6 +3723,8 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
         const mainTabId = await tabs.mainTabId(id).catch(() => undefined);
         const mainUrl = sessionTabs.find((tab) => tab.tabId === mainTabId)?.url;
         const actingOn = mainUrl === undefined ? undefined : siteOfUrl(mainUrl);
+        // 045 R-605: a side-panel session's card is titled from its conversation, never from a folder label.
+        const conversationId = conversationOfSession(id);
         live.push({
           sessionId: id,
           agentId: session.agentId,
@@ -3682,10 +3734,11 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
           tabs: sessionTabs,
           lastActivityAt: session.lastActivityAt,
           ...(actingOn === undefined || !isWebOrigin(actingOn) ? {} : { site: actingOn }),
+          ...(conversationId === undefined ? {} : { conversationId }),
           ...(identity === undefined
             ? {}
             : {
-                ...(identity.label === undefined ? {} : { label: identity.label }),
+                ...(identity.label === undefined || session.kind === "panel" ? {} : { label: identity.label }),
                 startedAt: identity.firstSeenAt,
                 colour: AGENT_SESSION_COLOURS[identity.colourIndex % AGENT_SESSION_COLOURS.length],
               }),
@@ -3948,11 +4001,11 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
            */
           if (isPillPressType(message)) {
             void pillPressed(message, sender)
-              .catch(() => {
+              .catch((): PillPressAnswer => {
                 reportTestDiagnostic("agent.pill.press-failed");
-                return false;
+                return { accepted: false };
               })
-              .then((accepted) => sendResponse?.({ accepted }));
+              .then((answer) => sendResponse?.(answer));
             return true;
           }
           // The one listener, deliberately: a second one for the announcement would be a second

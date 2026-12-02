@@ -36,6 +36,8 @@ export function SessionList(props: {
   now: number;
   /** The name the owner knows an agent by (FR-035's stated name). */
   agentName: (agentId: string) => string;
+  /** 045 R-605: side-panel conversation id to its title, from the conversation overview the panel already holds. */
+  conversationTitles?: ReadonlyMap<string, string>;
   handlers: SessionListHandlers;
   /** The owner's choices to start from (session id to open); for a captured fixture, never the shell. */
   initialChoices?: ReadonlyMap<string, boolean>;
@@ -54,6 +56,7 @@ export function SessionList(props: {
       key={session.sessionId}
       session={session}
       agentName={props.agentName(session.agentId)}
+      conversationTitle={session.conversationId === undefined ? undefined : props.conversationTitles?.get(session.conversationId)}
       locale={props.locale}
       now={props.now}
       open={isOpen(session, current.choices.get(session.sessionId), onlyOne)}

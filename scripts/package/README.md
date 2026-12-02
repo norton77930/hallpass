@@ -1,4 +1,4 @@
-# Hallpass(瀏覽器代理橋接)— QA 安裝包
+# Hallpass — QA 安裝包
 
 這個安裝包讓你在**自己的 Chrome、自己的登入狀態**下,讓 AI(任何 MCP client)操作分頁。沒有任何遠端服務;
 三個程序都在你的電腦上:
@@ -120,7 +120,7 @@ MCP client ──stdio──▶ host\mcp-server.js ──loopback──▶ relay
 
 1. Chrome 開 `chrome://extensions`,右上角開啟「開發人員模式」。
 2. 「載入未封裝項目」→ 選安裝包裡的 `extension\` 資料夾(`install.ps1` 會印出完整路徑)。
-3. 確認名稱是 **Hallpass**(zh-TW 介面顯示「Hallpass 瀏覽器代理橋接」),ID 是 `adgpccmmbgnchnphfaoabfflfcepbopd`(固定,native host 只允許這個 ID)。
+3. 確認名稱是 **Hallpass**(zh-TW 介面也顯示「Hallpass」),ID 是 `adgpccmmbgnchnphfaoabfflfcepbopd`(固定,native host 只允許這個 ID)。
 4. 釘在工具列。點圖示或按 **Alt+A** 開側欄;第一次看到「還沒有 agent 連上這個瀏覽器」是正常的。
 
 ## 4. 把 MCP server 加進你的 client
@@ -154,8 +154,12 @@ MCP client ──stdio──▶ host\mcp-server.js ──loopback──▶ relay
    配對只做一次,之後 Chrome 重開也記得。
 3. 第一個會**改變頁面**的動作(點擊、輸入、導航…)會跳出**同意卡**,三個選項:**只允許這一次**(下一個再問)、
    **這個網站以後都允許**(這個站不再問)、**拒絕**(這個動作回「拒絕」給 agent)。
-4. agent 在動的分頁會被圈成一個分頁群組(標題 Agent),頁面頂端有橫幅;側欄會出現那個 session 的卡片,
-   上面有**停止**與**還我分頁**。
+4. agent 在動的分頁會被圈成一個分頁群組(標題 Agent);側欄會出現那個 session 的卡片,
+   上面有**停止**與**還我分頁**。側欄對話(Usher)的卡片標題是那段對話的標題(還沒有標題時寫「Usher」)。
+5. 占著的分頁右上角有一張小卡(你選了下方時在右下角),跟著瀏覽器的淺色/深色:agent 在動時寫**正在操作這個分頁**,
+   有**停止**、**⋯** 選單和頁面邊緣的光;只是占著分頁時縮成**Hallpass · 閒置**,沒有停止、不發光,按它會打開選單
+   (回到代理程式的分頁、打開側邊欄、移到另一邊;外部 agent 還有**停止這個代理**)。沒東西在跑時按停止,會寫「目前沒有要停止的動作」;
+   停止後的外部 agent 顯示**已停止**與**繼續**。
 
 **網站模式**(側欄「允許 agent 操作的網站」清單,每站一個):`ask`(每次都先問我,預設)、`follow-a-plan`
 (照計畫:`browser_batch` 多步整批核准一次,單步照樣問)、`skip-checks`(不再詢問,清單上有警示標記)。

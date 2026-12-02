@@ -8,6 +8,7 @@ import type {
   ConversationLinkCommand,
   ConversationPanelCommand,
   ConversationPanelState,
+  ConversationState,
   SettingsCommand,
   SettingsMessage,
 } from "@hallpass/contracts";
@@ -124,6 +125,11 @@ export type ConversationRelay = {
   receive: (frame: ConversationLinkFrame) => boolean;
   current: () => string | undefined;
   /**
+   * 045 R-600: the state the broker's last overview gave a conversation; `undefined` when no overview
+   * lists it (none yet, the broker left, or a new relay run began).
+   */
+  conversationState: (conversationId: string) => ConversationState | undefined;
+  /**
    * 023 T717 (R-365): a conversation's `hallpass` server greeted with this live `token`. The broker
    * is told once per token - the broker mints one per agent run, so once per run - and only when it
    * is attached; a redial under the same token is the same run and says nothing.
@@ -190,6 +196,12 @@ export function createConversationRelay(options: {
    * leaves or a new relay starts is the runtime's, beside `ended` and `relayStarted`.
    */
   onBrowserToken?: (grant: { conversationId: string; token: string | null; startTabId?: number }) => void;
+  /**
+   * 045 R-600: a conversation's state moved in the broker's overview - told once per change, and with
+   * `undefined` when no overview lists the conversation any more. The relay knows no sessions; which
+   * session a conversation is, is the runtime's to say.
+   */
+  onConversationState?: (conversationId: string, state: ConversationState | undefined) => void;
   greetingWindowMs?: number;
   /** 028 FR-437: this browser runs outside Windows, where side-panel conversations are not offered yet. */
   platformUnsupported?: () => boolean;
@@ -216,6 +228,24 @@ export function createConversationRelay(options: {
   /** Whether a broker greeted this relay run at all (one that greeted and left is not "outdated"). */
   let greetedThisRun = false;
   let overview: Overview | undefined;
+  /** 045 R-600: each listed conversation's state as last told to `onConversationState`. */
+  const toldStates = new Map<string, ConversationState>();
+  /** Tells every conversation whose state the current overview moved, or that it no longer lists. */
+  function tellStates(): void {
+    const listed = new Map<string, ConversationState>(
+      (overview?.conversations ?? []).map((entry) => [entry.conversationId, entry.state]),
+    );
+    const moved: Array<[string, ConversationState | undefined]> = [];
+    for (const conversationId of toldStates.keys()) {
+      if (!listed.has(conversationId)) moved.push([conversationId, undefined]);
+    }
+    for (const [conversationId, state] of listed) {
+      if (toldStates.get(conversationId) !== state) moved.push([conversationId, state]);
+    }
+    toldStates.clear();
+    for (const [conversationId, state] of listed) toldStates.set(conversationId, state);
+    for (const [conversationId, state] of moved) options.onConversationState?.(conversationId, state);
+  }
   let consentAnswer: ConversationPanelState["consent"] | undefined;
   let active: string | undefined;
   const pending = new Map<string, Pending>();
@@ -473,6 +503,7 @@ export function createConversationRelay(options: {
       refusedResume.clear();
       attachedUnder.clear();
       failPending();
+      tellStates();
       changed();
       return true;
     },
@@ -485,6 +516,7 @@ export function createConversationRelay(options: {
       attachedUnder.clear();
       relayStartedAt = now();
       failPending();
+      tellStates();
       changed();
       // So the projection is re-read when the window closes and "host-outdated" can be said.
       schedule(changed, windowMs);
@@ -519,6 +551,7 @@ export function createConversationRelay(options: {
             ...(skills === undefined ? {} : { skills }),
           };
           claimStarts(conversations);
+          tellStates();
           changed();
           break;
         }
@@ -567,6 +600,9 @@ export function createConversationRelay(options: {
     },
     current() {
       return broker;
+    },
+    conversationState(conversationId) {
+      return toldStates.get(conversationId);
     },
     browserAttached(conversationId, token) {
       if (broker === undefined || options.sendAttached === undefined) return;

@@ -41,6 +41,9 @@ export { activityText };
  */
 export const LABEL_VISIBLE_CHARS = 24;
 
+/** 045 R-605: what a side-panel conversation's card is called while its conversation has no known title. The agent's name, not translated. */
+const PANEL_AGENT_NAME = "Usher";
+
 /** The label as the title shows it: whole, or its first characters and an ellipsis (FR-227). */
 export function visibleLabel(label: string): string {
   const characters = [...label];
@@ -169,6 +172,8 @@ function bringConsentIntoView(): void {
 export function SessionCard(props: {
   session: SessionView;
   agentName: string;
+  /** 045 R-605: the title of this session's side-panel conversation, when the panel knows it; unused by an outside agent's card. */
+  conversationTitle?: string | undefined;
   locale: string;
   /** The shell's minute clock (016 FR-230): "last action" is measured against it, not re-fetched. */
   now: number;
@@ -215,7 +220,11 @@ export function SessionCard(props: {
   const bodyId = `${titleId}-body`;
   const held = session.tabs.length;
   const agentNameOf = session.agentName ?? props.agentName;
-  const titleText = session.label ?? agentNameOf;
+  // 045 R-605, FR-662: a side-panel conversation's card is titled with the conversation's title, else
+  // "Usher" (the agent's name, never a folder or an id). An outside agent's card keeps its label (FR-663).
+  const isPanel = session.conversationId !== undefined;
+  const cardTitle = isPanel ? props.conversationTitle : session.label;
+  const titleText = cardTitle ?? (isPanel ? PANEL_AGENT_NAME : agentNameOf);
   const status = stateOf(session, props.now, t);
   const primary = primaryAction(session);
   const attention = state === "waiting" || heldFromPage;
@@ -262,12 +271,12 @@ export function SessionCard(props: {
                   greeting carried - both inert text, remote input. The paired record's name is only a
                   fallback: one agent id is shared by every MCP client on the machine. */}
               <span id={titleId} className="agent-session-name">
-                {session.label !== undefined ? (
-                  <span className="agent-session-label" title={session.label}>
-                    {visibleLabel(session.label)}
+                {cardTitle !== undefined ? (
+                  <span className="agent-session-label" title={cardTitle}>
+                    {visibleLabel(cardTitle)}
                   </span>
                 ) : (
-                  agentNameOf
+                  titleText
                 )}
               </span>
             </button>

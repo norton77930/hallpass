@@ -153,15 +153,21 @@ export const messages = {
   "agent.indicator.stop": "Stop",
   "agent.indicator.held": "Stopped",
   "agent.indicator.resume": "Resume",
-  "agent.indicator.stopUndelivered":
-    "Stop didn't reach Hallpass. Open the side panel (toolbar icon or Alt+A) and choose End session.",
-  "agent.indicator.resumeUndelivered": "Resume didn't reach Hallpass. Use Resume on the side panel.",
+  "agent.indicator.stopUndelivered": "Stop didn't reach Hallpass",
+  "agent.indicator.resumeUndelivered": "Resume didn't reach Hallpass",
   // 035 FR-536: the pill's move control (it names the edge the pill is not at), the open control and
   // the line shown when the side panel did not open. Sent to the page as text (R-530, R-532).
   "agent.indicator.moveToTop": "Move to top",
   "agent.indicator.moveToBottom": "Move to bottom",
   "agent.indicator.openPanel": "Open side panel",
-  "agent.indicator.panelUnopened": "The side panel didn't open. Use the toolbar icon or Alt+A.",
+  "agent.indicator.panelUnopened": "Side panel didn't open",
+  // 045 R-603: the corner card's acting and idle words, the menu's accessible name, the outside agent's
+  // "Stop this agent" item and what a Stop that found nothing running says. Sent to the page as text.
+  "agent.indicator.acting": "Working in this tab",
+  "agent.indicator.idle": "Hallpass · idle",
+  "agent.indicator.menu": "More options",
+  "agent.indicator.stopAgent": "Stop this agent",
+  "agent.indicator.nothingToStop": "Nothing to stop right now",
   // The caption beside the agent's pointer, one per action (033 FR-499). The worker substitutes
   // {host}, {query}, {keys} and {n} itself (R-493); a base phrase stays short enough to be one line.
   "agent.pointer.click": "Clicking",

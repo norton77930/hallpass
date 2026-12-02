@@ -158,13 +158,19 @@ export const messages: Record<MessageKey, string> = {
   "agent.indicator.stop": "停止",
   "agent.indicator.held": "已停止",
   "agent.indicator.resume": "繼續",
-  "agent.indicator.stopUndelivered": "停止沒有送達。請打開側邊欄（工具列圖示或 Alt+A），按「結束工作階段」。",
-  "agent.indicator.resumeUndelivered": "繼續沒有送達。請在側邊欄按「繼續」。",
+  "agent.indicator.stopUndelivered": "停止沒有送達",
+  "agent.indicator.resumeUndelivered": "繼續沒有送達",
   // 035 FR-536：浮標的移動控制（寫的是浮標目前不在的那一邊）、打開側邊欄控制，以及側邊欄沒打開時的說明。
   "agent.indicator.moveToTop": "移到上方",
   "agent.indicator.moveToBottom": "移到下方",
   "agent.indicator.openPanel": "打開側邊欄",
-  "agent.indicator.panelUnopened": "側邊欄沒有打開。請按工具列圖示或 Alt+A。",
+  "agent.indicator.panelUnopened": "側邊欄沒有打開",
+  // 045 R-603：角落卡片操作中與閒置時的字、選單的名稱、外部代理的「停止這個代理」，以及按停止時沒有東西可停的說明。
+  "agent.indicator.acting": "正在操作這個分頁",
+  "agent.indicator.idle": "Hallpass · 閒置",
+  "agent.indicator.menu": "更多選項",
+  "agent.indicator.stopAgent": "停止這個代理",
+  "agent.indicator.nothingToStop": "目前沒有要停止的動作",
   "agent.pointer.click": "點擊",
   "agent.pointer.doubleClick": "雙擊",
   "agent.pointer.tripleClick": "三連擊",
@@ -246,7 +252,7 @@ export const messages: Record<MessageKey, string> = {
   "agent.sitePlan.decline": "拒絕",
   /* 003/T068：每個工具一句話，供面板在詢問擁有者時使用（對應 en-US 的 agent.summary.*）。 */
   /* 006：重建後的側欄（S2 文案，T197）。標題用一句話說發生了什麼，按鈕寫它會做什麼。 */
-  "agent.appTitle": "Hallpass 瀏覽器代理橋接",
+  "agent.appTitle": "Hallpass",
   "agent.notPaired.title": "還沒有 agent 連上這個瀏覽器",
   "agent.notPaired.body": "在你的 AI 工具（CodeBuddy、Cursor、Claude Code…）裡加入這個 MCP server，發出第一個瀏覽器工具呼叫就會在這裡出現配對請求。",
   "agent.helperDown.title": "Hallpass 連不到這台電腦上的輔助程式",
@@ -425,7 +431,7 @@ export const messages: Record<MessageKey, string> = {
   // 014 FR-191、FR-192:本機主機可以讀取上傳檔案的資料夾,列在網站清單旁邊。
   "agent.uploadRootsTitle": "允許上傳的資料夾",
   "agent.uploadRootRevoke": "忘記 {root}",
-  "extName.agent": "Hallpass 瀏覽器代理橋接",
+  "extName.agent": "Hallpass",
   "extActionTitle.agent": "開啟 Hallpass",
   "extCommandDescription.agent": "開啟 Hallpass 側欄",
   "agent.summary.tabs_context": "列出這個工作階段的分頁",

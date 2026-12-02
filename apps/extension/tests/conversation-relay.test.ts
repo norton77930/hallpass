@@ -1055,3 +1055,65 @@ describe("T547 conversation relay in the composed worker and panel port", () => 
     }
   });
 });
+
+/**
+ * 045/T1273 (R-600): the relay tells the worker each conversation's state as the broker's overview
+ * moves it - once per change, and `undefined` when no overview lists it any more (the broker left or a
+ * new relay run started) - so the page indicator can say whether a side-panel session is acting.
+ */
+describe("045 conversation relay: conversation states", () => {
+  function harness() {
+    const told: Array<[string, string | undefined]> = [];
+    const relay = createConversationRelay({
+      onConversationState: (conversationId, state) => void told.push([conversationId, state]),
+    });
+    relay.announce(BROKER);
+    return { relay, told };
+  }
+  const withState = (state: string, conversations = [{ ...VIEW, state }]) => ({ ...fullOverview(), conversations });
+
+  it("tells each change of a listed conversation's state, once", () => {
+    const { relay, told } = harness();
+
+    relay.receive(withState("running") as never);
+    relay.receive(withState("running") as never);
+    relay.receive(withState("idle") as never);
+
+    expect(told).toEqual([
+      [CONVERSATION, "running"],
+      [CONVERSATION, "idle"],
+    ]);
+    expect(relay.conversationState(CONVERSATION)).toBe("idle");
+  });
+
+  it("tells undefined for a conversation the overview stopped listing", () => {
+    const { relay, told } = harness();
+    relay.receive(withState("running") as never);
+
+    relay.receive(withState("running", []) as never);
+
+    expect(told).toEqual([
+      [CONVERSATION, "running"],
+      [CONVERSATION, undefined],
+    ]);
+    expect(relay.conversationState(CONVERSATION)).toBeUndefined();
+  });
+
+  it("tells undefined for every listed conversation when the broker leaves or a new relay starts", () => {
+    const { relay, told } = harness();
+    relay.receive(withState("running") as never);
+    relay.ended(BROKER);
+    expect(told).toEqual([
+      [CONVERSATION, "running"],
+      [CONVERSATION, undefined],
+    ]);
+
+    relay.announce(BROKER);
+    relay.receive(withState("waiting-for-owner") as never);
+    relay.relayStarted();
+    expect(told.slice(2)).toEqual([
+      [CONVERSATION, "waiting-for-owner"],
+      [CONVERSATION, undefined],
+    ]);
+  });
+});

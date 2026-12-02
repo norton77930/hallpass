@@ -10,6 +10,7 @@ import {
 } from "../src/service-worker/agent-runtime.js";
 import type { AgentPortLike } from "../src/service-worker/agent-bridge.js";
 import { IDLE_DETACH_ALARM } from "../src/service-worker/agent-tools/input.js";
+import { PANEL_CONSENT_KEY } from "../src/service-worker/panel-consent.js";
 
 /**
  * 004/T095 — several agent sessions on one worker (US2, R-111).
@@ -58,6 +59,7 @@ function announce(sessionId: string, agentId = "agent-1", displayName = "Claude 
 type Harness = {
   tabs: Array<{ id: number; url: string; title: string; groupId: number; active: boolean; windowId: number }>;
   session: Record<string, unknown>;
+  local: Record<string, unknown>;
   alarms: Array<{ name: string; info: unknown }>;
   clearedAlarms: string[];
   /** Every group the worker asked Chrome to mark as the agent's, so a test can see a marking go. */
@@ -87,6 +89,7 @@ function installChrome(): Harness {
       { id: 8, url: "https://agent.test/two", title: "Agent two", groupId: -1, active: false, windowId: 900 },
     ],
     session,
+    local,
     alarms,
     clearedAlarms,
     marked,
@@ -1090,5 +1093,48 @@ describe("016 session identity and state", () => {
     runtime.prompts.cancel();
     await expect(asked).resolves.toMatchObject({ decision: "timed-out" });
     await runtime.stopSessionFromOwner("session-a");
+  });
+});
+
+/**
+ * 045/T1287 (R-605): a side-panel conversation's session card is titled from its conversation, so its
+ * view names the conversation and carries no folder label; an outside agent's view is as before.
+ */
+describe("045 a panel session's view names its conversation", () => {
+  const BROKER = "broker-aaaaaaaaaaaaaaaaaaaaaaaa";
+  const CONVERSATION = "conv-0123456789abcdef";
+  const TOKEN = "t".repeat(43);
+  const PANEL_SESSION = "panel-session-1";
+  let fake: Harness;
+
+  beforeEach(() => {
+    fake = installChrome();
+  });
+
+  afterEach(() => {
+    delete (globalThis as { chrome?: unknown }).chrome;
+  });
+
+  it("carries the conversation id and no label for a panel session, and neither for an outside one", async () => {
+    fake.local[PANEL_CONSENT_KEY] = { granted: true, at: "2026-10-19T00:00:00.000Z" };
+    const port = fakePort();
+    const runtime = await pairedRuntime(port);
+    port.emit({ type: "session-label", sessionId: "session-a", label: "shop-frontend" });
+    port.emit({ type: "relay-started", relayPid: 4242 });
+    await vi.waitFor(() => expect(port.sent).toContainEqual(expect.objectContaining({ type: "relay-ack" })));
+    port.emit({ type: "hello", sessionId: BROKER, agentId: "hallpass-broker", displayName: "Hallpass", role: "broker" });
+    port.emit({ type: "conversation-browser-token", sessionId: BROKER, conversationId: CONVERSATION, token: TOKEN });
+    port.emit({ type: "hello", sessionId: PANEL_SESSION, agentId: "panel:" + CONVERSATION, displayName: "usher", panelToken: TOKEN });
+    port.emit({ type: "session-label", sessionId: PANEL_SESSION, label: "scratch-folder" });
+
+    const view = async (sessionId: string) =>
+      (await runtime.projection()).sessions.find((session) => session.sessionId === sessionId);
+    await vi.waitFor(async () => expect(await view(PANEL_SESSION)).toBeDefined());
+    await vi.waitFor(async () => expect((await view("session-a"))?.label).toBe("shop-frontend"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(await view(PANEL_SESSION)).toMatchObject({ conversationId: CONVERSATION });
+    expect(await view(PANEL_SESSION)).not.toHaveProperty("label");
+    expect(await view("session-a")).not.toHaveProperty("conversationId");
   });
 });

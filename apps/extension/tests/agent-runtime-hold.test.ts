@@ -336,11 +336,11 @@ describe("T1007 a held session's calls", () => {
   });
 
   /**
-   * Review round 2 (G4): while the reads were failing the session's pills were drawn as working, so a
+   * Review round 2 (G4): while the reads were failing the session's pills were drawn as not held, so a
    * retried read that finds the hold draws them held again - the owner's Stop is on the page as well
    * as in the mirror.
    */
-  it("draws the held pill again when a retried read finds the hold after the pill was drawn working", async () => {
+  it("draws the held pill again when a retried read finds the hold after the pill was drawn not held", async () => {
     const first = installChrome({ session: seededHold() });
     await heldRuntime(first);
 
@@ -356,7 +356,7 @@ describe("T1007 a held session's calls", () => {
     await runtime.tabs.adopt(SESSION, TAB);
     const indicators = () =>
       fake.pageMessages.filter((sent) => sent.tabId === TAB && (sent.message as { type?: string }).type === "indicator");
-    await vi.waitFor(() => expect(indicators().at(-1)?.message).toMatchObject({ show: true, mode: "working" }));
+    await vi.waitFor(() => expect(indicators().at(-1)?.message).toMatchObject({ show: true, mode: "idle", kind: "outside" }));
     const before = indicators().length;
 
     port.emit({ callId: "c-first", sessionId: SESSION, tool: "tabs_context", args: {} });

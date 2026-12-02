@@ -147,19 +147,26 @@ test.describe("agent claim", () => {
       expect(notYours.json).toMatchObject({ outcome: "denied", reason: "not-yours" });
 
       // ============ 5. the indicator is on the held tab ============
-      // Everything the extension drew wears the marker - the banner and, since 2026-09-16, the
-      // page-edge glow, which has no text - so the copy is read across all of it.
+      // Everything the extension drew wears the marker - the card and, since 2026-09-16, the page-edge
+      // glow, which has no text. Since 045 the card's words are in the open shadow root of the marked
+      // host, and it says "Working in this tab" while a call runs or has just run, "Hallpass · idle" after.
       const indicatorText = async (): Promise<string | undefined> =>
         ownersOwn.evaluate((marker) => {
           const marked = [...document.querySelectorAll(`[${marker}]`)];
-          return marked.length === 0 ? undefined : marked.map((element) => element.textContent ?? "").join(" ");
+          if (marked.length === 0) return undefined;
+          return marked
+            .map((element) => [...(element.shadowRoot?.querySelectorAll(".card") ?? [])].map((card) => card.textContent ?? "").join(" "))
+            .join(" ");
         }, INDICATOR_MARKER_ATTRIBUTE);
       await expect
-        .poll(indicatorText, {
-          timeout: 15_000,
-          message: "the tab the session holds must say so on the page itself (FR-062)",
-        })
-        .toContain(ui("agent.indicator.active"));
+        .poll(
+          async () => {
+            const text = await indicatorText();
+            return text !== undefined && (text.includes(ui("agent.indicator.acting")) || text.includes(ui("agent.indicator.idle")));
+          },
+          { timeout: 15_000, message: "the tab the session holds must say so on the page itself (FR-062)" },
+        )
+        .toBe(true);
 
       // ============ 6. the control answers the owner, and only the owner ============
       await ownersOwn.bringToFront();
@@ -167,11 +174,13 @@ test.describe("agent claim", () => {
       expect(before, "the session's main tab must start in the background").toBe(false);
 
       // The page's own click, through `Runtime.evaluate`: this is what a hostile page can do to its
-      // own document, and it must move nothing. `isTrusted` is false on it by construction.
+      // own document, and it must move nothing. `isTrusted` is false on it by construction. It is made
+      // on every button of the card (045: they are in the shadow root).
       const synthetic = await ownersOwn.evaluate((marker) => {
-        const control = document.querySelector(`[${marker}] button`);
-        if (!(control instanceof HTMLButtonElement)) return "no-control";
-        control.click();
+        const root = [...document.querySelectorAll(`[${marker}]`)].find((marked) => marked.shadowRoot)?.shadowRoot;
+        const buttons = [...(root?.querySelectorAll("button") ?? [])];
+        if (buttons.length === 0) return "no-control";
+        for (const control of buttons) (control as HTMLButtonElement).click();
         return "clicked";
       }, INDICATOR_MARKER_ATTRIBUTE);
       expect(synthetic).toBe("clicked");
@@ -184,18 +193,39 @@ test.describe("agent claim", () => {
       // The browser's own click, at the control's coordinates. `Input.dispatchMouseEvent` is the
       // protocol Chrome's own input pipeline is fed from, so the event the listener sees is trusted
       // in the same way a person's press is - there is no other way to make one from outside.
-      const box = await ownersOwn.evaluate((marker) => {
-        const control = document.querySelector(`[${marker}] button`);
-        if (!(control instanceof HTMLElement)) return undefined;
-        const rect = control.getBoundingClientRect();
-        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-      }, INDICATOR_MARKER_ATTRIBUTE);
-      expect(box, "the indicator's control must be on the page to be clicked").toBeDefined();
+      // 045: "back to the agent's tab" is an item of the card's menu, so the owner presses the menu
+      // button (the idle card itself, when idle) and then the item.
+      const centreOf = async (wanted: string): Promise<{ x: number; y: number } | undefined> =>
+        ownersOwn.evaluate(
+          ({ marker, text }) => {
+            const root = [...document.querySelectorAll(`[${marker}]`)].find((marked) => marked.shadowRoot)?.shadowRoot;
+            const control =
+              text === ""
+                ? (root?.querySelector(".ib") ?? root?.querySelector("button.card.idle"))
+                : [...(root?.querySelectorAll(".menu .mi") ?? [])].find((item) => item.textContent === text);
+            if (!control) return undefined;
+            const rect = control.getBoundingClientRect();
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+          },
+          { marker: INDICATOR_MARKER_ATTRIBUTE, text: wanted },
+        );
       const cdp = await extensionContext.newCDPSession(ownersOwn);
-      const point = { x: box?.x ?? 0, y: box?.y ?? 0, button: "left" as const, clickCount: 1 };
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, clickCount: 0 });
-      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...point });
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point });
+      const pressAt = async (at: { x: number; y: number } | undefined): Promise<void> => {
+        const point = { x: at?.x ?? 0, y: at?.y ?? 0, button: "left" as const, clickCount: 1 };
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, clickCount: 0 });
+        await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...point });
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point });
+      };
+      const more = await centreOf("");
+      expect(more, "the indicator's menu button must be on the page to be clicked").toBeDefined();
+      await pressAt(more);
+      await expect
+        .poll(async () => (await centreOf(ui("agent.indicator.focusMain"))) !== undefined, {
+          timeout: 5_000,
+          message: "the menu must offer the way back to the agent's tab",
+        })
+        .toBe(true);
+      await pressAt(await centreOf(ui("agent.indicator.focusMain")));
 
       // Within a second (SC-032): the owner pressed a control and the agent's tab comes forward.
       await expect

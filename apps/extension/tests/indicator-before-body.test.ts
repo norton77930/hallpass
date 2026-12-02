@@ -7,6 +7,7 @@ import {
   INDICATOR_GLOW_ATTRIBUTE,
   INDICATOR_PILL_ATTRIBUTE,
 } from "../src/content-runtime/indicator.js";
+import { showMessage } from "./pill-words.js";
 
 /**
  * 2026-09-23 — the answer that arrives before the page has a body.
@@ -36,7 +37,7 @@ const count = (doc: Document, attribute: string) => doc.querySelectorAll(`[${att
 describe("the indicator that arrives before <body>", () => {
   it("draws once the body appears", async () => {
     const page = bodiless();
-    applyIndicator({ type: "indicator", show: true, label: "Agent", action: "Back" }, page);
+    applyIndicator(showMessage(), page);
     expect(count(page.doc, INDICATOR_PILL_ATTRIBUTE), "nothing to draw into yet").toBe(0);
 
     await bodyArrives(page.doc);
@@ -47,7 +48,7 @@ describe("the indicator that arrives before <body>", () => {
 
   it("draws nothing when a hide came after the show and before the body", async () => {
     const page = bodiless();
-    applyIndicator({ type: "indicator", show: true, label: "Agent", action: "Back" }, page);
+    applyIndicator(showMessage(), page);
     applyIndicator({ type: "indicator", show: false }, page);
 
     await bodyArrives(page.doc);
@@ -59,8 +60,8 @@ describe("the indicator that arrives before <body>", () => {
 
   it("draws one indicator, the latest, for two shows before the body", async () => {
     const page = bodiless();
-    applyIndicator({ type: "indicator", show: true, label: "First", action: "Back" }, page);
-    applyIndicator({ type: "indicator", show: true, label: "Latest", action: "Back" }, page);
+    applyIndicator(showMessage({ actingLabel: "First" }), page);
+    applyIndicator(showMessage({ actingLabel: "Latest" }), page);
 
     await bodyArrives(page.doc);
     // Both cues fire in a real load; the second must find nothing left to do.
@@ -68,6 +69,6 @@ describe("the indicator that arrives before <body>", () => {
 
     expect(count(page.doc, INDICATOR_GLOW_ATTRIBUTE)).toBe(1);
     expect(count(page.doc, INDICATOR_PILL_ATTRIBUTE)).toBe(1);
-    expect(page.doc.querySelector(`[${INDICATOR_PILL_ATTRIBUTE}]`)?.textContent).toContain("Latest");
+    expect(page.doc.querySelector(`[${INDICATOR_PILL_ATTRIBUTE}]`)?.shadowRoot?.textContent).toContain("Latest");
   });
 });

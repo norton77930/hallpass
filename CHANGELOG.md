@@ -5,6 +5,24 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.30.0 — 2026-12-02
+
+- **A corner card on the page instead of the pill (spec 045).** In a tab an agent holds, a small
+  card sits at the top right of the page (bottom right if you chose that) and follows the browser's
+  light or dark scheme. While the agent acts it reads "Working in this tab", with **Stop**, a
+  **⋯** menu and the page-edge glow. While the session only holds the tab it shrinks to a quiet
+  "Hallpass · idle" card with no Stop and no glow; pressing it opens the menu: back to the agent's
+  tab, open side panel, move to the other edge and, for an outside agent, "Stop this agent". A Stop
+  pressed when nothing is running now says "Nothing to stop right now" instead of doing nothing.
+  A stopped outside agent still shows Stopped and Resume. Only your own press counts, as before.
+  The card changes within about a second of the session's state changing, in every tab it holds.
+- **The Traditional Chinese extension name is now "Hallpass"** (it was a longer descriptive name), the
+  same as in English; the side panel header reads "Hallpass" too.
+- **Side-panel Usher conversations are titled by the conversation.** Their session cards now show the
+  conversation's title (or "Usher" while it has none) and follow title changes, never a folder name
+  or id. Outside agents' cards keep their title.
+- **Upgrading:** as usual, reinstall the host and reload the extension.
+
 ## 0.29.0 — 2026-12-02
 
 - **The side panel runs Usher alone.** Claude Code and Hermes are no longer offered in the side panel

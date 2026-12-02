@@ -19,6 +19,7 @@ import {
   conversationCommandFrameSchema,
   conversationDiagnosticsFrameSchema,
   conversationEventFrameSchema,
+  conversationIdSchema,
   conversationOverviewFrameSchema,
   conversationPageFrameSchema,
   conversationPanelCommandSchema,
@@ -4260,6 +4261,11 @@ const agentSessionViewSchema = z.strictObject({
    * Absent until a `session-label` frame arrives, and always from a 0.8.0 host.
    */
   label: z.string().min(1).max(64).optional(),
+  /**
+   * 045 R-605: the side-panel conversation this session is - set for a panel session only, which then
+   * carries no `label`; the card titles it from that conversation. Bounded as the conversation id.
+   */
+  conversationId: conversationIdSchema.optional(),
   /** When the worker first saw this session (016 FR-228): written once, kept across re-greetings. */
   startedAt: z.string().min(1).max(64).optional(),
   /** The session's colour, the same one its tab group wears (016 FR-240, R-205). */
