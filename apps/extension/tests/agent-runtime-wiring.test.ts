@@ -699,6 +699,78 @@ describe("T018 agent runtime wiring", () => {
     expect(ranScripts()).toBe(2);
   });
 
+  /**
+   * #85: a session-grant read that never settles covers nothing, so the call asks the owner instead of
+   * waiting for storage for ever - for each of the three kinds the worker reads (scripts on the
+   * `evaluate` loopback path, diagnostics, page actions).
+   */
+  it.each([
+    { kind: "scripts", tool: "evaluate", args: { tabId: 7, expression: "document.title" }, url: "http://localhost:3001/app" },
+    { kind: "diagnostics", tool: "read_console", args: { tabId: 7 }, url: "https://agent.test/one" },
+    { kind: "page-actions", tool: "click", args: { tabId: 7, target: { ref: "r1" } }, url: "https://agent.test/one" },
+  ])("asks the owner when the $kind session-grant read never settles (#85)", async ({ tool, args, url }) => {
+    const site = new URL(url).origin;
+    fake.tabs[0]!.url = url;
+    (globalThis as { __HALLPASS_BUILD_MODE__?: string }).__HALLPASS_BUILD_MODE__ = "test";
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const port = fakePort();
+      const runtime = composeAgentRuntime({ connectNative: () => port, sessionGrantReadBoundMs: 20 });
+      runtime.start();
+      port.emit(HELLO);
+      port.emit(PAIR_REQUEST);
+      await vi.waitFor(async () => expect((await runtime.pairing.state()).pending).toBeDefined());
+      await runtime.pairing.decide("agent-1", true);
+      await runtime.tabs.adopt("session-h1", 7);
+      if (tool === "evaluate") await runtime.siteModes.set(site, { diagnosticsGranted: true });
+
+      // Storage that never answers a read of the grants; everything else is as it was.
+      const area = (globalThis as { chrome: { storage: { session: { get(keys: string[]): Promise<Record<string, unknown>> } } } })
+        .chrome.storage.session;
+      const get = area.get.bind(area);
+      area.get = (keys: string[]) => (keys.includes("agentSessionGrants") ? new Promise(() => {}) : get(keys));
+
+      port.emit({ callId: "call-g", sessionId: "session-h1", tool, args });
+      await vi.waitFor(() => expect(runtime.prompts.current()).toMatchObject({ tool, site }));
+      expect(warned.mock.calls.map(([line]) => line)).toContain("[hallpass] agent.session-grant.read-failed");
+    } finally {
+      warned.mockRestore();
+      delete (globalThis as { __HALLPASS_BUILD_MODE__?: string }).__HALLPASS_BUILD_MODE__;
+    }
+  });
+
+  /**
+   * #85: a page action reads the session's site plan before its grant; a plan read that never settles
+   * covers nothing too, so the click asks the owner and says so.
+   */
+  it("asks the owner when the site-plan read never settles on a page action (#85)", async () => {
+    (globalThis as { __HALLPASS_BUILD_MODE__?: string }).__HALLPASS_BUILD_MODE__ = "test";
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const port = fakePort();
+      const runtime = composeAgentRuntime({ connectNative: () => port, sessionGrantReadBoundMs: 20 });
+      runtime.start();
+      port.emit(HELLO);
+      port.emit(PAIR_REQUEST);
+      await vi.waitFor(async () => expect((await runtime.pairing.state()).pending).toBeDefined());
+      await runtime.pairing.decide("agent-1", true);
+      await runtime.tabs.adopt("session-h1", 7);
+
+      // Only the plan's key never answers: the grant read behind it is not what is under test.
+      const area = (globalThis as { chrome: { storage: { session: { get(keys: string[]): Promise<Record<string, unknown>> } } } })
+        .chrome.storage.session;
+      const get = area.get.bind(area);
+      area.get = (keys: string[]) => (keys.includes("agentSessionSitePlans") ? new Promise(() => {}) : get(keys));
+
+      port.emit({ callId: "call-p", sessionId: "session-h1", tool: "click", args: { tabId: 7, target: { ref: "r1" } } });
+      await vi.waitFor(() => expect(runtime.prompts.current()).toMatchObject({ tool: "click", site: "https://agent.test" }));
+      expect(warned.mock.calls.map(([line]) => line)).toContain("[hallpass] agent.site-plan.read-failed");
+    } finally {
+      warned.mockRestore();
+      delete (globalThis as { __HALLPASS_BUILD_MODE__?: string }).__HALLPASS_BUILD_MODE__;
+    }
+  });
+
   it("shows none of another agent's grants on the card of a session greeted under the same id after a restart", async () => {
     // What a restarted worker finds: a grant recorded for this session id, under another agent.
     fake.session.agentSessionGrants = {

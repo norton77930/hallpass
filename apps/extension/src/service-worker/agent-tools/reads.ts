@@ -1,5 +1,4 @@
 import {
-  AGENT_015_REASON_OUTCOMES,
   AGENT_READ_PAGE_MAX_CHARS,
   AGENT_READ_PAGE_MAX_NODES,
   agentToolArgSchemas,
@@ -37,6 +36,7 @@ import { inputUnavailable } from "./input.js";
 import { ownershipRefusal, type TabOwnershipLookup } from "./ownership.js";
 import {
   captureFrameFacts,
+  pageNotRespondingShotAnswer,
   photographTab,
   screenshotTooLarge,
   windowMinimizedAnswer,
@@ -608,9 +608,7 @@ export function createAgentReads(deps: AgentReadDeps): AgentReadRunner {
       // 031 R-463: the window is minimized and its surface could not be taken; the owner restores it.
       if (photograph.reason === "window-minimized") return windowMinimizedAnswer(callId);
       // #93: a picture that ran out its bound is a page that did not respond, not one Chrome refused.
-      if (photograph.reason === "page-not-responding") {
-        return answer(callId, AGENT_015_REASON_OUTCOMES["page-not-responding"], "page-not-responding");
-      }
+      if (photograph.reason === "page-not-responding") return pageNotRespondingShotAnswer(callId);
       // A tab Chrome no longer has is stale; the restricted pages `captureVisibleTab` refuses are
       // the same ones FR-039 calls not readable, so that is that answer rather than a failure.
       return photograph.reason === "tab-gone"

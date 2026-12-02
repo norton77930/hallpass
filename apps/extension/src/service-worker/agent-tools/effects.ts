@@ -84,6 +84,7 @@ import {
 import { bindingFailureResponse, INPUT_NOT_ANSWERED_HINT, type AgentPageBinding, type AgentPageBindings } from "./page-binding.js";
 import {
   captureFrameFacts,
+  pageNotRespondingShotAnswer,
   photographTab,
   screenshotTooLarge,
   windowMinimizedAnswer,
@@ -2973,9 +2974,7 @@ export function createAgentEffects(deps: AgentEffectDeps): AgentEffectRunner {
         // 031 R-463: the `screenshot` tool's own answer for a minimized window it could not photograph.
         if (photo.reason === "window-minimized") return windowMinimizedAnswer(callId);
         // #93: a picture that ran out its bound, in the `screenshot` tool's words.
-        if (photo.reason === "page-not-responding") {
-          return answer(callId, AGENT_015_REASON_OUTCOMES["page-not-responding"], "page-not-responding");
-        }
+        if (photo.reason === "page-not-responding") return pageNotRespondingShotAnswer(callId);
         return answer(callId, photo.reason === "tab-gone" ? "stale" : "not-readable", photo.reason);
       }
       // Still over the frame budget at the lowest JPEG quality (R-281): the `screenshot` tool's own

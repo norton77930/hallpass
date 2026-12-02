@@ -50,6 +50,13 @@ afterEach(() => {
   delete (globalThis as { chrome?: unknown }).chrome;
 });
 
+/**
+ * The tab as it is when its turn starts (#95), for a test whose caller listed it in the background: the
+ * stub above answers "in front" for every tab, which is what the showing-check wants, and the turn's own
+ * reading of the tab would otherwise take that for the tab having come to the front.
+ */
+const IN_BACK = async () => ({ windowId: 9, active: false });
+
 describe("T310 capture geometry", () => {
   it("crops a region at the picture's own density", () => {
     expect(cropRect(FRAME, IMAGE, REGION, 1)).toEqual({
@@ -228,6 +235,7 @@ describe("T310 capture geometry", () => {
         captureVisibleTab: async () => {
           throw new Error("under emulation this photographs the window, not the viewport");
         },
+        tabOf: IN_BACK,
         activateTab: async (tabId) => void activated.push(tabId),
         send: async () => ({ data: "cHJvdG9jb2w=" }),
         measure: async () => ({ width: 150, height: 50 }),
@@ -265,6 +273,7 @@ describe("a background tab's picture waits for a paint", () => {
     await captureTab(
       { tabId: 7, windowId: 9, isActive: false, restoreTabId: 1 },
       {
+        tabOf: IN_BACK,
         activateTab: async (tabId) => void steps.push(`activate ${tabId}`),
         awaitFrame: async (tabId) => void steps.push(`frame ${tabId}`),
         captureVisibleTab: async () => (steps.push("capture"), "data:image/png;base64,QUJD"),
@@ -294,6 +303,7 @@ describe("a background tab's picture waits for a paint", () => {
       const image = await captureTab(
         { tabId: 7, windowId: 9, isActive: false },
         {
+          tabOf: IN_BACK,
           activateTab: async () => undefined,
           awaitFrame,
           captureVisibleTab: async () => "data:image/png;base64,QUJD",
@@ -310,6 +320,7 @@ describe("a background tab's picture waits for a paint", () => {
     await captureTab(
       { tabId: 7, windowId: 9, isActive: false, path: decideCapturePath(FRAME, undefined, 1) },
       {
+        tabOf: IN_BACK,
         activateTab: async () => void sent.push("activate"),
         send: async (_tabId, method, params) => {
           sent.push(method);
@@ -683,6 +694,7 @@ describe("031 the surface path photographs a tab without bringing it forward", (
     await captureTab(
       { tabId: 7, windowId: 9, isActive: false, restoreTabId: 1, path: { kind: "surface" } },
       {
+        tabOf: IN_BACK,
         activateTab: async (tabId) => void steps.push(`activate ${tabId}`),
         send: async (_tabId, method) => {
           steps.push(method);
@@ -702,6 +714,7 @@ describe("031 the surface path photographs a tab without bringing it forward", (
       const capturing = captureTab(
         { tabId: 7, windowId: 9, isActive: false, restoreTabId: 1, path: { kind: "surface" } },
         {
+          tabOf: IN_BACK,
           activateTab: async (tabId) => void activated.push(tabId),
           awaitFrame: async () => undefined,
           // R-462's failure mode: the command is sent and never answered.
@@ -749,6 +762,8 @@ describe("a visible-tab picture is only ever of the named tab", () => {
         window.showing = tabId;
       },
       isShowing: async (tabId: number, windowId: number) => windowId === 9 && window.showing === tabId,
+      // The tab as it is when its turn starts (#95): in window 9, in front when the window shows it.
+      tabOf: async (tabId: number) => ({ windowId: 9, active: window.showing === tabId }),
       captureVisibleTab: async () => {
         steps.push(`shoot ${window.showing}`);
         // A picture takes a moment, in which another capture could move the window.
@@ -765,7 +780,14 @@ describe("a visible-tab picture is only ever of the named tab", () => {
   it("takes no picture when the window is not showing the tab that was named", async () => {
     const { steps, deps } = windowOf(3);
 
-    await expect(captureTab({ tabId: 7, windowId: 9, isActive: true, frame: FRAME }, deps)).rejects.toBeInstanceOf(CaptureNotOfTab);
+    // The tab says it is in front, yet the window shows another (the owner switched in between): the
+    // showing-check is what refuses it, whatever the tab's own state said.
+    await expect(
+      captureTab(
+        { tabId: 7, windowId: 9, isActive: true, frame: FRAME },
+        { ...deps, tabOf: async () => ({ windowId: 9, active: true }) },
+      ),
+    ).rejects.toBeInstanceOf(CaptureNotOfTab);
     expect(steps).toEqual([]);
   });
 
@@ -965,5 +987,126 @@ describe("a visible-tab picture is only ever of the named tab", () => {
     expect(atob(image.data)).toBe("tab-8");
     expect(steps).toEqual(["shoot 8"]);
     expect(window.showing).toBe(8);
+  });
+
+  /**
+   * #95: pins what is done when Chrome answers "which tab does the window show" with no tab - a window
+   * that is closing. Nothing is known to put back, so nothing is put back (the caller's older
+   * `restoreTabId` is not trusted for it), and the picture is still taken and answered.
+   */
+  it("puts nothing back, and still answers, when the window shows no tab as the turn starts (#95)", async () => {
+    const { steps, window, deps } = windowOf(1);
+
+    const image = await captureTab(
+      { tabId: 8, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME },
+      { ...deps, activeTabOf: async () => undefined },
+    );
+
+    expect(atob(image.data)).toBe("tab-8");
+    expect(steps).toEqual(["activate 8", "shoot 8"]);
+    expect(window.showing).toBe(8);
+  });
+
+  /**
+   * #95 (N1): whether the tab is in front is read from the tab when the turn starts, and a caller's
+   * listing of it in front does not override that. The tab is brought forward, shot, and the tab the
+   * window showed when the turn started is put back.
+   */
+  it("brings a tab listed in front forward when it no longer is as the turn starts, and puts the window's tab back (#95)", async () => {
+    const { steps, window, deps } = windowOf(3);
+
+    const image = await captureTab(
+      { tabId: 8, windowId: 9, isActive: true, frame: FRAME },
+      { ...deps, activeTabOf: async () => window.showing },
+    );
+
+    expect(atob(image.data)).toBe("tab-8");
+    expect(steps).toEqual(["activate 8", "shoot 8", "activate 3"]);
+    expect(window.showing).toBe(3);
+  });
+
+  /**
+   * #95 (review I1): a capture that waited for its window's turn can find its tab in another window.
+   * The caller measured the frame and chose the path for the window it listed, so the picture is
+   * refused as one of a tab the window was not showing, and nothing is brought forward or put back in
+   * either window.
+   */
+  describe("a tab moved to another window while it waited for its turn (#95)", () => {
+    function twoWindows() {
+      const steps: string[] = [];
+      // Window 9 shows 1 (the tab used to be there); window 10 shows 20, and tab 8 is now in it.
+      const shows: Record<number, number> = { 9: 1, 10: 20 };
+      const windowOfTab = (tabId: number) => (tabId === 8 || tabId === 20 ? 10 : 9);
+      const deps = {
+        tabOf: async (tabId: number) => ({ windowId: windowOfTab(tabId), active: shows[windowOfTab(tabId)] === tabId }),
+        activeTabOf: async (windowId: number) => shows[windowId],
+        activateTab: async (tabId: number) => {
+          const windowId = windowOfTab(tabId);
+          steps.push(`activate ${tabId}`);
+          shows[windowId] = tabId;
+        },
+        isShowing: async (tabId: number, windowId: number) => shows[windowId] === tabId,
+        captureVisibleTab: async (windowId: number) => {
+          steps.push(`shoot window ${windowId}`);
+          return `data:image/png;base64,${btoa(`tab-${shows[windowId]}`)}`;
+        },
+        awaitFrame: async () => undefined,
+        measure: async () => FRAME,
+        encodeJpeg: async (base64: string) => base64,
+      };
+      return { steps, shows, deps };
+    }
+
+    it("is refused, with nothing brought forward or put back in either window", async () => {
+      const { steps, shows, deps } = twoWindows();
+
+      await expect(
+        captureTab({ tabId: 8, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME }, deps),
+      ).rejects.toBeInstanceOf(CaptureNotOfTab);
+      expect(steps).toEqual([]);
+      expect(shows).toEqual({ 9: 1, 10: 20 });
+    });
+
+    it("is refused too when it is in front in the window it moved to", async () => {
+      const { steps, shows, deps } = twoWindows();
+      shows[10] = 8;
+
+      await expect(
+        captureTab({ tabId: 8, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME }, deps),
+      ).rejects.toBeInstanceOf(CaptureNotOfTab);
+      expect(steps).toEqual([]);
+    });
+
+    it("lets the next picture in the window go after refusing it", async () => {
+      const { steps, deps } = twoWindows();
+      const settled = captureTab({ tabId: 8, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME }, deps).catch(
+        () => "refused",
+      );
+      const next = captureTab({ tabId: 5, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME }, deps);
+
+      expect(await settled).toBe("refused");
+      expect(atob((await next).data)).toBe("tab-5");
+      expect(steps).toEqual(["activate 5", "shoot window 9", "activate 1"]);
+    });
+
+    it("answers as it does for a closed tab when the tab cannot be read at the turn's start", async () => {
+      const { steps, deps } = twoWindows();
+
+      await expect(
+        captureTab(
+          { tabId: 8, windowId: 9, isActive: false, restoreTabId: 1, frame: FRAME },
+          {
+            ...deps,
+            tabOf: async () => {
+              throw new Error("No tab with id: 8");
+            },
+            activateTab: async () => {
+              throw new Error("No tab with id: 8");
+            },
+          },
+        ),
+      ).rejects.toThrow("No tab with id: 8");
+      expect(steps).toEqual([]);
+    });
   });
 });

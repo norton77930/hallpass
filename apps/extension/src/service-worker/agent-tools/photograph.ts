@@ -1,4 +1,4 @@
-import { WINDOW_MINIMIZED_HINT, type AgentNativeResponse } from "@hallpass/contracts";
+import { AGENT_015_REASON_OUTCOMES, WINDOW_MINIMIZED_HINT, type AgentNativeResponse } from "@hallpass/contracts";
 import {
   CaptureTimeout,
   captureTab,
@@ -120,6 +120,24 @@ export function windowMinimizedAnswer(callId: string): AgentNativeResponse {
     reason: "window-minimized",
     refusal: { reason: "window-minimized" },
     hint: WINDOW_MINIMIZED_HINT,
+  };
+}
+
+/**
+ * What the agent is told when a screenshot ran out of time (#93, #95). The capture's own bound is not
+ * the page's 10 s, so unlike the binding's hint it names no number: the picture was not taken in time,
+ * the page is still open, and the same call may work again.
+ */
+export const SCREENSHOT_NOT_TAKEN_HINT =
+  "The screenshot was not taken in time; the page is still open. Retry the call, or read the page instead.";
+
+/** The answer both picture tools give a `page-not-responding` outcome: the reason and the capture's hint. */
+export function pageNotRespondingShotAnswer(callId: string): AgentNativeResponse {
+  return {
+    callId,
+    outcome: AGENT_015_REASON_OUTCOMES["page-not-responding"],
+    reason: "page-not-responding",
+    hint: SCREENSHOT_NOT_TAKEN_HINT,
   };
 }
 
@@ -294,34 +312,47 @@ export async function photographTab(
       image,
       ...(facts.frame === undefined ? {} : { frame: facts.frame }),
     });
+    // #95: whether a shot ran out of time on the way. The fallback below can fail for another
+    // reason, and that later error must not hide the timeout.
+    let timedOut = false;
     try {
       return taken(await shoot(path));
     } catch (error) {
       // The protocol and visible-tab pictures have no second route: under emulation the window's
       // picture is not of the viewport (012), and the visible tab *is* the fallback.
       if (path.kind !== "surface") return failedShot(error);
+      timedOut = ranOutOfTime(error);
     }
     // D-031-11 as amended: a minimized window's surface failed or did not answer in time. The
     // owner restores the window; Hallpass does not.
     if (minimized) return { ok: false, reason: "window-minimized" };
-    // R-464: the surface failed on a window that is on screen - the tab was already in front, so
-    // the pre-031 picture of it costs the owner nothing.
+    // R-464: the surface failed on a window that is on screen, so the pre-031 picture is tried. It is
+    // free while the tab is still in front; if the owner has moved to another tab since (a surface
+    // that ran out of time takes seconds), `captureTab` brings the tab forward for it and puts the
+    // window's tab back, as it does for any background tab.
     try {
       return taken(await shoot({ kind: "visible-tab" }));
     } catch (error) {
-      return failedShot(error);
+      return failedShot(error, timedOut);
     }
   } finally {
     held?.done();
   }
 }
 
+function ranOutOfTime(error: unknown): boolean {
+  return error instanceof CaptureTimeout || error instanceof SurfaceCaptureTimeout;
+}
+
 /**
  * A shot that threw, as the outcome that ends the call (#93): one that ran out its bound is the page
  * not responding; anything else - Chrome's refusal, a picture of another tab - is `capture-refused`.
+ * `earlierTimeout` is a shot of this call that already ran out its bound (#95): the surface picture
+ * timing out and the visible-tab fallback then failing for another reason is still a call a shot ran
+ * out of time on.
  */
-function failedShot(error: unknown): PhotographOutcome {
-  return error instanceof CaptureTimeout || error instanceof SurfaceCaptureTimeout
+function failedShot(error: unknown, earlierTimeout = false): PhotographOutcome {
+  return earlierTimeout || ranOutOfTime(error)
     ? { ok: false, reason: "page-not-responding" }
     : { ok: false, reason: "capture-refused" };
 }

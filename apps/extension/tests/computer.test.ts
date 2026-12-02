@@ -476,7 +476,11 @@ describe("T138 acting by position", () => {
 
     const response = await runner.run(request({ action: "screenshot" }));
 
-    expect(response).toEqual({ callId: "call-computer", outcome: "failed", reason: "page-not-responding" });
+    expect(response).toMatchObject({ callId: "call-computer", outcome: "failed", reason: "page-not-responding" });
+    // #95: the capture's own sentence; its bound is 5 s, so it names no number.
+    const hint = (response as { hint?: string }).hint;
+    expect(hint).toMatch(/screenshot/i);
+    expect(hint).not.toMatch(/\d/);
   });
 
   it("photographs an emulated tab over its attachment rather than off the window", async () => {

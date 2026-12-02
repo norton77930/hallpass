@@ -118,7 +118,7 @@ import { createAgentUpload } from "./agent-tools/upload.js";
 import { createAgentWait } from "./agent-tools/wait.js";
 import { createAgentSitePlanRunner, type AgentSitePlanApproval } from "./agent-tools/site-plan.js";
 import { createSitePlanStore, SITE_PLAN_NOT_RECORDED, type SessionSitePlan } from "./site-plan-store.js";
-import { createSessionGrantStore } from "./session-grant-store.js";
+import { AGENT_SESSION_GRANT_READ_BOUND_MS, createSessionGrantStore } from "./session-grant-store.js";
 import {
   diagnosticsGrantsFrom,
   pageActionGrantsFrom,
@@ -417,6 +417,8 @@ export type AgentRuntimeOptions = {
    * nothing (R-491).
    */
   sendPointerStep?: (tabId: number, step: PointerStepMessage) => Promise<unknown> | void;
+  /** #85: injected by tests; how long a session-grant read may take before it covers nothing. */
+  sessionGrantReadBoundMs?: number;
 };
 
 /**
@@ -985,6 +987,7 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
    * its only writer.
    */
   const sessionGrantStore = createSessionGrantStore();
+  const sessionGrantReadBoundMs = options.sessionGrantReadBoundMs ?? AGENT_SESSION_GRANT_READ_BOUND_MS;
   /**
    * 034 R-513: the sessions the owner stopped from a page, and since when.
    *
@@ -1115,6 +1118,33 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
     return sessions.get(sessionId)?.kind === "panel" ? "panel" : "outside";
   }
   /**
+   * One session-storage coverage read, bounded (#85): a read that throws, or has not settled within
+   * the bound, covers nothing - the owner is asked - and reports `diagnostic` either way. The timer
+   * goes when the read settles first; a read that settles after the bound finds nobody listening.
+   */
+  function boundedCoverageRead(read: () => Promise<boolean>, diagnostic: string): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      let done = false;
+      const finish = (covered: boolean, failed: boolean): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (failed) reportTestDiagnostic(diagnostic);
+        resolve(covered);
+      };
+      const timer = setTimeout(() => finish(false, true), sessionGrantReadBoundMs);
+      // `read` may throw synchronously as well as reject.
+      Promise.resolve()
+        .then(read)
+        .then(
+          (covered) => finish(covered, false),
+          () => finish(false, true),
+        );
+    });
+  }
+  const boundedGrantRead = (read: () => Promise<boolean>): Promise<boolean> =>
+    boundedCoverageRead(read, "agent.session-grant.read-failed");
+  /**
    * The runners' view of it: a session this worker does not know holds nothing and is granted
    * nothing, a grant recorded for another agent under the same session id covers nothing, and a
    * grant that cannot be read covers nothing.
@@ -1124,14 +1154,7 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
   const sessionGrants: PageActionGrants = (() => {
     const view = pageActionGrantsFrom(sessionGrantStore, (sessionId) => sessions.get(sessionId)?.agentId);
     return {
-      async covers(sessionId, site) {
-        try {
-          return await view.covers(sessionId, site);
-        } catch {
-          reportTestDiagnostic("agent.session-grant.read-failed");
-          return false;
-        }
-      },
+      covers: (sessionId, site) => boundedGrantRead(() => view.covers(sessionId, site)),
       async add(sessionId, site, source) {
         await view.add(sessionId, site, source);
         notify();
@@ -1145,14 +1168,7 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
   const diagnosticsSessionGrants: DiagnosticsGrants = (() => {
     const view = diagnosticsGrantsFrom(sessionGrantStore, (sessionId) => sessions.get(sessionId)?.agentId);
     return {
-      async covers(sessionId, site) {
-        try {
-          return await view.covers(sessionId, site);
-        } catch {
-          reportTestDiagnostic("agent.session-grant.read-failed");
-          return false;
-        }
-      },
+      covers: (sessionId, site) => boundedGrantRead(() => view.covers(sessionId, site)),
       async add(sessionId, site, source) {
         await view.add(sessionId, site, source);
         notify();
@@ -1166,14 +1182,7 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
   const scriptsSessionGrants: ScriptsGrants = (() => {
     const view = scriptsGrantsFrom(sessionGrantStore, (sessionId) => sessions.get(sessionId)?.agentId);
     return {
-      async covers(sessionId, site) {
-        try {
-          return await view.covers(sessionId, site);
-        } catch {
-          reportTestDiagnostic("agent.session-grant.read-failed");
-          return false;
-        }
-      },
+      covers: (sessionId, site) => boundedGrantRead(() => view.covers(sessionId, site)),
       async add(sessionId, site, source) {
         await view.add(sessionId, site, source);
         notify();
@@ -1206,12 +1215,7 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
   async function sitePlanCovers(sessionId: string, site: string): Promise<boolean> {
     const agentId = sessions.get(sessionId)?.agentId;
     if (agentId === undefined) return false;
-    try {
-      return await sitePlanStore.covers(sessionId, site, agentId);
-    } catch {
-      reportTestDiagnostic("agent.site-plan.read-failed");
-      return false;
-    }
+    return boundedCoverageRead(() => sitePlanStore.covers(sessionId, site, agentId), "agent.site-plan.read-failed");
   }
   /**
    * The plan as the panel and the next proposal see it (017 review M1, FR-259/FR-260): the same

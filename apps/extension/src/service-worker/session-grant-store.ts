@@ -32,6 +32,12 @@ export const SESSION_GRANT_NOT_RECORDED = "session-grant-not-recorded";
 /** Per-session grants. `chrome.storage.session`: dies with the browser, cleared with the session. */
 export const AGENT_SESSION_GRANTS_KEY = "agentSessionGrants";
 
+/**
+ * #85: how long the worker waits for a session-grant read before it answers "no grant" - the owner
+ * is then asked - instead of leaving the tool call waiting on a storage read that never settles.
+ */
+export const AGENT_SESSION_GRANT_READ_BOUND_MS = 2_000;
+
 export type SessionGrantKind = "page-actions" | "diagnostics" | "scripts";
 export type SessionGrantSource = "client" | "browser";
 

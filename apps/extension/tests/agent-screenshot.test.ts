@@ -962,11 +962,81 @@ describe("031 a screenshot that does not bring the tab forward", () => {
         // One bound: each case has exactly one step that never answers.
         await vi.advanceTimersByTimeAsync(SURFACE_CAPTURE_TIMEOUT_MS);
 
-        expect(response, setup.name).toEqual({ callId: "call-1", outcome: "failed", reason: "page-not-responding" });
+        // #95: with a sentence in the capture's own words - the bound is 5 s, so it names no number.
+        expect(response, setup.name).toMatchObject({ callId: "call-1", outcome: "failed", reason: "page-not-responding" });
+        const hint = (response as { hint?: string }).hint;
+        expect(hint, setup.name).toMatch(/screenshot/i);
+        expect(hint, setup.name).not.toMatch(/\d/);
       }
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  /**
+   * #95: the surface picture ran out of time and the visible-tab picture was tried next. That one then
+   * failing for another reason (the owner switched tabs meanwhile) does not undo that a shot ran out
+   * of time: the answer is still the page not responding, never a page Chrome refused.
+   */
+  it("keeps page-not-responding when the visible-tab fallback fails for another reason after a surface timeout (#95)", async () => {
+    vi.useFakeTimers();
+    try {
+      const seen = recorder();
+      const { runner } = harness({
+        agentActive: true,
+        holdAttachment: callHolds().hold,
+        windowState: async () => "normal",
+        sendOverAttachment: seen.send(() => new Promise<never>(() => {})),
+        captureDeps: {
+          ...seen.captureDeps,
+          captureVisibleTab: async () => {
+            throw new Error("Tabs cannot be edited right now");
+          },
+        },
+      });
+
+      let response: unknown;
+      void runner.run(request({ tabId: AGENT_TAB })).then((answered) => void (response = answered));
+      await vi.advanceTimersByTimeAsync(SURFACE_CAPTURE_TIMEOUT_MS);
+
+      expect(response).toMatchObject({ callId: "call-1", outcome: "failed", reason: "page-not-responding" });
+      // The surface command went out once and hung; the visible tab's failure is the later one.
+      expect(seen.sent).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * #95 review I1: the frame is measured, and the picture fitted or cropped to it, for the window the
+   * caller listed the tab in. A tab found in another window when its turn starts is therefore refused,
+   * not followed: that window's viewport may be another size, and a picture cropped at the old one
+   * would be the wrong rectangle with `cropped: true`. Nothing is brought forward or put back in
+   * either window.
+   */
+  it("refuses a tab found in another window when its turn starts, touching neither window (#95)", async () => {
+    const seen = recorder();
+    const { runner } = harness({
+      agentActive: false,
+      captureDeps: {
+        ...seen.captureDeps,
+        tabOf: async () => ({ windowId: WINDOW + 1, active: true }),
+        isShowing: async () => true,
+        // The other window's viewport is not the measured frame; an `ok` would be fitted to the wrong one.
+        measure: async () => ({ width: 1187, height: 900 }),
+        crop: async (_dataUrl, request) => ({
+          data: "Y3JvcHBlZA==",
+          width: request.region?.width ?? FRAME.width,
+          height: request.region?.height ?? FRAME.height,
+        }),
+      },
+    });
+
+    const response = await runner.run(request({ tabId: AGENT_TAB }));
+
+    expect(response).toEqual({ callId: "call-1", outcome: "not-readable", reason: "capture-refused" });
+    expect(seen.activated).toEqual([]);
+    expect(seen.visible).toEqual([]);
   });
 });
 

@@ -5,6 +5,11 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.30.3 — 2026-12-02
+
+- **A screenshot that runs out of time says so (#95).** The answer now carries a short hint (retry, or read the page instead), and it stays "page not responding" even when the fallback picture then fails for another reason. A screenshot also checks the tab again when its turn comes: if you brought another tab to the front meanwhile, the agent's tab is brought forward for the shot and yours is put back; if you moved the tab to another window, the shot is refused and neither window is changed.
+- **A stuck permission read no longer stalls a call (#85).** If reading an earlier "This session" answer or the site's plan gets no answer within a few seconds, Hallpass asks you again instead of waiting forever.
+
 ## 0.30.2 — 2026-12-02
 
 - **The pointer caption stays off a stopped agent's page (#100).** When a call ended normally in the same moment you pressed Stop, the agent's pointer and its caption could come back on the page while the card said Stopped; they no longer do.

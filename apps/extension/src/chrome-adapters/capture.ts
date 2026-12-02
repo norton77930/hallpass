@@ -127,6 +127,13 @@ export type CaptureDeps = {
    * a window that could not be asked, and the caller's `restoreTabId` is used instead.
    */
   activeTabOf?: (windowId: number) => Promise<number | undefined>;
+  /**
+   * The tab as it is when its window's turn starts (#95): which window it is in and whether it is in
+   * front there. A caller's listing is older than the turn. A tab in another window is refused; a throw
+   * (a tab Chrome closed) is a tab that could not be asked, and the caller's `isActive` is used, so the
+   * picture fails as it does for a closed tab.
+   */
+  tabOf?: (tabId: number) => Promise<{ windowId: number; active: boolean }>;
   crop?: (dataUrl: string, request: CropRequest) => Promise<CroppedImage | undefined>;
   /** The picture's own pixel size when nothing had to be cropped, for the answer's `width`/`height`. */
   measure?: (dataUrl: string) => Promise<CaptureFrame | undefined>;
@@ -215,6 +222,11 @@ async function activateWithChrome(tabId: number): Promise<void> {
 async function activeTabWithChrome(windowId: number): Promise<number | undefined> {
   const [tab] = await chrome.tabs.query({ active: true, windowId });
   return tab?.id;
+}
+
+async function tabWithChrome(tabId: number): Promise<{ windowId: number; active: boolean }> {
+  const tab = await chrome.tabs.get(tabId);
+  return { windowId: tab.windowId, active: tab.active === true };
 }
 
 async function isShowingWithChrome(tabId: number, windowId: number): Promise<boolean> {
@@ -671,9 +683,14 @@ async function captureSurface(send: CaptureSend, tabId: number): Promise<string>
  * (#93): the tab the window shows at that moment. A caller's listing is older - another picture in
  * the window may have held the turn meanwhile - so `restoreTabId` is only used when the window
  * could not be asked. The same reading settles whether anything is brought forward: a tab the
- * caller listed as background that is in front by then is photographed where it is. A tab the
- * caller listed as in front is never brought forward here; if the window moved off it, the
- * visible-tab picture is refused (`CaptureNotOfTab`). The displacement happens on both paths: a
+ * caller listed as background that is in front by then is photographed where it is.
+ *
+ * The tab itself is read again then too (#95), and whether it is in front comes from that, not from
+ * the listing: a tab listed in front that is no longer is brought forward and the window's tab put
+ * back. A tab found in another window is refused (`CaptureNotOfTab`) with nothing moved in either
+ * window - the caller's frame and path were chosen for the window it listed. A tab that cannot be
+ * read is taken as the caller listed it. A picture that takes no window's turn (a surface picture of
+ * a tab already in front) reads nothing again. The displacement happens on both paths: a
  * background tab's surface may be stale, and a picture of a stale surface is a picture of what the
  * page used to say.
  *
@@ -689,8 +706,9 @@ export type CaptureInput = {
   tabId: number;
   windowId: number;
   /**
-   * Whether the caller found the tab already the active one of its window. If not, it is brought
-   * forward - unless the window shows it by the time the picture's turn starts (#93).
+   * Whether the caller found the tab already the active one of its window. For a picture that waits
+   * for its window's turn this is read again when the turn starts (#93, #95) and that answer wins;
+   * the listing is used when the tab cannot be asked.
    */
   isActive: boolean;
   /**
@@ -738,15 +756,20 @@ async function capturePicture(input: CaptureInput, deps: CaptureDeps): Promise<C
   // A picture that changes or reads which tab the window shows takes the window's turn; one taken
   // off the tab's own surface, of a tab already in front, changes nothing and waits for nothing.
   const takesWindowTurn = !input.isActive || path.kind === "visible-tab";
-  const take = () => capturePictureInWindow(input, deps, path, captureShowing);
+  const take = () => capturePictureInWindow(input, deps, path, captureShowing, takesWindowTurn);
   return takesWindowTurn ? inWindowTurn(input.windowId, take) : take();
 }
 
+/**
+ * `readTab` is for a picture that takes its window's turn: the tab is read again as the turn starts
+ * (#95). A picture that takes no turn changes nothing and reads nothing again.
+ */
 async function capturePictureInWindow(
   input: CaptureInput,
   deps: CaptureDeps,
   path: CapturePath,
   captureShowing: () => Promise<string>,
+  readTab: boolean,
 ): Promise<CapturedImage> {
   const mimeType = "image/png" as const;
   const activate = deps.activateTab ?? activateWithChrome;
@@ -754,15 +777,29 @@ async function capturePictureInWindow(
   const measure = deps.measure ?? measureWithCanvas;
   const scale = input.scale ?? 1;
 
+  // #95: the tab as it is now, inside the turn - whether it is in front comes from this, not from the
+  // caller's earlier listing. A tab that cannot be read is taken as the caller listed it, and fails
+  // below the way a closed tab does. One found in another window is refused: the caller measured the
+  // frame, and chose the path, for the window it listed the tab in, and a picture fitted or cropped to
+  // that frame would be of another window's viewport. Nothing is moved in either window.
+  const now = readTab
+    ? await (deps.tabOf ?? tabWithChrome)(input.tabId).then(
+        (tab) => tab,
+        () => undefined,
+      )
+    : undefined;
+  if (now !== undefined && now.windowId !== input.windowId) throw new CaptureNotOfTab();
+  const isActive = now === undefined ? input.isActive : now.active;
+
   // #93: what the window shows now, inside the turn - not the caller's earlier listing. Asked only
-  // for a tab the caller would bring forward; one it found in front is never moved here.
-  const front = input.isActive
+  // for a tab that is not in front; one found in front is never moved here.
+  const front = isActive
     ? undefined
     : await (deps.activeTabOf ?? activeTabWithChrome)(input.windowId).then(
         (tabId) => ({ tabId }),
         () => undefined,
       );
-  const bringForward = !input.isActive && front?.tabId !== input.tabId;
+  const bringForward = !isActive && front?.tabId !== input.tabId;
   const restoreTabId = front === undefined ? input.restoreTabId : front.tabId;
 
   if (bringForward) {
