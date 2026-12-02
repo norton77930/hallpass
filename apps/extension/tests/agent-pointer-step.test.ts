@@ -52,9 +52,16 @@ function installChrome(language: string): {
   events: string[];
   /** What a navigation does when it runs; replaced by a test that needs more of it. */
   navigation: { run: () => Promise<void> };
+  /** Parks the next read of the tab leases until `release`; `reached` says a reader is parked on it. */
+  parkNextLeaseRead(): { reached: () => boolean; release: () => void };
+  /** The owner's press on the pill of `tabId`, as the content script's message reaches the worker. */
+  press(message: unknown, tabId: number): Promise<unknown>;
 } {
   const local: Record<string, unknown> = {};
   const session: Record<string, unknown> = {};
+  type ContentListener = (message: unknown, sender: unknown, sendResponse: (reply: unknown) => void) => unknown;
+  const contentListeners: ContentListener[] = [];
+  let parkedLeaseRead: { gate: Promise<void>; reached: boolean } | undefined;
   const sent: SentMessage[] = [];
   const rejectSteps = { on: false };
   const events: string[] = [];
@@ -81,9 +88,23 @@ function installChrome(language: string): {
     },
   });
   (globalThis as { chrome?: unknown }).chrome = {
-    storage: { local: area(local), session: area(session) },
+    storage: {
+      local: area(local),
+      session: {
+        ...area(session),
+        async get(keys: string[]) {
+          const parked = parkedLeaseRead;
+          if (parked && keys.includes("agentTabLeases")) {
+            parkedLeaseRead = undefined;
+            parked.reached = true;
+            await parked.gate;
+          }
+          return area(session).get(keys);
+        },
+      },
+    },
     alarms: { create() {}, clear: async () => true, onAlarm: { addListener() {} } },
-    runtime: { id: "extension-1", onMessage: { addListener() {} } },
+    runtime: { id: "extension-1", onMessage: { addListener: (listener: ContentListener) => void contentListeners.push(listener) } },
     i18n: { getUILanguage: () => language },
     scripting: { async executeScript() {} },
     tabs: {
@@ -132,7 +153,28 @@ function installChrome(language: string): {
       onDetach: { addListener() {} },
     },
   };
-  return { sent, rejectSteps, events, navigation };
+  return {
+    sent,
+    rejectSteps,
+    events,
+    navigation,
+    parkNextLeaseRead() {
+      let release = (): void => undefined;
+      const one = {
+        reached: false,
+        gate: new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      };
+      parkedLeaseRead = one;
+      return { reached: () => one.reached, release };
+    },
+    press(message, tabId) {
+      return new Promise<unknown>((resolve) => {
+        for (const listener of contentListeners) listener(message, { id: "extension-1", tab: { id: tabId } }, resolve);
+      });
+    },
+  };
 }
 
 async function pairedRuntime(
@@ -333,6 +375,32 @@ describe("T983 the caption step's sender", () => {
     port.emit({ callId: "call-nav", sessionId: SESSION, tool: "navigate", args: NAVIGATE });
 
     await vi.waitFor(() => expect(answered(port, "call-nav")).toBe(true));
+    expect(steps(fake)).toHaveLength(1);
+  });
+
+  // #100: the owner's Stop has asked for the leases (its first await) when the call ends normally, so
+  // the hold lands while the call's own lease read, the one before the rest step goes again, is pending.
+  it("does not tell a tab the owner's Stop has just held the step again", async () => {
+    const { port } = await pairedRuntime();
+    let parked: ReturnType<typeof fake.parkNextLeaseRead> | undefined;
+    let pressed: Promise<unknown> | undefined;
+    fake.navigation.run = async () => {
+      parked = fake.parkNextLeaseRead();
+      pressed = fake.press({ type: "ui.agent.pill-hold" }, HELD);
+      throw new Error("fake: the navigation is not run");
+    };
+
+    port.emit({ callId: "call-nav", sessionId: SESSION, tool: "navigate", args: NAVIGATE });
+
+    await vi.waitFor(() => expect(parked?.reached()).toBe(true));
+    // The call has ended and is queued for its lease read behind the press's.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    parked?.release();
+
+    await expect(pressed).resolves.toEqual({ accepted: true });
+    await vi.waitFor(() => expect(answered(port, "call-nav")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fake.events).toEqual(["step:Opening b.test"]);
     expect(steps(fake)).toHaveLength(1);
   });
 });

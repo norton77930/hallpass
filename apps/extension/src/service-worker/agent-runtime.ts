@@ -2047,6 +2047,9 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
     try {
       if (shown.step.mode !== "rest") return;
       if (!(await holdsTab(request.sessionId, shown.tabId))) return;
+      // 045 #100: read after the lease, because the owner's Stop can land in that read; a held
+      // session's pointer was taken off its pages and stays off until the next call's step.
+      if (holds.has(request.sessionId)) return;
       deliverPointerStep(shown.tabId, shown.step, true);
     } catch {
       // As for the first send: never a reason for the call to fail.

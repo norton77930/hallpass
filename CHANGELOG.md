@@ -5,6 +5,10 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.30.2 — 2026-12-02
+
+- **The pointer caption stays off a stopped agent's page (#100).** When a call ended normally in the same moment you pressed Stop, the agent's pointer and its caption could come back on the page while the card said Stopped; they no longer do.
+
 ## 0.30.1 — 2026-12-02
 
 - **No second "Stopped" on the page (#98, #99).** When you stop an outside agent from the corner card, only the card says Stopped (with Resume); the agent's pointer no longer shows a Stopped caption, so nothing stale stays on the page after Resume.
