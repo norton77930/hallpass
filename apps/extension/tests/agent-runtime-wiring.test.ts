@@ -771,6 +771,46 @@ describe("T018 agent runtime wiring", () => {
     }
   });
 
+  /**
+   * #103: `propose_sites` reads the session's earlier plan before it asks; a plan read that never
+   * settles is no plan, so the owner is asked about the proposal instead of the call waiting for
+   * storage for ever.
+   */
+  it("asks the owner about a proposal when the site-plan read never settles (#103)", async () => {
+    (globalThis as { __HALLPASS_BUILD_MODE__?: string }).__HALLPASS_BUILD_MODE__ = "test";
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const port = fakePort();
+      const runtime = composeAgentRuntime({ connectNative: () => port, sessionGrantReadBoundMs: 20 });
+      runtime.start();
+      port.emit(HELLO);
+      port.emit(PAIR_REQUEST);
+      await vi.waitFor(async () => expect((await runtime.pairing.state()).pending).toBeDefined());
+      await runtime.pairing.decide("agent-1", true);
+      await runtime.tabs.adopt("session-h1", 7);
+
+      const area = (globalThis as { chrome: { storage: { session: { get(keys: string[]): Promise<Record<string, unknown>> } } } })
+        .chrome.storage.session;
+      const get = area.get.bind(area);
+      area.get = (keys: string[]) => (keys.includes("agentSessionSitePlans") ? new Promise(() => {}) : get(keys));
+
+      port.emit({
+        callId: "call-s",
+        sessionId: "session-h1",
+        tool: "propose_sites",
+        args: { origins: ["https://agent.test", "https://other.test"], purpose: "Compare two sites" },
+      });
+      await vi.waitFor(() =>
+        expect(runtime.prompts.currentSitePlan()).toMatchObject({ sessionId: "session-h1", origins: ["https://agent.test", "https://other.test"] }),
+      );
+      expect(runtime.prompts.currentSitePlan()?.alreadyApproved).toBeUndefined();
+      expect(warned.mock.calls.map(([line]) => line)).toContain("[hallpass] agent.site-plan.read-failed");
+    } finally {
+      warned.mockRestore();
+      delete (globalThis as { __HALLPASS_BUILD_MODE__?: string }).__HALLPASS_BUILD_MODE__;
+    }
+  });
+
   it("shows none of another agent's grants on the card of a session greeted under the same id after a restart", async () => {
     // What a restarted worker finds: a grant recorded for this session id, under another agent.
     fake.session.agentSessionGrants = {

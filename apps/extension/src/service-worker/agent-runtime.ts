@@ -1118,30 +1118,33 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
     return sessions.get(sessionId)?.kind === "panel" ? "panel" : "outside";
   }
   /**
-   * One session-storage coverage read, bounded (#85): a read that throws, or has not settled within
-   * the bound, covers nothing - the owner is asked - and reports `diagnostic` either way. The timer
-   * goes when the read settles first; a read that settles after the bound finds nobody listening.
+   * One session-storage read, bounded (#85, #103): a read that throws, or has not settled within the
+   * bound, answers `fallback` - for a coverage read, covers nothing, so the owner is asked - and
+   * reports `diagnostic` either way. The timer goes when the read settles first; a read that settles
+   * after the bound finds nobody listening.
    */
-  function boundedCoverageRead(read: () => Promise<boolean>, diagnostic: string): Promise<boolean> {
-    return new Promise<boolean>((resolve) => {
+  function boundedRead<T>(read: () => Promise<T>, fallback: T, diagnostic: string): Promise<T> {
+    return new Promise<T>((resolve) => {
       let done = false;
-      const finish = (covered: boolean, failed: boolean): void => {
+      const finish = (value: T, failed: boolean): void => {
         if (done) return;
         done = true;
         clearTimeout(timer);
         if (failed) reportTestDiagnostic(diagnostic);
-        resolve(covered);
+        resolve(value);
       };
-      const timer = setTimeout(() => finish(false, true), sessionGrantReadBoundMs);
+      const timer = setTimeout(() => finish(fallback, true), sessionGrantReadBoundMs);
       // `read` may throw synchronously as well as reject.
       Promise.resolve()
         .then(read)
         .then(
-          (covered) => finish(covered, false),
-          () => finish(false, true),
+          (value) => finish(value, false),
+          () => finish(fallback, true),
         );
     });
   }
+  const boundedCoverageRead = (read: () => Promise<boolean>, diagnostic: string): Promise<boolean> =>
+    boundedRead(read, false, diagnostic);
   const boundedGrantRead = (read: () => Promise<boolean>): Promise<boolean> =>
     boundedCoverageRead(read, "agent.session-grant.read-failed");
   /**
@@ -1226,7 +1229,8 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
   async function planOf(sessionId: string): Promise<Awaited<ReturnType<typeof sitePlanStore.forSession>>> {
     const agentId = sessions.get(sessionId)?.agentId;
     if (agentId === undefined) return undefined;
-    const plan = await sitePlanStore.forSession(sessionId);
+    // #103: a read that never settles is no plan, as for `sitePlanCovers`; callers keep their own catch.
+    const plan = await boundedRead(() => sitePlanStore.forSession(sessionId), undefined, "agent.site-plan.read-failed");
     return plan?.agentId === agentId ? plan : undefined;
   }
   /** A session's plan is over (it ended, or its agent was unpaired). Never throws: ending goes on. */

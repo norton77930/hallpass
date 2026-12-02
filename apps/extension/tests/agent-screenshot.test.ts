@@ -1038,6 +1038,32 @@ describe("031 a screenshot that does not bring the tab forward", () => {
     expect(seen.activated).toEqual([]);
     expect(seen.visible).toEqual([]);
   });
+
+  /**
+   * #102: a background tab of a minimized window takes the surface path. If the owner moved it to
+   * another window during the wait, the refusal is about the tab not being where it was listed, not a
+   * window to restore - `window-minimized` would send the owner to the wrong window. A minimized
+   * window whose surface failed for another reason keeps its own answer (above).
+   */
+  it("refuses a minimized window's tab found in another window as capture-refused, not window-minimized (#102)", async () => {
+    const seen = recorder();
+    const { runner } = harness({
+      agentActive: false,
+      holdAttachment: callHolds().hold,
+      windowState: async () => "minimized",
+      sendOverAttachment: seen.send(async () => ({ data: SURFACE })),
+      captureDeps: {
+        ...seen.captureDeps,
+        tabOf: async () => ({ windowId: WINDOW + 1, active: true }),
+      },
+    });
+
+    const response = await runner.run(request({ tabId: AGENT_TAB }));
+
+    expect(response).toEqual({ callId: "call-1", outcome: "not-readable", reason: "capture-refused" });
+    expect(seen.activated).toEqual([]);
+    expect(seen.visible).toEqual([]);
+  });
 });
 
 /**

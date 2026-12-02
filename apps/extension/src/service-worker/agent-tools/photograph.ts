@@ -1,5 +1,6 @@
 import { AGENT_015_REASON_OUTCOMES, WINDOW_MINIMIZED_HINT, type AgentNativeResponse } from "@hallpass/contracts";
 import {
+  CaptureNotOfTab,
   CaptureTimeout,
   captureTab,
   decideCapturePath,
@@ -321,6 +322,9 @@ export async function photographTab(
       // The protocol and visible-tab pictures have no second route: under emulation the window's
       // picture is not of the viewport (012), and the visible tab *is* the fallback.
       if (path.kind !== "surface") return failedShot(error);
+      // #102: the tab is no longer in the window it was listed in (found at the turn's start), so the
+      // window being minimized is not the cause and "restore the window" would point at the wrong one.
+      if (error instanceof CaptureNotOfTab) return failedShot(error);
       timedOut = ranOutOfTime(error);
     }
     // D-031-11 as amended: a minimized window's surface failed or did not answer in time. The

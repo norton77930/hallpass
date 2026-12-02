@@ -5,6 +5,11 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.30.4 — 2026-12-02
+
+- **A tab moved out of a minimized window is no longer called minimized (#102).** If you moved the agent's tab to another window while its old window was minimized, the refused screenshot told the agent to restore the window; it now says the capture was refused, which is the real cause.
+- **Proposing sites no longer waits on a stuck plan read (#103).** If reading the session's earlier site plan gets no answer within a few seconds, Hallpass treats it as no earlier plan and asks you about the proposal instead of waiting forever.
+
 ## 0.30.3 — 2026-12-02
 
 - **A screenshot that runs out of time says so (#95).** The answer now carries a short hint (retry, or read the page instead), and it stays "page not responding" even when the fallback picture then fails for another reason. A screenshot also checks the tab again when its turn comes: if you brought another tab to the front meanwhile, the agent's tab is brought forward for the shot and yours is put back; if you moved the tab to another window, the shot is refused and neither window is changed.
