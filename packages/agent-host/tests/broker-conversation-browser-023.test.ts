@@ -135,7 +135,7 @@ const NO_TOOLS_ENTRY: PanelAgentEntry = {
   notes: { "en-US": [], "zh-TW": [] },
   mark: "N",
   obtain: { kind: "fetched", package: "@example/no-tools-test", version: "1.0.0", downloadSize: "1 MB", installTimeoutMs: 60_000 },
-  start: { launchArgs: ["acp"], expectedAccepts: { image: true, context: false } },
+  start: { launchArgs: ["acp"] },
   continueWith: "load",
   lock: { kind: "browser-only-by-build" },
   takesBrowserTools: false,

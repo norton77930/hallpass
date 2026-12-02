@@ -44,7 +44,7 @@ const ENTRY: PanelAgentEntry = {
   notes: { "en-US": [], "zh-TW": [] },
   mark: "F",
   obtain: { kind: "fetched", package: PACKAGE, version: VERSION, downloadSize: "1 MB", installTimeoutMs: 60_000 },
-  start: { launchArgs: ["acp"], expectedAccepts: { image: true, context: false } },
+  start: { launchArgs: ["acp"] },
   continueWith: "load",
   lock: { kind: "browser-only-by-build" },
   takesBrowserTools: true,

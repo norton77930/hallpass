@@ -112,6 +112,34 @@ describe("022 tab-attach: screenshot", () => {
     expect(captureVisibleTab).not.toHaveBeenCalled();
   });
 
+  // #101: the owner pressed it with the tab in front, the capture waited behind another picture in the
+  // window, and the owner switched tabs meanwhile: refused, the window is not moved for the shot.
+  it("refuses a tab that is no longer in front when its capture turn starts, activating nothing (#101)", async () => {
+    installChrome({ tabs: { 7: { id: 7, windowId: 3, active: true, url: "https://example.test/a" } } });
+    const captureVisibleTab = vi.fn(async () => PNG_DATA_URL);
+    const activateTab = vi.fn(async () => undefined);
+    const attach = createTabAttach({
+      captureDeps: {
+        ...captureDeps(),
+        captureVisibleTab,
+        activateTab,
+        tabOf: async () => ({ windowId: 3, active: false }),
+        activeTabOf: async () => 9,
+        isShowing: async () => false,
+      },
+    });
+
+    const result = await attach.capture({ tabId: 7, what: "screenshot" });
+
+    expect(result).toEqual({
+      ok: false,
+      code: "not-active",
+      message: "the tab is no longer the one its window shows",
+    });
+    expect(activateTab).not.toHaveBeenCalled();
+    expect(captureVisibleTab).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["a browser page", "chrome://settings/"],
     ["the Web Store", "https://chromewebstore.google.com/detail/x/abc"],

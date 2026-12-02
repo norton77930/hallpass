@@ -65,7 +65,7 @@ describe("042 panel agent entries", () => {
     expect(usher.continueWith).toBe("load");
     expect(usher.signIn.check).toBe("usher-status");
     // Measured on the installed 0.3.0: initialize answers promptCapabilities image and embeddedContext true.
-    expect(usher.start).toEqual({ expectedAccepts: { image: true, context: true } });
+    expect(usher.start).toEqual({});
     expect(usher.firstOpen).toBe(true);
     expect(usher.retired).toBeUndefined();
     expect((PANEL_AGENT_ENTRIES as readonly PanelAgentEntry[]).filter((entry) => entry.firstOpen === true).map((entry) => entry.id)).toEqual(["claude-code", "usher"]);

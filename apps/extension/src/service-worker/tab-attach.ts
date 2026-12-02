@@ -5,7 +5,7 @@ import {
   CONVERSATION_TAB_URL_MAX_CHARS,
   type TabCaptureResult,
 } from "@hallpass/contracts";
-import { captureTab, type CaptureDeps } from "../chrome-adapters/capture.js";
+import { captureTab, CaptureNotInFront, type CaptureDeps } from "../chrome-adapters/capture.js";
 import { classifyPageSupport } from "../chrome-adapters/tabs.js";
 import { enumerateTabFrames } from "../chrome-adapters/scripting.js";
 import { INDICATOR_MARKER_ATTRIBUTE } from "../content-runtime/indicator-marker.js";
@@ -57,9 +57,23 @@ export function createTabAttach(deps: TabAttachDeps = {}): TabAttach {
 
   async function screenshot(tab: chrome.tabs.Tab): Promise<TabCaptureResult> {
     // `captureVisibleTab` photographs what the window shows; bringing another tab forward would
-    // move the owner's window under them, so only the active tab is offered (R-342).
+    // move the owner's window under them, so only the active tab is offered (R-342). The check is
+    // repeated when the capture's turn starts (`onlyInFront`, #101): the capture may wait behind
+    // another picture in the window while the owner switches tabs, and then it is refused, not
+    // brought forward.
     if (!tab.active || tab.id === undefined) return refuse("not-active", "the tab is not the one its window shows");
-    const image = await captureTab({ tabId: tab.id, windowId: tab.windowId, isActive: true }, deps.captureDeps ?? {});
+    let image: Awaited<ReturnType<typeof captureTab>>;
+    try {
+      image = await captureTab(
+        { tabId: tab.id, windowId: tab.windowId, isActive: true, onlyInFront: true },
+        deps.captureDeps ?? {},
+      );
+    } catch (error) {
+      if (error instanceof CaptureNotInFront) {
+        return refuse("not-active", "the tab is no longer the one its window shows");
+      }
+      throw error;
+    }
     if (image.width === undefined || image.height === undefined) {
       return refuse("failed", "the picture's size could not be read");
     }

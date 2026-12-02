@@ -3,7 +3,6 @@ import { win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   CONVERSATION_AGENTS,
-  type ConversationAccepts,
   type ConversationAgent,
   type ConversationAgentAvailability,
   type ConversationAgentNote,
@@ -85,7 +84,6 @@ export type FetchedDescription = DescriptionCommon & {
   installTimeoutMs: number;
   /** Its `npm ci` command line (R-357). */
   npmCiArgs: readonly string[];
-  expectedAccepts: ConversationAccepts;
   /** Always said beside its state. */
   notes: readonly ConversationAgentNote[];
 };
@@ -143,7 +141,6 @@ function descriptionOf(entry: PanelAgentEntry, hooks: AgentHooks): AgentDescript
         launchArgs: entry.start.launchArgs ?? [],
         installTimeoutMs: entry.obtain.installTimeoutMs,
         npmCiArgs: FETCHED_NPM_CI_ARGS,
-        expectedAccepts: entry.start.expectedAccepts ?? { image: false, context: false },
         notes: hooks.notes ?? [],
       };
   }

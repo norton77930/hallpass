@@ -49,7 +49,7 @@ const RESUMING_ENTRY: PanelAgentEntry = {
   notes: { "en-US": [], "zh-TW": [] },
   mark: "R",
   obtain: { kind: "fetched", package: "@example/resume-test", version: "1.0.0", downloadSize: "1 MB", installTimeoutMs: 60_000 },
-  start: { launchArgs: ["acp"], expectedAccepts: { image: true, context: false } },
+  start: { launchArgs: ["acp"] },
   continueWith: "resume",
   lock: { kind: "browser-only-by-build" },
   takesBrowserTools: true,

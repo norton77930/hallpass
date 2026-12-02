@@ -5,6 +5,12 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.30.5 — 2026-12-03
+
+- **Screenshot of this tab no longer switches your window (#101).** If you change tabs while the side panel's picture is waiting its turn behind the agent's, it is refused (press it again) instead of bringing the tab forward and putting yours back.
+- **A side-panel agent no longer sees local pages' addresses and titles (#92).** In `tabs_context` a local file, a drive path or a browser-internal page is listed as "A local page" with the address `(local page)`; the agent could not use those tabs anyway. Agents outside the panel see tabs as before.
+- **Removed an unused field from side-panel agent descriptions (#96).** What an agent accepts is still decided by its own answer when it starts.
+
 ## 0.30.4 — 2026-12-02
 
 - **A tab moved out of a minimized window is no longer called minimized (#102).** If you moved the agent's tab to another window while its old window was minimized, the refused screenshot told the agent to restore the window; it now says the capture was refused, which is the real cause.

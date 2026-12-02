@@ -2325,8 +2325,8 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
         // report of which steps ran (FR-047) with one sentence about none of them.
         return await withTransitionNotice(request, await recordAfter(request, await running));
       }
-      const finished = await Promise.race([running, handle.interrupted().then(() => interruption)]);
-      if (finished !== interruption) {
+      const raced = await Promise.race([running, handle.interrupted().then(() => interruption)]);
+      if (raced !== interruption) {
         /**
          * 042 FR-610: read after the call, so with the check before it the tab's address is known on
          * both sides of everything the runner did. A call that left its tab off the web (a history
@@ -2334,9 +2334,11 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
          * for a panel session, so an outside session's answer is not held for an await.
          */
         if (panelPagesApply) {
-          const checked = await panelPages.after(request, finished as AgentNativeResponse);
-          if (checked !== finished) return checked;
+          const checked = await panelPages.after(request, raced as AgentNativeResponse);
+          if (checked !== raced) return checked;
         }
+        // #92: a panel agent's tab list names a local or browser page's tab without its address or title.
+        const finished = panelPagesApply ? panelPages.hideLocalTabs(request, raced as AgentNativeResponse) : (raced as AgentNativeResponse);
         // Before the recording frame and the rest: a navigation's new document should show the pointer
         // as soon as the call ends (033 US2). Not awaited past the lease read; it never fails the call.
         if (shown) await replayRestStep(watched, shown);

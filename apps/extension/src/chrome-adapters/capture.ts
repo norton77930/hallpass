@@ -246,6 +246,17 @@ export class CaptureNotOfTab extends Error {
 }
 
 /**
+ * A picture asked for only while its tab was in front (`CaptureInput.onlyInFront`, #101) found the tab
+ * no longer in front as the window's turn started. Thrown before anything is activated or restored.
+ */
+export class CaptureNotInFront extends Error {
+  constructor() {
+    super("the tab is no longer the one its window shows");
+    this.name = "CaptureNotInFront";
+  }
+}
+
+/**
  * A visible-tab or protocol shot that did not answer within `SURFACE_CAPTURE_TIMEOUT_MS` (042 review
  * round 2). Thrown, and told apart from a refusal (#93): the agent-facing callers answer it as the
  * page not responding, never as a page that cannot be read.
@@ -712,6 +723,13 @@ export type CaptureInput = {
    */
   isActive: boolean;
   /**
+   * Refuse the picture (`CaptureNotInFront`) when the tab is found not in front as the window's turn
+   * starts, instead of bringing it forward and putting the window's tab back (#101). For a caller that
+   * must never move the owner's window - the side panel's "Screenshot of this tab"; an agent's picture
+   * leaves it off.
+   */
+  onlyInFront?: boolean;
+  /**
    * The tab the caller saw in front: put back only when the window cannot be asked at turn start
    * (#93); otherwise the window's own answer is.
    */
@@ -790,6 +808,7 @@ async function capturePictureInWindow(
     : undefined;
   if (now !== undefined && now.windowId !== input.windowId) throw new CaptureNotOfTab();
   const isActive = now === undefined ? input.isActive : now.active;
+  if (input.onlyInFront && !isActive) throw new CaptureNotInFront();
 
   // #93: what the window shows now, inside the turn - not the caller's earlier listing. Asked only
   // for a tab that is not in front; one found in front is never moved here.

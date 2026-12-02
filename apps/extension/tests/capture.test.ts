@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  CaptureNotInFront,
   CaptureNotOfTab,
   CaptureTimeout,
   captureTab,
@@ -1023,6 +1024,31 @@ describe("a visible-tab picture is only ever of the named tab", () => {
     expect(atob(image.data)).toBe("tab-8");
     expect(steps).toEqual(["activate 8", "shoot 8", "activate 3"]);
     expect(window.showing).toBe(3);
+  });
+
+  /**
+   * #101: a caller that must not move the window (the owner's "Screenshot of this tab") asks for the
+   * tab only when it is still in front as its turn starts; one found elsewhere is refused before
+   * anything is activated, and the window's next picture still runs.
+   */
+  it("refuses, with no step, a tab found not in front as the turn starts when only in front was asked (#101)", async () => {
+    const { steps, window, deps } = windowOf(3);
+
+    await expect(
+      captureTab(
+        { tabId: 8, windowId: 9, isActive: true, onlyInFront: true, frame: FRAME },
+        { ...deps, activeTabOf: async () => window.showing },
+      ),
+    ).rejects.toBeInstanceOf(CaptureNotInFront);
+    expect(steps).toEqual([]);
+    expect(window.showing).toBe(3);
+
+    const next = await captureTab(
+      { tabId: 3, windowId: 9, isActive: true, onlyInFront: true, frame: FRAME },
+      { ...deps, activeTabOf: async () => window.showing },
+    );
+    expect(atob(next.data)).toBe("tab-3");
+    expect(steps).toEqual(["shoot 3"]);
   });
 
   /**

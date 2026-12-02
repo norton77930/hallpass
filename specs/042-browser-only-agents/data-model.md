@@ -9,7 +9,7 @@
 | `notes` | `{ "en-US": string[]; "zh-TW": string[] }` | same length in both locales |
 | `mark` | one character | unique across entries |
 | `obtain` | `adapter` \| `installed` \| `fetched` | with `package`, `version` (exact) for adapter/fetched; `downloadSize` text; `installTimeoutMs` |
-| `start` | `{ cliFile?, launchArgs?, expectedAccepts? }` | as in 021 descriptions |
+| `start` | `{ cliFile?, launchArgs? }` | as in 021 descriptions |
 | `continueWith` | `load` \| `resume` | Usher `load` |
 | `lock` | `claude-tool-list` \| `hermes-managed` \| `browser-only-by-build` | with `minVersion` for `claude-tool-list` (R-557) |
 | `takesBrowserTools` | `true` | every offered entry; retired entries keep their old value |

@@ -3,6 +3,7 @@ import { LOCAL_PAGE_HINT } from "@hallpass/contracts";
 import { composeAgentRuntime } from "../src/service-worker/agent-runtime.js";
 import type { AgentPortLike } from "../src/service-worker/agent-bridge.js";
 import { PANEL_CONSENT_KEY } from "../src/service-worker/panel-consent.js";
+import { LOCAL_PAGE_TITLE, LOCAL_PAGE_URL } from "../src/service-worker/panel-page-guard.js";
 
 /**
  * 042 FR-610, R-569 - a side-panel agent cannot reach, capture, read or act on a local-file or
@@ -498,6 +499,34 @@ describe("042 FR-610: a side-panel agent cannot reach, capture, read or act on a
       }
     });
 
+    // #92 (owner decision 2026-12-03): the agent cannot use such a tab, and its path or title may name
+    // what the owner did not mean to share, so the listing names the tab and nothing of it.
+    it("lists a local, drive-path or browser-internal tab without its address and title (#92)", async () => {
+      const { port, runtime } = await composed();
+      await panelSession(port, runtime);
+      fake.tabs.push(
+        { id: 11, url: "C:\Users\owner\private-notes.txt", title: "private-notes", groupId: -1, active: false, windowId: 900 },
+        { id: 12, url: "chrome://settings/passwords", title: "Passwords", groupId: -1, active: false, windowId: 900 },
+      );
+
+      port.emit(call(PANEL_SESSION, "c-list", "tabs_context", {}));
+
+      const listed = (await answered(port, "c-list")).result as Array<{ tabId: number; url: string; title: string; active: boolean }>;
+      expect(listed.find((tab) => tab.tabId === WEB_TAB)).toMatchObject({ url: "https://agent.test/one", title: "Agent one", active: true });
+      for (const tabId of [FILE_TAB, 11, 12]) {
+        expect(listed.find((tab) => tab.tabId === tabId), `tab ${tabId}`).toMatchObject({
+          url: LOCAL_PAGE_URL,
+          title: LOCAL_PAGE_TITLE,
+          active: false,
+          windowId: 900,
+        });
+      }
+      const text = JSON.stringify(listed);
+      for (const secret of ["canary", "hallpass-canary", "private-notes", "Passwords", "chrome://", "file:"]) {
+        expect(text, secret).not.toContain(secret);
+      }
+    });
+
     it("withholds a screenshot whose tab went to a local file while the picture was taken", async () => {
       const { port, runtime } = await composed();
       await panelSession(port, runtime);
@@ -589,6 +618,24 @@ describe("042 FR-610: a side-panel agent cannot reach, capture, read or act on a
   });
 
   describe("an outside (paired MCP) session keeps today's behaviour (c)", () => {
+    it("lists a local-file, drive-path or browser-internal tab with its real address and title (#92)", async () => {
+      const { port, runtime } = await composed();
+      await externalSession(port, runtime);
+      fake.tabs.push(
+        { id: 11, url: "C:\Users\owner\private-notes.txt", title: "private-notes", groupId: -1, active: false, windowId: 900 },
+        { id: 12, url: "chrome://settings/passwords", title: "Passwords", groupId: -1, active: false, windowId: 900 },
+      );
+
+      port.emit(call(EXTERNAL_SESSION, "c-list", "tabs_context", {}));
+
+      const listed = (await answered(port, "c-list")).result as Array<{ tabId: number; url: string; title: string }>;
+      const row = (tabId: number) => listed.find((tab) => tab.tabId === tabId);
+      expect(row(WEB_TAB)).toMatchObject({ url: "https://agent.test/one", title: "Agent one" });
+      expect(row(FILE_TAB)).toMatchObject({ url: CANARY, title: "canary.txt" });
+      expect(row(11)).toMatchObject({ url: "C:\Users\owner\private-notes.txt", title: "private-notes" });
+      expect(row(12)).toMatchObject({ url: "chrome://settings/passwords", title: "Passwords" });
+    });
+
     it("is sent to a local file when it asks: Chrome's tab update is called with the file url", async () => {
       const { port, runtime } = await composed();
       await externalSession(port, runtime);

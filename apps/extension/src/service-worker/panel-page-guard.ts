@@ -82,6 +82,16 @@ export function isPanelDestination(url: string): boolean {
   return isPanelReachableUrl(url) || HOST_PORT_ADDRESS.test(url);
 }
 
+/**
+ * #92 (owner decision 2026-12-03): what a panel agent's `tabs_context` row says of a tab the rule
+ * above keeps it off. The agent cannot use such a tab, and its path or title may carry a name the
+ * owner did not mean to share, so the row keeps the tab's id and browser facts and loses the rest.
+ * `agentTabViewSchema` takes any string for both, so the contract needs no change; the address is
+ * not a url on purpose, so nothing reads it as one.
+ */
+export const LOCAL_PAGE_URL = "(local page)";
+export const LOCAL_PAGE_TITLE = "A local page";
+
 /** The tools that send a tab somewhere by url; their destination is checked before Chrome is asked. */
 const DESTINATION_TOOLS = new Set<AgentToolName>(["navigate", "tabs_create"]);
 
@@ -109,6 +119,12 @@ export type PanelPageGuard = {
   before(request: AgentNativeRequest): Promise<AgentNativeResponse | undefined>;
   /** The answer, or the refusal that replaces it when the call left its tab off the web. */
   after(request: AgentNativeRequest, response: AgentNativeResponse): Promise<AgentNativeResponse>;
+  /**
+   * `tabs_context`'s answer with each tab this guard keeps the agent off listed without its address
+   * and title (#92); any other answer, and a list with no such tab, is returned as it came. Call only
+   * when `applies`. Synchronous: the rule needs only the address already in the row.
+   */
+  hideLocalTabs(request: AgentNativeRequest, response: AgentNativeResponse): AgentNativeResponse;
   /** One recording frame, taken only while the tab is a web page; `refused` otherwise. */
   capture<T>(tabId: number, take: () => Promise<T>, refused: T): Promise<T>;
 };
@@ -198,6 +214,14 @@ export function createPanelPageGuard(deps: PanelPageGuardDeps): PanelPageGuard {
       // Chrome showed in its place is not the tab the call named. The photograph's own answer for it.
       if (page === "gone" && takesPicture(request)) return { callId: request.callId, outcome: "stale", reason: "tab-gone" };
       return response;
+    },
+
+    hideLocalTabs(request, response) {
+      if (request.tool !== "tabs_context" || response.outcome !== "ok" || !Array.isArray(response.result)) return response;
+      const rows = response.result as Array<{ url?: unknown }>;
+      const local = (row: { url?: unknown }) => typeof row.url === "string" && !isPanelReachableUrl(row.url);
+      if (!rows.some(local)) return response;
+      return { ...response, result: rows.map((row) => (local(row) ? { ...row, url: LOCAL_PAGE_URL, title: LOCAL_PAGE_TITLE } : row)) };
     },
 
     async capture(tabId, take, refused) {

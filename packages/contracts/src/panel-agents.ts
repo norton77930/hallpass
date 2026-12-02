@@ -60,7 +60,6 @@ export const panelAgentEntrySchema = z.strictObject({
   start: z.strictObject({
     cliFile: z.string().min(1).max(120).optional(),
     launchArgs: z.array(z.string().min(1).max(120)).max(16).optional(),
-    expectedAccepts: z.strictObject({ image: z.boolean(), context: z.boolean() }).optional(),
   }),
   /** How a stopped conversation continues: `session/load` (replay) or `session/resume`. */
   continueWith: z.enum(["load", "resume"]),
@@ -151,7 +150,7 @@ export const PANEL_AGENT_ENTRIES = defineEntries([
     },
     // Its bin `usher`, with no arguments, serves ACP on stdio. Since 0.2.0 it takes pictures and attached
     // pages in a prompt (measured on 0.3.0: initialize says image and embeddedContext).
-    start: { expectedAccepts: { image: true, context: true } },
+    start: {},
     continueWith: "load",
     lock: { kind: "browser-only-by-build" },
     takesBrowserTools: true,
@@ -206,7 +205,7 @@ export const PANEL_AGENT_ENTRIES = defineEntries([
     },
     mark: "H",
     obtain: { kind: "installed" },
-    start: { cliFile: "hermes", launchArgs: ["acp"], expectedAccepts: { image: true, context: false } },
+    start: { cliFile: "hermes", launchArgs: ["acp"] },
     continueWith: "load",
     lock: { kind: "hermes-managed" },
     takesBrowserTools: true,
@@ -237,7 +236,7 @@ export const PANEL_AGENT_ENTRIES = defineEntries([
       downloadSize: "730 MB",
       installTimeoutMs: 30 * 60 * 1000,
     },
-    start: { launchArgs: ["--profile", "acp"], expectedAccepts: { image: true, context: false } },
+    start: { launchArgs: ["--profile", "acp"] },
     continueWith: "resume",
     lock: { kind: "none" },
     // 023 R-365: it takes no MCP servers.
