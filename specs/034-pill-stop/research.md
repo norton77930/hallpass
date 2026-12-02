@@ -128,6 +128,7 @@ Decisions R-512..R-523 for [spec.md](spec.md). Facts were read at private main a
   words in `rest` mode (rest captions do not fade, 033 FR-501). On Resume nothing is sent; the next call's
   caption replaces it.
 - **Rationale**: reuses the 033 message unchanged; the arrow moves out of the way and the words stay.
+- Superseded 2026-12-02 by spec 045 change log (#98, #99): no Stopped caption; the card says it.
 
 ## R-520 - Side-panel conversations (FR-519, D-034-6)
 

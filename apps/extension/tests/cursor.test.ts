@@ -197,6 +197,20 @@ describe("T126 the phantom cursor", () => {
     expect(cursor(), "the tab left the session, so the mark goes with it").toBeNull();
   });
 
+  // 045 change log (#98, #99): a held session's pointer is hidden, not captioned. A rest step with empty
+  // words keeps the caption it has, so only the hide clears a caption a running step left.
+  it("leaves no caption after the hide, and a later empty rest step does not bring one back", () => {
+    step("Waiting 15 seconds", "rest");
+    expect(shownWords(), "a running step's caption is on the page").toBe("Waiting 15 seconds");
+
+    applyCursor({ type: "cursor", hide: true }, top());
+    expect(cursor()).toBeNull();
+    expect(caption()).toBeNull();
+
+    step("", "rest");
+    expect(shownWords(), "nothing to say, so nothing is drawn").toBeNull();
+  });
+
   it("cannot be pointed at", () => {
     applyCursor({ type: "cursor", x: 140, y: 50 }, top());
 

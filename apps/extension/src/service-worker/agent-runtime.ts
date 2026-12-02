@@ -76,7 +76,6 @@ import {
 } from "./agent-tools/indicator.js";
 import { createHoldStore, type SessionHold } from "./hold-store.js";
 import { createPillEdgeStore, isPillEdge, type PillEdge } from "./pill-edge-store.js";
-import { lookup } from "../locales/catalog.js";
 import { createAgentEffects } from "./agent-tools/effects.js";
 import { createAgentPageBindings } from "./agent-tools/page-binding.js";
 import { createStatedPlans } from "./agent-tools/plans.js";
@@ -2026,6 +2025,15 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
   }
 
   /**
+   * The pointer and its caption leave the tab's top frame (the page's own `cursor` hide). Fire-and-forget
+   * and swallowed: a page with no content script has no pointer to take away.
+   */
+  function hidePointer(tabId: number): void {
+    const hide: { type: "cursor"; hide: true } = { type: "cursor", hide: true };
+    void Promise.resolve(chrome.tabs?.sendMessage?.(tabId, hide, { frameId: 0 })).catch(() => undefined);
+  }
+
+  /**
    * A `rest` step is sent again after its call (033 live run 2026-11-13).
    *
    * The step goes out before the runner acts, so a `navigate` that replaces the document sends it to
@@ -2923,11 +2931,12 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
      */
     try {
       await indicator.raiseSession(sessionId);
-      // R-519: the pointer's caption says so too, at rest (a rest caption does not fade). Resume sends
-      // nothing; the next call's caption replaces it.
-      const stopped: PointerStepMessage = { type: "pointer-step", words: lookup("agent.pointer.stopped", ownerLocale()), mode: "rest" };
+      // 045 change log (#98, #99), superseding 034 R-519: the card says Stopped once and the pointer
+      // says nothing. It is taken off each held page with the existing `cursor` hide, which also forgets
+      // any words a running step left (an empty-words rest step would keep them), so nothing is left
+      // to linger after Resume. Resume sends nothing; the next call's step draws the pointer again.
       for (const held of await tabs.leases()) {
-        if (held.sessionId === sessionId) deliverPointerStep(held.tabId, stopped, false);
+        if (held.sessionId === sessionId) hidePointer(held.tabId);
       }
     } catch {
       reportTestDiagnostic("agent.pill.raise-failed");

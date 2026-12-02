@@ -338,3 +338,6 @@ data formats.
 - 2026-12-02: Q1-Q3 answered as recommended (owner 「照建議」); FR-648, FR-652, FR-655 filled.
 - 2026-12-02 (plan): D-045-3 and FR-661 amended: no manifest description exists, so the tooltip and the
   shortcut description are what stays translated (R-604).
+- 2026-12-02 (#98, #99): while an outside agent is held the state is said once, on the card (Stopped + Resume);
+  the pointer shows no Stopped caption and is taken off the held pages, so nothing lingers after Resume. Supersedes
+  034 R-519 (the `agent.pointer.stopped` words are removed).

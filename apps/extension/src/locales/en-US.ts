@@ -197,8 +197,6 @@ export const messages = {
   "agent.pointer.readConsole": "Reading console",
   "agent.pointer.readNetwork": "Reading network activity",
   "agent.pointer.wait": "Waiting {n} seconds",
-  // 034 FR-523: the caption the pointer rests on when the owner presses Stop on the page (R-519).
-  "agent.pointer.stopped": "Stopped",
   "agent.pairingTitle": "An agent wants to connect to this browser",
   "agent.pairingOrigin": "Connected through {origin}",
   "agent.pairingWaiting": "{count} connections waiting",

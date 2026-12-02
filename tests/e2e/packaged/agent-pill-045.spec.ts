@@ -210,7 +210,7 @@ test.describe("045 page indicator", () => {
 
   /* ------------------------------------------------------------------ T1292: the live checks */
 
-  test("live: live-stop-outside - Stop on an outside agent's slow call", async ({ extensionContext, extensionId, extensionWorker }) => {
+  test("live: live-stop-outside - Stop on an outside agent's slow call", async ({ extensionContext, extensionId, extensionWorker }, testInfo) => {
     test.skip(locale !== "en-US", "the live checks run with the en-US browser");
     test.setTimeout(240_000);
     const journey = await openJourney({ extensionContext, extensionId, extensionWorker });
@@ -227,10 +227,26 @@ test.describe("045 page indicator", () => {
       const card = await readCard(page);
       expect(card?.text).toBe(words.held);
       expect(card?.buttons).toContain(words.resume);
+      // #98, #99 (gate live-held-once): held, the word is said once - on the card - and the pointer has no caption.
+      await sleep(500);
+      const held = await readSaid(page);
+      expect(held.captions, "held: no pointer caption on the page (#99)").toBe(0);
+      expect(held.heldWordCount, `held: "${words.held}" exactly once, page + card (#99): ${JSON.stringify(held)}`).toBe(1);
+      await shoot(page, testInfo, "fix9899-held");
       const answered = await slow;
       const answeredMs = Date.now() - pressedAt;
       const next = await client.callTool("tabs_context");
       expectHeldRefusal(next, "the next call", client);
+      // #98 (gate live-resume-clean): after Resume, before the agent's next successful call, nothing says Stopped.
+      await ownerPress(journey.context, page, { kind: "resume" });
+      await expect
+        .poll(async () => (await readCard(page))?.mode, { timeout: 4_000, message: "the card never left the held state" })
+        .not.toBe("held");
+      await sleep(500);
+      const resumed = await readSaid(page);
+      expect(resumed.captions, "resumed: no pointer caption on the page (#98)").toBe(0);
+      expect(resumed.heldWordCount, `resumed: "${words.held}" nowhere, page + card (#98): ${JSON.stringify(resumed)}`).toBe(0);
+      await shoot(page, testInfo, "fix9899-resumed");
       // eslint-disable-next-line no-console -- the measurement line of the gate.
       console.log(
         `[045] live-stop-outside: call in flight ${pressedAt - startedAt} ms; press -> Stopped card with Resume ${heldMs} ms (limit 2000); ` +
@@ -663,6 +679,22 @@ async function readCard(page: Page): Promise<Card | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * What the page says right now: the pointer's captions (`[data-hallpass-words]` in the top document) and how
+ * often the held word appears in the page's visible text plus the card's shadow-root text (the card is not
+ * part of `body.innerText`, so both are read).
+ */
+async function readSaid(page: Page): Promise<{ captions: number; heldWordCount: number }> {
+  return page.evaluate(
+    ({ pill, held }) => {
+      const cardText = document.querySelector(`[${pill}]`)?.shadowRoot?.querySelector(".card")?.textContent ?? "";
+      const text = `${document.body.innerText}\n${cardText}`;
+      return { captions: document.querySelectorAll("[data-hallpass-words]").length, heldWordCount: text.split(held).length - 1 };
+    },
+    { pill: PILL, held: words.held },
+  );
 }
 
 async function waitForCard(page: Page, mode: Card["mode"], timeoutMs = 20_000): Promise<void> {

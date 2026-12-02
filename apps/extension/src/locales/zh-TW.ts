@@ -198,8 +198,6 @@ export const messages: Record<MessageKey, string> = {
   "agent.pointer.readConsole": "讀取主控台",
   "agent.pointer.readNetwork": "讀取網路活動",
   "agent.pointer.wait": "等待 {n} 秒",
-  // 034 FR-523：主人在頁面按下「停止」時，游標停住處旁的說明（R-519）。
-  "agent.pointer.stopped": "已停止",
   "agent.pairingTitle": "有 agent 想連上這個瀏覽器",
   "agent.pairingOrigin": "透過 {origin} 連線",
   "agent.pairingWaiting": "{count} 個連線正在等待",

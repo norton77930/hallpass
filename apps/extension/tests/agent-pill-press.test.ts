@@ -455,7 +455,12 @@ describe("T1008 a press on the pill", () => {
       expect((await runtime.siteModes.list()).filter((entry) => entry.site === SITE && entry.mode !== "ask")).toEqual([]);
     });
 
-    it("draws the held pill on every tab the session holds, and the stopped pointer once on each", async () => {
+    /**
+     * 045 change log (#98, #99), superseding 034 R-519: the card says Stopped once; the pointer shows no
+     * caption at all. The pointer is taken off each held page (the existing `cursor` hide, which also
+     * forgets any words a running step left), so nothing is left to linger after Resume.
+     */
+    it("draws the held pill on every tab the session holds, and takes the pointer off each, with no Stopped caption", async () => {
       const { fake } = await outsideSession();
       await vi.waitFor(() => expect(messagesTo(fake, "indicator")).toHaveLength(2));
       const before = fake.pageMessages.length;
@@ -475,10 +480,27 @@ describe("T1008 a press on the pill", () => {
       };
       for (const tabId of [TAB, SECOND_TAB]) {
         expect(after).toContainEqual({ tabId, message: expect.objectContaining(held) });
-        expect(after.filter((sent) => sent.tabId === tabId && (sent.message as { type?: string }).type === "pointer-step")).toEqual([
-          { tabId, message: { type: "pointer-step", words: lookup("agent.pointer.stopped", "en-US"), mode: "rest" } },
+        expect(after.filter((sent) => sent.tabId === tabId && (sent.message as { type?: string }).type === "pointer-step")).toEqual([]);
+        expect(after.filter((sent) => sent.tabId === tabId && (sent.message as { type?: string }).type === "cursor")).toEqual([
+          { tabId, message: { type: "cursor", hide: true } },
         ]);
       }
+    });
+
+    it("sends nothing on Resume that brings a pointer caption back", async () => {
+      const { fake } = await outsideSession();
+      await expect(fake.press(HOLD, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await vi.waitFor(() => expect(Object.keys(storedHolds(fake))).toEqual([SESSION]));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const before = fake.pageMessages.length;
+
+      await expect(fake.press(RESUME, FROM_TAB).reply).resolves.toEqual({ accepted: true });
+      await vi.waitFor(() => expect(storedHolds(fake)).toEqual({}));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      const sinceResume = fake.pageMessages.slice(before).map((sent) => (sent.message as { type?: string }).type);
+      expect(sinceResume.filter((type) => type !== "indicator")).toEqual([]);
+      expect(messagesTo(fake, "pointer-step")).toEqual([]);
     });
 
     /**

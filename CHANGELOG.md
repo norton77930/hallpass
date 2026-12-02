@@ -5,6 +5,10 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.30.1 — 2026-12-02
+
+- **No second "Stopped" on the page (#98, #99).** When you stop an outside agent from the corner card, only the card says Stopped (with Resume); the agent's pointer no longer shows a Stopped caption, so nothing stale stays on the page after Resume.
+
 ## 0.30.0 — 2026-12-02
 
 - **A corner card on the page instead of the pill (spec 045).** In a tab an agent holds, a small
