@@ -141,7 +141,8 @@ describe("046 T1311 preparePanelUpload", () => {
     });
 
     it("counts the files when not even one name fits", async () => {
-      const wide = "\u{1F600}".repeat(118);
+      // ASCII, not wide characters: a name must also fit Linux's 255-byte file name limit (CI runs there).
+      const wide = "w".repeat(236);
       await rm(store, { recursive: true, force: true });
       await attach(`${wide}.t`);
       await attach(`${wide}.u`);

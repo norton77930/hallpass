@@ -5,6 +5,10 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.31.1 — 2026-12-03
+
+- **No change to the extension or the host.** A test added in 0.31.0 used a file name longer than Linux allows, which stopped the Linux check of the public build; it now uses a shorter name.
+
 ## 0.31.0 — 2026-12-03
 
 - **A side-panel agent uploads only what you attached in that conversation (#91).** `file_upload` there takes the names of the files, pictures and tab screenshots you attached to the conversation, and never reads your upload directories; any other name or a path is refused and the agent is told what is attached. Agents outside the panel keep the upload directories and the questions as before.

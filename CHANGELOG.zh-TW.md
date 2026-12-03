@@ -3,6 +3,10 @@
 每一版 Hallpass 改了什麼,新的在上面。英文完整版見 [CHANGELOG.md](CHANGELOG.md);安裝包在 [releases](https://github.com/norton77930/hallpass/releases)。
 升級方式每一版都一樣(除非該節另有說明):重新安裝主機(zip 裡的 `install.ps1`,或從原始碼 `npm run agent-host:install`),再到 `chrome://extensions` 重新載入擴充功能。
 
+## 0.31.1 — 2026-12-03
+
+- **擴充功能和主機都沒有改變**:0.31.0 新增的一個測試用了 Linux 不允許的過長檔名，讓公開版本在 Linux 上的檢查中斷;現在改用較短的檔名。
+
 ## 0.31.0 — 2026-12-03
 
 - **側邊欄 agent 只能上傳你在該對話裡附上的東西(#91)**:那裡的 `file_upload` 只接受你附在這個對話的檔案、圖片和分頁截圖的名稱，完全不會讀你的上傳資料夾;其他名稱或路徑一律拒絕，並告訴 agent 目前附了哪些。側邊欄以外的 agent 照舊使用上傳資料夾和原本的詢問。
