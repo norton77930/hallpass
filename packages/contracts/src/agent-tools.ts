@@ -2597,7 +2597,11 @@ export const AGENT_TOOL_DESCRIPTORS: readonly AgentToolDescriptor[] = [
       " " +
       // 013 FR-176: the one thing an agent cannot discover by trying is that a picture it already
       // has needs no path at all - it would otherwise write the screenshot to disk to upload it.
-      "For a screenshot this session took, use `upload_image` with its `imageId` instead: there is no path.",
+      "For a screenshot this session took, use `upload_image` with its `imageId` instead: there is no path. " +
+      // 046 FR-670: a panel agent's `paths` are attachment names, not places on a disk.
+      "In a Hallpass side panel conversation, `paths` are the names of files the owner attached in that " +
+      'conversation, exactly as given in "Attached file: ..." or "Attached picture: ...". The upload ' +
+      "directories are not used there.",
     inputShape: agentFileUploadShape,
   },
   {

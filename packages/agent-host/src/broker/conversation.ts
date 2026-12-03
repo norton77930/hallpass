@@ -31,9 +31,12 @@ import {
   type QuestionReply,
 } from "@hallpass/contracts";
 import { isProcessAlive } from "../bridge-link.js";
+import { mimeTypeOf, sizeWords, uploadMaxBytes } from "../file-kinds.js";
+import { uploadStorePath } from "../upload-store.js";
 import { agentHooks, classifyStartFailure, describeAgent, isRetired, type AdapterLaunchSpec, type StartFailureVersions } from "./agents.js";
 import { ATTACHMENT_IDLE_MS, AttachmentStore, type AttachPiece, type ReadyAttachment } from "./attachments.js";
-import { resourceChip, splitReplayedOwnerText } from "./replayed-attachments.js";
+import { ReplayedPictures, resourceChip, splitReplayedOwnerText } from "./replayed-attachments.js";
+import { removeUploadStore } from "./upload-store-sweep.js";
 import { PANEL_SERVER_NAME, type ConversationBrowserAccess, type PanelServerName } from "./browser-token.js";
 import type { ConversationIndex, FolderList } from "./conversation-index.js";
 import { ConversationEventLog, type ConversationPage } from "./event-log.js";
@@ -290,15 +293,21 @@ const STOP_NOTICE_CODES: Readonly<Partial<Record<string, string>>> = {
  * only party that can read an attachment, and no offered agent can read a file, so the prompt carries
  * the text itself and never a local path. The tab is one text resource (its title, a blank line, its
  * text) for an agent that takes page context; for one that does not (`tabAsText`) it is one text block,
- * a header naming it as an attached tab with its title and address, a blank line, its text. Each file
- * is one text block: a header naming it, a blank line, its content (`take` refused anything that is not
- * text, so `text` is there).
+ * a header naming it as an attached tab with its title and address, a blank line, its text. Each text
+ * file is one text block: a header naming it, a blank line, its content.
+ *
+ * 046 R-611 (FR-675, supersedes R-568's refusal): a file `take` found is not text (or is longer than the
+ * bound) is one line naming it with its type and size and saying it can be uploaded but not read - none
+ * of its content. 046 R-612 (FR-676): each picture's image block is preceded by a line naming it, the
+ * upload-store name the agent can give `file_upload`.
  */
 export function promptBlocks(text: string, attachments: readonly ReadyAttachment[], tabAsText = false): acp.ContentBlock[] {
   const blocks: acp.ContentBlock[] = [];
   if (text.length > 0 || attachments.length === 0) blocks.push({ type: "text", text });
   for (const attachment of attachments) {
-    if (attachment.kind === "image") blocks.push({ type: "image", data: attachment.data, mimeType: attachment.mimeType });
+    if (attachment.kind !== "image") continue;
+    blocks.push({ type: "text", text: `Attached picture: ${attachment.name}` });
+    blocks.push({ type: "image", data: attachment.data, mimeType: attachment.mimeType });
   }
   for (const attachment of attachments) {
     if (attachment.kind !== "tab") continue;
@@ -312,9 +321,22 @@ export function promptBlocks(text: string, attachments: readonly ReadyAttachment
     );
   }
   for (const attachment of attachments) {
-    if (attachment.kind === "file") blocks.push({ type: "text", text: `Attached file: ${attachment.name}\n\n${attachment.text}` });
+    if (attachment.kind !== "file") continue;
+    blocks.push({ type: "text", text: attachment.text === undefined ? unreadableFileLine(attachment) : `Attached file: ${attachment.name}\n\n${attachment.text}` });
   }
   return blocks;
+}
+
+/**
+ * 046 R-611: the one line of a file without text. One over the bytes a single `file_upload` call can
+ * carry (046 review N1) says so instead of offering an upload that would be refused.
+ */
+function unreadableFileLine(file: { name: string; size: number }): string {
+  const head = `Attached file: ${file.name} (${mimeTypeOf(file.name)}, ${sizeWords(file.size)}) - not readable here`;
+  const bound = uploadMaxBytes();
+  return file.size > bound
+    ? `${head}, and over the ${sizeWords(bound)} file_upload can put into a page in one call, so it cannot be uploaded either.`
+    : `${head}; it can be put into a page's file input with file_upload by this name.`;
 }
 
 /**
@@ -542,6 +564,8 @@ export class Conversation {
   private launchEnv: Readonly<Record<string, string>> = {};
   /** `session/load` replay: shown when this broker has no log of it yet, dropped when it has. */
   private replay: "off" | "show" | "drop" = "off";
+  /** 046 R-612: replayed `Attached picture:` lines still waiting for the image block each names. */
+  private readonly replayedPictures = new ReplayedPictures();
   /**
    * SC-137: this broker has shown some of the conversation itself (text or a tool). Its own state,
    * mode and notice entries do not count: a new broker's resume has logged `starting` by then.
@@ -1495,6 +1519,8 @@ export class Conversation {
   private onUpdate(params: acp.SessionNotification): void {
     if (this.sessionId !== undefined && params.sessionId !== this.sessionId) return;
     const update = params.update;
+    // 046 R-612: a picture line waits only for the image of the same replayed owner message.
+    if (update.sessionUpdate !== "user_message_chunk") this.replayedPictures.reset();
     switch (update.sessionUpdate) {
       case "agent_message_chunk":
       case "user_message_chunk": {
@@ -1502,7 +1528,9 @@ export class Conversation {
         // Outside a replay the owner's words are the broker's own echo (`send`), not the agent's.
         if (update.sessionUpdate === "user_message_chunk" && this.replay !== "show") return;
         if (update.sessionUpdate === "user_message_chunk" && update.content.type === "image") {
-          // 022 R-343: a picture of the owner's earlier message, shown as a chip without a thumbnail.
+          // 022 R-343: a picture of the owner's earlier message, shown as a chip without a thumbnail -
+          // 046 R-612: unless its `Attached picture:` line already showed it, by name.
+          if (this.replayedPictures.takeImage()) return;
           this.enqueue({ type: "text", role: "owner", text: "", attachments: [REPLAYED_IMAGE] });
           return;
         }
@@ -1519,6 +1547,7 @@ export class Conversation {
           // Issue #96 item 5: an attached page or file that came back as text is a chip, not its text.
           const split = splitReplayedOwnerText(update.content.text);
           if (split !== undefined) {
+            this.replayedPictures.noteChips(split.attachments);
             this.enqueue({ type: "text", role: "owner", text: split.text, attachments: split.attachments });
             return;
           }
@@ -2051,6 +2080,8 @@ export type ConversationPoolOptions = {
   log?: (code: string, detail?: string) => void;
   /** 025 R-401: each agent's last offer and the owner's last choice (`agent-models.json`); in memory by default. */
   models?: ModelStore;
+  /** 046 R-608: removes a conversation's upload store with the conversation (`removeUploadStore`); a seam for tests. */
+  removeUploadStore?: (conversationId: string) => Promise<void>;
 };
 
 /**
@@ -2270,7 +2301,8 @@ export class ConversationPool {
       const can = conversation.canSend();
       if (!can.ok) return refuse(can);
       if (store === undefined) return refuse(unknownAttachment());
-      // 042 R-568: an agent that takes no page context gets the tab as text, a file its text - not a refusal, not a path.
+      // 042 R-568: an agent that takes no page context gets the tab as text, a file its text - not a refusal, not a path;
+      // 046 R-611: a file that is not text is named instead (also no refusal), and every file and picture is kept for upload (R-607).
       const taken = await store.take(attachmentIds);
       if (!taken.ok) return taken;
       ready = taken.value;
@@ -2302,6 +2334,8 @@ export class ConversationPool {
     if (store === undefined) {
       store = new AttachmentStore({
         folder: this.folderOf(entry),
+        // 046 R-607: what a send hands on is also kept where the conversation's own MCP server uploads from.
+        uploadStore: uploadStorePath(this.options.dataDir, conversationId),
         clock: this.clock,
         ...(this.options.log === undefined ? {} : { log: this.options.log }),
       });
@@ -2423,7 +2457,10 @@ export class ConversationPool {
     return resumed.ok ? { ok: true } : resumed;
   }
 
-  /** Removes the entry only (FR-304: nothing else is deleted - not the scratch folder, not the agent's record). */
+  /**
+   * Removes the entry (FR-304: not the scratch folder, not the agent's record) and, 046 R-608, the
+   * conversation's upload store - Hallpass's own copies; the owner's folder keeps its sent files.
+   */
   async remove(conversationId: string): Promise<CommandOutcome> {
     const entry = await this.options.index.get(conversationId);
     const conversation = this.conversations.get(conversationId);
@@ -2433,6 +2470,12 @@ export class ConversationPool {
     this.conversations.delete(conversationId);
     // 022 R-340 / FR-340: what was staged goes; files already sent stay in the owner's folder.
     await this.dropAttachments(conversationId);
+    // 046 R-608: the store goes before the entry; a failure leaves it to the next start's sweep.
+    const removeStore = this.options.removeUploadStore ?? ((id: string) => removeUploadStore(this.options.dataDir, id));
+    await removeStore(conversationId).catch((error: unknown) => {
+      const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+      this.options.log?.("broker.upload-store.remove-failed", typeof code === "string" ? code : "unknown");
+    });
     await this.write(() => this.options.index.remove(conversationId));
     this.options.onChange?.();
     return { ok: true };

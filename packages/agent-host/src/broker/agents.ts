@@ -14,7 +14,7 @@ import {
 import { hostDataDirectory } from "../host-paths.js";
 import { redact, withoutEnvironmentValues } from "./redact.js";
 import { runCommand } from "./run-command.js";
-import { joinUnder, pathFor } from "./data-path.js";
+import { joinUnder, pathFor } from "../data-path.js";
 
 /**
  * The agents the side panel runs, and what speaks ACP to them (019/T530, T531, T534; R-314, R-322; 021

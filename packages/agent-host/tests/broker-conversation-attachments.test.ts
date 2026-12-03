@@ -6,14 +6,15 @@ import { PassThrough, Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  AGENT_UPLOAD_MAX_BASE64_CHARS,
   conversationEventSchema,
   conversationOverviewFrameSchema,
   conversationResultFrameSchema,
   type ConversationEvent,
 } from "@hallpass/contracts";
-import { ATTACHMENTS_FOLDER, type AttachPiece } from "../src/broker/attachments.js";
+import { ATTACHMENTS_FOLDER, type AttachPiece, type ReadyAttachment } from "../src/broker/attachments.js";
 import { createCommandHandler, type ConsentStore } from "../src/broker/commands.js";
-import { CONVERSATION_IDLE_MS } from "../src/broker/conversation.js";
+import { CONVERSATION_IDLE_MS, promptBlocks } from "../src/broker/conversation.js";
 import { ConversationEventLog } from "../src/broker/event-log.js";
 import type { FolderActions } from "../src/broker/folders.js";
 import { poolHarness, sleep, turnEnded, waitFor } from "./conversation-harness.js";
@@ -239,9 +240,12 @@ describe("022 T616 the prompt and the owner's bubble (FR-333, R-343)", () => {
     // The broker names the file under the folder's real path (realpath, R-339).
     const folder = await realpath(join(h.dir, "data", "scratch", id, ATTACHMENTS_FOLDER));
     const path = join(folder, "data.csv");
+    // 046 R-612 (FR-676): each picture is named, so the agent can name it in `file_upload`.
     expect(fake.prompts.at(-1)).toEqual([
       { type: "text", text: "why?" },
+      { type: "text", text: "Attached picture: i1.png" },
       { type: "image", data: b64("img"), mimeType: "image/png" },
+      { type: "text", text: "Attached picture: i2.png" },
       { type: "image", data: b64("img"), mimeType: "image/png" },
       { type: "resource", resource: { uri: "https://example.test/a", mimeType: "text/plain", text: "A page\n\nvisible words" } },
       { type: "text", text: "Attached file: data.csv\n\na,b" },
@@ -271,7 +275,7 @@ describe("022 T616 the prompt and the owner's bubble (FR-333, R-343)", () => {
       expect(await h.pool.attach(id, piece)).toEqual({ ok: true });
     }
     expect(await sendAndWait(h, id, "why?", ["i1", "f1", "t1"])).toEqual({ ok: true });
-    expect(fake.prompts.at(-1)?.map((block) => block.type)).toEqual(["text", "image", "resource", "text"]);
+    expect(fake.prompts.at(-1)?.map((block) => block.type)).toEqual(["text", "text", "image", "resource", "text"]);
     expect(ownerTexts(h, id).at(-1)?.attachments?.map((attachment) => attachment.kind)).toEqual(["image", "file", "tab"]);
   });
 
@@ -279,7 +283,10 @@ describe("022 T616 the prompt and the owner's bubble (FR-333, R-343)", () => {
     const { h, fake, id } = await setup({ promptCapabilities: BOTH });
     expect(await h.pool.attach(id, image("i1"))).toEqual({ ok: true });
     expect(await sendAndWait(h, id, "", ["i1"])).toEqual({ ok: true });
-    expect(fake.prompts.at(-1)).toEqual([{ type: "image", data: b64("img"), mimeType: "image/png" }]);
+    expect(fake.prompts.at(-1)).toEqual([
+      { type: "text", text: "Attached picture: i1.png" },
+      { type: "image", data: b64("img"), mimeType: "image/png" },
+    ]);
     const owner = ownerTexts(h, id).at(-1)!;
     expect(owner).toMatchObject({ text: "", attachments: [{ kind: "image", name: "i1.png" }] });
     expect(conversationEventSchema.safeParse(owner).success).toBe(true);
@@ -316,7 +323,10 @@ describe("022 T617 the command handler routes attach, attach-cancel and send wit
       ok: true,
     });
     await waitFor(() => turnEnded(h.rec.events.slice(from), id), "the end of the turn");
-    expect(fake.prompts.at(-1)).toEqual([{ type: "image", data: b64("img"), mimeType: "image/png" }]);
+    expect(fake.prompts.at(-1)).toEqual([
+      { type: "text", text: "Attached picture: i1.png" },
+      { type: "image", data: b64("img"), mimeType: "image/png" },
+    ]);
   });
 });
 
@@ -349,38 +359,41 @@ describe("022 T616 refusals", () => {
     expect(fake.prompts.at(-1)).toEqual([{ type: "text", text: "Attached file: a.txt\n\nx" }]);
   });
 
-  describe("a file that is not text, or too long, is refused at the send (T1177 F7, R-568)", () => {
-    const codeOf = (outcome: { ok: boolean; error?: { code: string } }) => (outcome.ok ? "ok" : outcome.error!.code);
+  describe("a file that is not text, or too long, is sent as its name, type and size (046 R-611, FR-675)", () => {
+    const notReadable = (name: string, type: string, size: string) =>
+      `Attached file: ${name} (${type}, ${size}) - not readable here; it can be put into a page's file input with file_upload by this name.`;
 
-    it("a file with a NUL byte is refused as not text, naming the file; nothing is sent or left staged", async () => {
+    it("a file with a NUL byte goes as one line naming it, with none of its bytes; it is placed and kept in the store", async () => {
       const { h, fake, id } = await setup();
-      expect(await h.pool.attach(id, file("f1", "report.zip", Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x14])))).toEqual({ ok: true });
-      const sent = await h.pool.send(id, "read it", undefined, undefined, ["f1"]);
+      const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x14]);
+      expect(await h.pool.attach(id, file("f1", "report.zip", bytes))).toEqual({ ok: true });
+      expect(await sendAndWait(h, id, "read it", ["f1"])).toEqual({ ok: true });
 
-      expect(sent.ok ? "ok" : sent.error).toMatchObject({ code: "attachment-not-text", detail: "report.zip" });
-      expect(fake.prompts).toEqual([]);
-      expect(codeOf(await h.pool.send(id, "again", undefined, undefined, ["f1"]))).toBe("attachment-unknown");
-      expect(await readdir(join(h.dir, "data", "scratch", id, ATTACHMENTS_FOLDER))).toEqual([]);
+      expect(fake.prompts.at(-1)).toEqual([
+        { type: "text", text: "read it" },
+        { type: "text", text: notReadable("report.zip", "application/zip", "1 KB") },
+      ]);
+      expect(await readFile(join(h.dir, "data", "scratch", id, ATTACHMENTS_FOLDER, "report.zip"))).toEqual(bytes);
+      expect(await readFile(join(h.dir, "data", "uploads", id, "report.zip"))).toEqual(bytes);
     });
 
     it("bytes that are not strict UTF-8 are not text either", async () => {
       const { h, fake, id } = await setup();
       expect(await h.pool.attach(id, file("f1", "latin.txt", Buffer.from([0x63, 0x61, 0x66, 0xe9])))).toEqual({ ok: true });
-
-      expect(codeOf(await h.pool.send(id, "", undefined, undefined, ["f1"]))).toBe("attachment-not-text");
-      expect(fake.prompts).toEqual([]);
+      expect(await sendAndWait(h, id, "", ["f1"])).toEqual({ ok: true });
+      expect(fake.prompts.at(-1)).toEqual([{ type: "text", text: notReadable("latin.txt", "text/plain", "1 KB") }]);
     });
 
-    it("a text file longer than the tab-text bound (50 000 characters) is refused, naming the file; the bound itself is taken", async () => {
+    it("a text file longer than the tab-text bound (50 000 characters) goes without its text; the bound itself is taken as text", async () => {
       const { h, fake, id } = await setup();
       expect(await h.pool.attach(id, file("f1", "big.log", "a".repeat(50_001)))).toEqual({ ok: true });
-      const sent = await h.pool.send(id, "", undefined, undefined, ["f1"]);
-      expect(sent.ok ? "ok" : sent.error).toMatchObject({ code: "attachment-text-too-large", detail: "big.log" });
-      expect(fake.prompts).toEqual([]);
+      expect(await sendAndWait(h, id, "", ["f1"])).toEqual({ ok: true });
+      expect(fake.prompts.at(-1)).toEqual([{ type: "text", text: notReadable("big.log", "application/octet-stream", "49 KB") }]);
 
       expect(await h.pool.attach(id, file("f2", "ok.log", "a".repeat(50_000)))).toEqual({ ok: true });
       expect(await sendAndWait(h, id, "", ["f2"])).toEqual({ ok: true });
       expect(fake.prompts.at(-1)).toEqual([{ type: "text", text: `Attached file: ok.log\n\n${"a".repeat(50_000)}` }]);
+      expect((await readdir(join(h.dir, "data", "uploads", id))).sort()).toEqual(["big.log", "ok.log"]);
     });
   });
 
@@ -571,6 +584,42 @@ describe("a replayed attached page or file (issue #96 item 5)", () => {
   const user = (text: string): acp.SessionNotification["update"] => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
   const agent = (text: string): acp.SessionNotification["update"] => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 
+  describe("046 R-612: a picture named by its line is one chip", () => {
+    const picture: acp.SessionNotification["update"] = {
+      sessionUpdate: "user_message_chunk",
+      content: { type: "image", data: b64("img"), mimeType: "image/png" },
+    };
+
+    it("the line joined to the typed words, then the image: one image chip carrying the name", async () => {
+      const result = await replayed([user("why?\nAttached picture: a.png"), picture, agent("ok")]);
+      expect(result.attachments).toEqual([{ kind: "image", name: "a.png" }]);
+      expect(result.ownerText).toBe("why?");
+    });
+
+    it("each line its own block, each followed by its image: one chip per picture, in order", async () => {
+      const result = await replayed([
+        user("why?"),
+        user("Attached picture: a.png"),
+        picture,
+        user("Attached picture: b (2).png"),
+        picture,
+        agent("ok"),
+      ]);
+      expect(result.attachments).toEqual([
+        { kind: "image", name: "a.png" },
+        { kind: "image", name: "b (2).png" },
+      ]);
+    });
+
+    it("an image with no line before it is the unnamed picture chip, as before (022 R-343)", async () => {
+      const result = await replayed([user("Attached picture: a.png"), picture, picture, agent("ok")]);
+      expect(result.attachments).toEqual([
+        { kind: "image", name: "a.png" },
+        { kind: "image", name: "image" },
+      ]);
+    });
+  });
+
   it("shows Usher's <attached-page> as a tab chip named by the title, with the typed words kept", async () => {
     const wrapped = `summarise this\n<attached-page uri="https://example.test/a">\n${PAGE}\n</attached-page>`;
     const result = await replayed([user(wrapped), agent("done")]);
@@ -700,5 +749,95 @@ describe("the tab as text for an agent without page context (T1177 F7)", () => {
     expect(await h.pool.attach(id, tab("t1"))).toEqual({ ok: true });
     expect(await sendAndWait(h, id, "see", ["t1"])).toEqual({ ok: true });
     expect(fake.prompts.at(-1)?.[1]).toMatchObject({ type: "text", text: "Attached tab: A page (https://example.test/a)\n\nvisible words" });
+  });
+});
+
+/**
+ * 046 R-611, R-612 (FR-675, FR-676): what `promptBlocks` says of a file without text and of a picture.
+ * A file without text is one line - its name, type (by its extension) and size (KB, or MB with at most
+ * one decimal; 1 MB is 1024 KB; anything under 1 KB is 1 KB) - and none of its content. Each picture's
+ * image block is preceded by a line naming it. Text files and the tab are as before.
+ */
+describe("046 the prompt names what the agent cannot read (R-611, R-612)", () => {
+  const notReadable = (name: string, type: string, size: string) =>
+    `Attached file: ${name} (${type}, ${size}) - not readable here; it can be put into a page's file input with file_upload by this name.`;
+  const fileOf = (name: string, size: number, text?: string): ReadyAttachment => ({
+    kind: "file",
+    id: name,
+    name,
+    size,
+    path: `C:\\folder\\${name}`,
+    ...(text === undefined ? {} : { text }),
+  });
+  const picture = (name: string): ReadyAttachment => ({ kind: "image", id: name, name, size: 3, mimeType: "image/png", data: b64("img") });
+  const onlyText = (blocks: acp.ContentBlock[]) => (blocks[0]?.type === "text" ? blocks[0].text : "");
+
+  it("a file without text is exactly one line: name, type, size, and how it can be used", () => {
+    expect(promptBlocks("", [fileOf("report.zip", 2_048)])).toEqual([{ type: "text", text: notReadable("report.zip", "application/zip", "2 KB") }]);
+    expect(promptBlocks("see", [fileOf("scan.PDF", 400 * 1024)])).toEqual([
+      { type: "text", text: "see" },
+      { type: "text", text: notReadable("scan.PDF", "application/pdf", "400 KB") },
+    ]);
+  });
+
+  it("says plainly that a file over file_upload's per-call bound cannot be uploaded either; one at the bound keeps the line", () => {
+    const bound = Math.floor((AGENT_UPLOAD_MAX_BASE64_CHARS * 3) / 4);
+    expect(promptBlocks("", [fileOf("at-bound.zip", bound)])).toEqual([
+      { type: "text", text: notReadable("at-bound.zip", "application/zip", "513 KB") },
+    ]);
+    expect(promptBlocks("", [fileOf("video.mp4", bound + 1), fileOf("scan.pdf", 3 * 1024 * 1024)])).toEqual([
+      {
+        type: "text",
+        text: "Attached file: video.mp4 (application/octet-stream, 513 KB) - not readable here, and over the 513 KB file_upload can put into a page in one call, so it cannot be uploaded either.",
+      },
+      {
+        type: "text",
+        text: "Attached file: scan.pdf (application/pdf, 3 MB) - not readable here, and over the 513 KB file_upload can put into a page in one call, so it cannot be uploaded either.",
+      },
+    ]);
+  });
+
+  it("names the type by the extension, and an extension nobody listed as bytes", () => {
+    const typeOf = (name: string) => onlyText(promptBlocks("", [fileOf(name, 10)])).match(/\((.+), 1 KB\)/u)?.[1];
+    expect(typeOf("a.png")).toBe("image/png");
+    expect(typeOf("a.json")).toBe("application/json");
+    expect(typeOf("a.csv")).toBe("text/csv");
+    expect(typeOf("a.bin")).toBe("application/octet-stream");
+    expect(typeOf("no-extension")).toBe("application/octet-stream");
+  });
+
+  it("gives the size in whole KB under 1 MB (at least 1 KB), and in MB with at most one decimal from there", () => {
+    const sizeOf = (bytes: number) => onlyText(promptBlocks("", [fileOf("a.zip", bytes)])).match(/application\/zip, ([^)]+)\)/u)?.[1];
+    expect(sizeOf(0)).toBe("1 KB");
+    expect(sizeOf(500)).toBe("1 KB");
+    expect(sizeOf(1_024)).toBe("1 KB");
+    expect(sizeOf(1_536)).toBe("2 KB");
+    expect(sizeOf(500 * 1_024)).toBe("500 KB");
+    expect(sizeOf(1_023 * 1_024)).toBe("1023 KB");
+    expect(sizeOf(1_024 * 1_024 - 100)).toBe("1 MB");
+    expect(sizeOf(1_024 * 1_024)).toBe("1 MB");
+    expect(sizeOf(1.5 * 1_024 * 1_024)).toBe("1.5 MB");
+    expect(sizeOf(Math.round(2.04 * 1_024 * 1_024))).toBe("2 MB");
+    expect(sizeOf(Math.round(2.06 * 1_024 * 1_024))).toBe("2.1 MB");
+    expect(sizeOf(25 * 1_024 * 1_024)).toBe("25 MB");
+  });
+
+  it("puts a line naming each picture before its image block", () => {
+    expect(promptBlocks("why?", [picture("shot.png"), picture("shot (2).png")])).toEqual([
+      { type: "text", text: "why?" },
+      { type: "text", text: "Attached picture: shot.png" },
+      { type: "image", data: b64("img"), mimeType: "image/png" },
+      { type: "text", text: "Attached picture: shot (2).png" },
+      { type: "image", data: b64("img"), mimeType: "image/png" },
+    ]);
+  });
+
+  it("leaves a text file and the tab as they were", () => {
+    const tabReady: ReadyAttachment = { kind: "tab", id: "t", name: "A page", size: 5, url: "https://e.test/a", title: "A page", text: "words", cut: false };
+    expect(promptBlocks("", [fileOf("a.txt", 1, "x"), tabReady], true)).toEqual([
+      { type: "text", text: "Attached tab: A page (https://e.test/a)\n\nwords" },
+      { type: "text", text: "Attached file: a.txt\n\nx" },
+    ]);
+    expect(promptBlocks("", [fileOf("empty.txt", 0, "")])).toEqual([{ type: "text", text: "Attached file: empty.txt\n\n" }]);
   });
 });

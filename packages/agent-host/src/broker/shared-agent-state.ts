@@ -11,7 +11,7 @@ import {
   type ConversationInstallState,
 } from "@hallpass/contracts";
 import { isProcessAlive, writeHostFileAtomically } from "../bridge-link.js";
-import { joinUnder } from "./data-path.js";
+import { joinUnder } from "../data-path.js";
 
 /**
  * 024 R-375 (D-024-16, FR-396; data-model "Per computer"): what every browser's broker on this

@@ -80,22 +80,50 @@ describe("022 US4 files in the composer", () => {
     expect(within(chips()[0]!).getByRole("button", { name: ui("conversation.attachment.remove").replace("{name}", "data.csv") })).toBeTruthy();
   });
 
-  it("a file over the text bound (150 000 bytes) is refused when it is added, with the file named, and nothing leaves (US4 scenario 3; 042 T1177 G2)", async () => {
-    // A real 200 000-byte file, text or not: the panel cannot tell a big binary from a big log, and neither is attached.
-    pick([file("big.zip", 200_000, "application/zip")]);
+  it("a 200 000-byte zip and a 2 MB PDF are added as file chips and leave as pieces (046 FR-675, R-611)", async () => {
+    pick([file("big.zip", 200_000, "application/zip"), file("scan.pdf", 2 * MB, "application/pdf")]);
+    await settle();
+    expect(chips()).toHaveLength(2);
+    expect(chips()[0]!.textContent).toContain("big.zip");
+    expect(chips()[1]!.textContent).toContain("scan.pdf");
+    expect(refusal()).toBe("");
+    fireEvent.change(box(), { target: { value: "here" } });
+    fireEvent.click(sendButton());
+    await settle();
+    expect(sentOf(port, "ui.conversation.attach").length).toBeGreaterThan(0);
+  });
+
+  it("a file over 25 MB is refused when it is added, with the file named, and nothing leaves (US4 scenario 3; 046 FR-675)", async () => {
+    pick([bigFile("huge.bin", 25 * MB + 1)]);
     await settle();
     expect(chips()).toHaveLength(0);
-    expect(refusal()).toContain(ui("conversation.attach.refused.fileTooLarge").replace("{name}", "big.zip"));
+    expect(refusal()).toContain(ui("conversation.attach.refused.fileTooLarge").replace("{name}", "huge.bin"));
     expect(commandsSent(port)).toEqual([]);
     fireEvent.change(box(), { target: { value: "here" } });
     fireEvent.click(sendButton());
     await settle();
     expect(sentOf(port, "ui.conversation.attach")).toHaveLength(0);
+  });
 
-    pick([bigFile("huge.bin", 30 * MB)]);
+  it("a file of exactly 25 MB is added", async () => {
+    pick([bigFile("edge.bin", 25 * MB)]);
     await settle();
-    expect(chips()).toHaveLength(0);
-    expect(refusal()).toContain(ui("conversation.attach.refused.fileTooLarge").replace("{name}", "huge.bin"));
+    expect(chips()).toHaveLength(1);
+    expect(refusal()).toBe("");
+  });
+
+  it("files that together pass 25 MB are refused at the one that tips the total, with the file named (046 FR-675)", async () => {
+    pick([bigFile("a.bin", 20 * MB), bigFile("b.bin", 6 * MB)]);
+    await settle();
+    expect(chips()).toHaveLength(1);
+    expect(chips()[0]!.textContent).toContain("a.bin");
+    expect(refusal()).toContain(ui("conversation.attach.refused.filesTooLarge").replace("{name}", "b.bin"));
+    // The total counts what is attached: removing a.bin makes room again.
+    fireEvent.click(within(chips()[0]!).getByRole("button", { name: ui("conversation.attachment.remove").replace("{name}", "a.bin") }));
+    pick([bigFile("b.bin", 6 * MB)]);
+    await settle();
+    expect(chips()).toHaveLength(1);
+    expect(chips()[0]!.textContent).toContain("b.bin");
   });
 
   it("a file of exactly 150 000 bytes is still added", async () => {

@@ -1,6 +1,7 @@
 import { open, readFile, realpath, stat, type FileHandle } from "node:fs/promises";
-import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { AGENT_UPLOAD_MAX_BASE64_CHARS, AGENT_UPLOAD_MAX_FILES } from "@hallpass/contracts";
+import { base64Chars, mimeTypeOf } from "./file-kinds.js";
 import { hostDataDirectory, type HostEnvironment } from "./host-paths.js";
 
 /**
@@ -20,18 +21,9 @@ import { hostDataDirectory, type HostEnvironment } from "./host-paths.js";
  * installer writes an empty list rather than leaving the file absent for the code to interpret.
  */
 
-/**
- * How many base64 characters a file of this many bytes becomes (003/C4).
- *
- * The bound the *worker* enforces is on the encoded text, because that is what a frame carries and
- * what the contract's schema measures. Measuring the bytes instead is off by the padding of every
- * file: three files that fit as bytes can fail as base64, and the host would have read all three
- * before the extension refused the frame it built - having already done the reading the bound
- * exists to prevent.
- */
-function base64Chars(bytes: number): number {
-  return Math.ceil(bytes / 3) * 4;
-}
+// 046 review N5: `base64Chars` (003/C4) and `mimeTypeOf` live in `file-kinds.ts`, shared with the
+// side-panel rule and the broker's prompt; they stay importable from here under their names.
+export { base64Chars, mimeTypeOf };
 
 export type UploadConfig = { uploadRoots: string[] };
 
@@ -123,26 +115,6 @@ function within(root: string, target: string): boolean {
 /** Two spellings of one path are one path on Windows; elsewhere a path is itself and nothing else. */
 function samePath(left: string, right: string): boolean {
   return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
-}
-
-/** A small, closed table. An extension nobody listed is bytes, which every browser accepts. */
-const MIME_TYPES: Record<string, string> = {
-  ".txt": "text/plain",
-  ".csv": "text/csv",
-  ".json": "application/json",
-  ".pdf": "application/pdf",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".svg": "image/svg+xml",
-  ".html": "text/html",
-  ".zip": "application/zip",
-};
-
-function mimeTypeOf(path: string): string {
-  return MIME_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
 }
 
 /** The file's own name, never the path it came from: the page is told what, not where. */

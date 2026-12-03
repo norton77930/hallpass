@@ -361,7 +361,7 @@ The agent sees these as `mcp__hallpass__<name>` in Claude Code.
 | `wait` | Fixed time, a page condition, or the next download to finish |
 | `downloads_context` | The downloads this session caused, with file names and states |
 | `read_console` / `read_network` / `evaluate` | Diagnostics; on a site without the grant they ask you first |
-| `file_upload` | Put your files into a file input; one outside your allowed directories asks you (this file once / its directory from now on / decline) |
+| `file_upload` | Put your files into a file input; one outside your allowed directories asks you (this file once / its directory from now on / decline); in a side-panel conversation it uploads only files attached in that conversation |
 | `upload_image` | Put a screenshot the session took into a file input or onto a drop target |
 | `propose_sites` | Propose the sites a task will use; the owner approves once in the side panel, for this session only |
 | `gif_recorder` | Start, stop, export or clear a recording of the session |

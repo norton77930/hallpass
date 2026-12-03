@@ -1,4 +1,5 @@
-import { mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, link, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -44,15 +45,18 @@ const b64 = (bytes: Buffer | string) => Buffer.from(bytes).toString("base64");
 
 let dir: string;
 let folder: string;
+/** 046 R-607: the conversation's upload store (made on demand by the first take). */
+let uploads: string;
 let clock: ManualClock;
 let store: AttachmentStore;
 
 beforeEach(async () => {
   dir = await makeTempDir("hallpass-attach-");
   folder = join(dir, "project");
+  uploads = join(dir, "data", "uploads", "conv-1");
   await mkdir(folder);
   clock = new ManualClock();
-  store = new AttachmentStore({ folder, clock });
+  store = new AttachmentStore({ folder, clock, uploadStore: uploads });
 });
 
 afterEach(async () => {
@@ -62,6 +66,7 @@ afterEach(async () => {
 
 const sub = async () => join(await realpath(folder), ATTACHMENTS_FOLDER);
 const listSub = async () => readdir(await sub()).catch(() => [] as string[]);
+const listStore = async () => (await readdir(uploads).catch(() => [] as string[])).sort();
 
 const imagePiece = (id: string, bytes: Buffer, extra: Partial<AttachPiece> = {}): AttachPiece => ({
   attachmentId: id,
@@ -150,46 +155,185 @@ describe("022 T614 staging and the final name", () => {
     expect(await listSub()).toEqual(["data.csv"]);
   });
 
-  it("refuses a file that is not text before placing it, and leaves nothing staged or placed (T1177 F7)", async () => {
-    await stageFile("f1", "report.zip", Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x14]));
-    await stageFile("f2", "latin.txt", Buffer.from([0x63, 0x61, 0x66, 0xe9]));
-    await stageFile("f3", "big.log", Buffer.alloc(150_001, "a"));
-    await stageFile("f4", "wide.log", Buffer.from("世".repeat(50_001), "utf8"));
+  it("takes a file that is not text, or text over the bound: placed as before, kept in the store, with no text (046 R-611)", async () => {
+    const files: [string, string, Buffer][] = [
+      ["f1", "report.zip", Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x14])],
+      ["f2", "latin.txt", Buffer.from([0x63, 0x61, 0x66, 0xe9])],
+      ["f3", "big.log", Buffer.alloc(150_001, "a")],
+      ["f4", "wide.log", Buffer.from("世".repeat(50_001), "utf8")],
+      ["f5", "big.bin", Buffer.concat([Buffer.alloc(100_000, "a"), Buffer.from([0xff, 0xfe]), Buffer.alloc(100_000, "a")])],
+    ];
+    for (const [id, name, bytes] of files) await stageFile(id, name, bytes);
 
-    const zip = await store.take(["f1"]);
-    expect(zip.ok ? "ok" : zip.error).toEqual({ code: "attachment-not-text", detail: "report.zip" });
-    const latin = await store.take(["f2"]);
-    expect(latin.ok ? "ok" : latin.error).toEqual({ code: "attachment-not-text", detail: "latin.txt" });
-    const big = await store.take(["f3"]);
-    expect(big.ok ? "ok" : big.error).toEqual({ code: "attachment-text-too-large", detail: "big.log" });
-    const wide = await store.take(["f4"]);
-    expect(wide.ok ? "ok" : wide.error).toEqual({ code: "attachment-text-too-large", detail: "wide.log" });
-    expect(await listSub()).toEqual([]);
+    const taken = await store.take(files.map(([id]) => id));
+    expect(taken.ok ? "ok" : taken.error).toBe("ok");
+    if (!taken.ok) return;
+    for (const [index, [id, name, bytes]] of files.entries()) {
+      expect(taken.value[index]).toEqual({ kind: "file", id, name, size: bytes.length, path: join(await sub(), name) });
+      expect(await readFile(join(await sub(), name))).toEqual(bytes);
+      expect(await readFile(join(uploads, name))).toEqual(bytes);
+    }
     expect(store.count).toBe(0);
   });
 
-  it("names the cause by the content, not the size: a big binary is not text, a big text file is too large (T1177 G2)", async () => {
-    await stageFile("f5", "big.zip", Buffer.alloc(200_000));
-    await stageFile("f6", "big.log", Buffer.alloc(200_000, "a"));
-    await stageFile("f7", "big.bin", Buffer.concat([Buffer.alloc(100_000, "a"), Buffer.from([0xff, 0xfe]), Buffer.alloc(100_000, "a")]));
+  it("keeps a text file in the store too, under the store's own unique name, which is the name the send hands on (046 R-607)", async () => {
+    await mkdir(uploads, { recursive: true });
+    await writeFile(join(uploads, "data.csv"), "an earlier one");
+    await stageFile("f1", "data.csv", Buffer.from("a,b"));
+    const taken = await store.take(["f1"]);
+    expect(taken.ok && taken.value[0]).toEqual({ kind: "file", id: "f1", name: "data (2).csv", size: 3, path: join(await sub(), "data.csv"), text: "a,b" });
+    expect(await readFile(join(uploads, "data (2).csv"), "utf8")).toBe("a,b");
+    expect(await readFile(join(uploads, "data.csv"), "utf8")).toBe("an earlier one");
+  });
 
-    const zip = await store.take(["f5"]);
-    expect(zip.ok ? "ok" : zip.error).toEqual({ code: "attachment-not-text", detail: "big.zip" });
-    const log = await store.take(["f6"]);
-    expect(log.ok ? "ok" : log.error).toEqual({ code: "attachment-text-too-large", detail: "big.log" });
-    const bin = await store.take(["f7"]);
-    expect(bin.ok ? "ok" : bin.error).toEqual({ code: "attachment-not-text", detail: "big.bin" });
+  it("keeps each picture and tab screenshot in the store from its bytes, named as the send hands it on (046 R-612)", async () => {
+    const shot = Buffer.from("a tab screenshot");
+    const other = Buffer.from("another picture");
+    const odd = sanitizeAttachmentName("..\\evil?.png");
+    expect(await store.receive(imagePiece("s1", shot, { name: "Screenshot A page.png" }))).toEqual({ ok: true });
+    expect(await store.receive(imagePiece("s2", other, { name: "Screenshot A page.png" }))).toEqual({ ok: true });
+    expect(await store.receive(imagePiece("s3", other, { name: "..\\evil?.png" }))).toEqual({ ok: true });
+    const taken = await store.take(["s1", "s2", "s3"]);
+    expect(taken.ok).toBe(true);
+    if (!taken.ok) return;
+    expect(taken.value.map((ready) => ready.name)).toEqual(["Screenshot A page.png", "Screenshot A page (2).png", odd]);
+    expect(await readFile(join(uploads, "Screenshot A page.png"))).toEqual(shot);
+    expect(await readFile(join(uploads, "Screenshot A page (2).png"))).toEqual(other);
+    expect(await listStore()).toEqual(["Screenshot A page (2).png", "Screenshot A page.png", odd].sort());
     expect(await listSub()).toEqual([]);
   });
 
-  it("does not count a multi-byte character cut by the end of what is read as invalid UTF-8 (T1177 G2)", async () => {
-    // Wherever the read ends inside a three-byte character, the file is valid text that is too long.
-    for (let pad = 149_990; pad <= 150_010; pad++) {
-      const id = `m${pad}`;
-      await stageFile(id, `cut-${pad}.txt`, Buffer.from("a".repeat(pad) + "世世世", "utf8"));
-      const taken = await store.take([id]);
-      expect(taken.ok ? "ok" : taken.error, String(pad)).toEqual({ code: "attachment-text-too-large", detail: `cut-${pad}.txt` });
+  it("keeps nothing of the tab's text in the store (046 FR-672)", async () => {
+    expect(await store.receive(tabPiece("t1", "visible words"))).toEqual({ ok: true });
+    expect((await store.take(["t1"])).ok).toBe(true);
+    expect(await listStore()).toEqual([]);
+  });
+
+  it("keeps a copy in the store, never a link: an in-place edit of the owner's copy does not reach it (046 review N3)", async () => {
+    const linkedIntoStore: string[] = [];
+    const fs: Partial<AttachmentFs> = {
+      link: async (existing, target) => {
+        if (target.startsWith(uploads)) linkedIntoStore.push(target);
+        await link(existing, target);
+      },
+    };
+    store = new AttachmentStore({ folder, clock, fs, uploadStore: uploads });
+    await stageFile("f1", "a.bin", Buffer.from([0, 1, 2]));
+    const taken = await store.take(["f1"]);
+    expect(taken.ok && taken.value[0]).toMatchObject({ name: "a.bin" });
+
+    // The owner edits the file in their folder in place (same file, truncated and rewritten).
+    await writeFile(join(await sub(), "a.bin"), "edited by the owner");
+
+    expect(await readFile(join(uploads, "a.bin"))).toEqual(Buffer.from([0, 1, 2]));
+    expect(linkedIntoStore).toEqual([]);
+  });
+
+  it("takes the next free store name when another writer claims the name first (046 R-607)", async () => {
+    let raced = false;
+    const claimFirst = async (path: string): Promise<void> => {
+      raced = true;
+      await writeFile(path, "the other writer's");
+      throw Object.assign(new Error("exists"), { code: "EEXIST" });
+    };
+    const fs: Partial<AttachmentFs> = {
+      copyExclusive: async (source, target) =>
+        target.startsWith(uploads) && !raced ? claimFirst(target) : copyFile(source, target, constants.COPYFILE_EXCL),
+      writeExclusive: async (path, data) => (path.startsWith(uploads) && !raced ? claimFirst(path) : writeFile(path, data, { flag: "wx" })),
+    };
+    store = new AttachmentStore({ folder, clock, fs, uploadStore: uploads });
+    await stageFile("f1", "a.txt", Buffer.from("mine"));
+    const file = await store.take(["f1"]);
+    expect(file.ok && file.value[0]).toMatchObject({ name: "a (2).txt" });
+    expect(await readFile(join(uploads, "a.txt"), "utf8")).toBe("the other writer's");
+    expect(await readFile(join(uploads, "a (2).txt"), "utf8")).toBe("mine");
+
+    raced = false;
+    expect(await store.receive(imagePiece("i1", Buffer.from("pic")))).toEqual({ ok: true });
+    const picture = await store.take(["i1"]);
+    expect(picture.ok && picture.value[0]).toMatchObject({ name: "i1 (2).png" });
+    expect(await readFile(join(uploads, "i1.png"), "utf8")).toBe("the other writer's");
+    expect(await readFile(join(uploads, "i1 (2).png"), "utf8")).toBe("pic");
+  });
+
+  describe("a store name that is not a bare name is never written (046 review N4)", () => {
+    // The name the agent will be told must be one `file_upload` can read back (`isBareName`).
+    for (const bad of ["..\\escape.txt", "../escape.txt", "a:b.txt", "..", "x".repeat(256)]) {
+      it(`refuses ${JSON.stringify(bad.slice(0, 20))} as attachment-write-failed and leaves nothing of the take`, async () => {
+        const logs: string[] = [];
+        store = new AttachmentStore({
+          folder,
+          clock,
+          uploadStore: uploads,
+          storeName: async () => bad,
+          log: (code, detail) => logs.push(`${code} ${detail ?? ""}`.trim()),
+        });
+        expect(await store.receive(imagePiece("i1", Buffer.from("pic")))).toEqual({ ok: true });
+        await stageFile("f1", "a.txt", Buffer.from("one"));
+
+        expect(codeOf(await store.take(["f1"]))).toBe("attachment-write-failed");
+        expect(codeOf(await store.take(["i1"]))).toBe("attachment-write-failed");
+
+        expect(await listSub()).toEqual([]);
+        expect(await listStore()).toEqual([]);
+        expect((await readdir(dirname(uploads))).sort()).toEqual(["conv-1"]);
+        expect(logs).toContain("conversation.upload-store-write-failed not-bare-name");
+      });
     }
+  });
+
+  describe("a store write that fails refuses the send and leaves nothing of it placed or kept (046 R-607)", () => {
+    const failing = (kind: "file" | "picture"): Partial<AttachmentFs> => ({
+      link: async (existing, target) => {
+        if (target.startsWith(uploads)) throw Object.assign(new Error("denied"), { code: "EPERM" });
+        await link(existing, target);
+      },
+      copyExclusive: async (source, target) => {
+        if (target.startsWith(uploads) && kind === "file") {
+          await writeFile(target, "half", { flag: "wx" });
+          throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+        }
+        await copyFile(source, target, constants.COPYFILE_EXCL);
+      },
+      writeExclusive: async (path, data) => {
+        if (path.startsWith(uploads) && kind === "picture") {
+          await writeFile(path, "half", { flag: "wx" });
+          throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+        }
+        await writeFile(path, data, { flag: "wx" });
+      },
+    });
+
+    it("a file's copy into the store fails: the picture kept before it and this file go, nothing is left", async () => {
+      store = new AttachmentStore({ folder, clock, fs: failing("file"), uploadStore: uploads });
+      expect(await store.receive(imagePiece("i1", Buffer.from("pic")))).toEqual({ ok: true });
+      await stageFile("f1", "a.txt", Buffer.from("one"));
+      const taken = await store.take(["i1", "f1"]);
+      expect(taken.ok ? "ok" : taken.error.code).toBe("attachment-write-failed");
+      expect(await listSub()).toEqual([]);
+      expect(await listStore()).toEqual([]);
+      expect(store.count).toBe(0);
+    });
+
+    it("a picture's write into the store fails: the files placed and kept before it go too", async () => {
+      store = new AttachmentStore({ folder, clock, fs: failing("picture"), uploadStore: uploads });
+      await stageFile("f1", "a.txt", Buffer.from("one"));
+      await stageFile("f2", "b.zip", Buffer.from([0, 1]));
+      expect(await store.receive(imagePiece("i1", Buffer.from("pic")))).toEqual({ ok: true });
+      const taken = await store.take(["f1", "f2", "i1"]);
+      expect(taken.ok ? "ok" : taken.error.code).toBe("attachment-write-failed");
+      expect(await listSub()).toEqual([]);
+      expect(await listStore()).toEqual([]);
+    });
+
+    it("a store folder that cannot be made refuses the send the same way", async () => {
+      await mkdir(dirname(uploads), { recursive: true });
+      await writeFile(uploads, "a file where the store folder goes");
+      await stageFile("f1", "a.txt", Buffer.from("one"));
+      const taken = await store.take(["f1"]);
+      expect(taken.ok ? "ok" : taken.error.code).toBe("attachment-write-failed");
+      expect(await listSub()).toEqual([]);
+    });
   });
 
   it.runIf(process.platform === "win32")("never replaces an existing file: the next copy is ' (2)', then ' (3)', and the old one is unchanged", async () => {
@@ -211,7 +355,7 @@ describe("022 T614 staging and the final name", () => {
         throw Object.assign(new Error("not supported"), { code: "EPERM" });
       },
     };
-    store = new AttachmentStore({ folder, clock, fs });
+    store = new AttachmentStore({ folder, clock, fs, uploadStore: uploads });
     await mkdir(await sub(), { recursive: true });
     await writeFile(join(await sub(), "a.txt"), "old");
     await stageFile("f1", "a.txt", Buffer.from("copied"));
@@ -221,13 +365,16 @@ describe("022 T614 staging and the final name", () => {
     expect((await listSub()).sort()).toEqual(["a (2).txt", "a.txt"]);
   });
 
-  it("discard removes the files a send placed but could not send", async () => {
+  it("discard removes the files a send placed but could not send, and what it kept in the store (046 R-607)", async () => {
     await stageFile("f1", "x.txt", Buffer.from("x"));
-    const taken = await store.take(["f1"]);
+    expect(await store.receive(imagePiece("i1", Buffer.from("pic")))).toEqual({ ok: true });
+    const taken = await store.take(["f1", "i1"]);
     expect(taken.ok).toBe(true);
     if (!taken.ok) return;
+    expect(await listStore()).toEqual(["i1.png", "x.txt"]);
     await store.discard(taken.value);
     expect(await listSub()).toEqual([]);
+    expect(await listStore()).toEqual([]);
   });
 });
 
@@ -478,7 +625,7 @@ describe("022 T618 review fixes in the store", () => {
         await rm(path);
       },
     };
-    store = new AttachmentStore({ folder, clock, fs });
+    store = new AttachmentStore({ folder, clock, fs, uploadStore: uploads });
     await stageFile("f1", "a.txt", Buffer.from("one"));
     failures = 1;
     expect(codeOf(await store.take(["f1"]))).toBe("ok");
@@ -502,7 +649,7 @@ describe("022 T618 review fixes in the store", () => {
         throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
       },
     };
-    store = new AttachmentStore({ folder, clock, fs });
+    store = new AttachmentStore({ folder, clock, fs, uploadStore: uploads });
     await mkdir(await sub(), { recursive: true });
     await writeFile(join(await sub(), "a.txt"), "old");
     await stageFile("f1", "a.txt", Buffer.from("new"));

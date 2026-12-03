@@ -45,6 +45,78 @@ describe("splitReplayedOwnerText", () => {
     }
   });
 
+  describe("046 R-611, R-612: a file without text and a picture's name line", () => {
+    const notReadable = (name: string, type: string, size: string) =>
+      `Attached file: ${name} (${type}, ${size}) - not readable here; it can be put into a page's file input with file_upload by this name.`;
+
+    it("takes the one-line header of a file without text as a file chip named by the name alone", () => {
+      expect(splitReplayedOwnerText(notReadable("report.zip", "application/zip", "2 KB"))).toEqual({
+        text: "",
+        attachments: [{ kind: "file", name: "report.zip" }],
+      });
+      expect(splitReplayedOwnerText(notReadable("data (2).bin", "application/octet-stream", "1.5 MB"))?.attachments).toEqual([
+        { kind: "file", name: "data (2).bin" },
+      ]);
+    });
+
+    it("takes the one-line header of a file over file_upload's bound as a file chip too, ending a text file's text", () => {
+      const tooLarge = (name: string, size: string) =>
+        `Attached file: ${name} (application/octet-stream, ${size}) - not readable here, and over the 513 KB file_upload can put into a page in one call, so it cannot be uploaded either.`;
+      expect(splitReplayedOwnerText(tooLarge("video (2).mp4", "12.5 MB"))).toEqual({
+        text: "",
+        attachments: [{ kind: "file", name: "video (2).mp4" }],
+      });
+      expect(splitReplayedOwnerText(["see", "Attached file: a.txt", "", "words", tooLarge("b.bin", "600 KB")].join("\n"))).toEqual({
+        text: "see",
+        attachments: [
+          { kind: "file", name: "a.txt" },
+          { kind: "file", name: "b.bin" },
+        ],
+      });
+    });
+
+    it("takes 'Attached picture: <name>' as a picture chip named by it", () => {
+      expect(splitReplayedOwnerText("Attached picture: Screenshot A page (2).png")).toEqual({
+        text: "",
+        attachments: [{ kind: "image", name: "Screenshot A page (2).png" }],
+      });
+    });
+
+    it("keeps the typed words and each attachment apart, a text file's text ending at the next header of either kind", () => {
+      const text = [
+        "why?",
+        "Attached picture: a.png",
+        "Attached file: a.txt",
+        "",
+        "first line",
+        notReadable("b.zip", "application/zip", "1 KB"),
+        "Attached file: c.md",
+        "",
+        "second",
+      ].join("\n");
+      expect(splitReplayedOwnerText(text)).toEqual({
+        text: "why?",
+        attachments: [
+          { kind: "image", name: "a.png" },
+          { kind: "file", name: "a.txt" },
+          { kind: "file", name: "b.zip" },
+          { kind: "file", name: "c.md" },
+        ],
+      });
+    });
+
+    it("leaves a mention mid-line, an empty picture name and a header without the whole ending as text", () => {
+      for (const text of [
+        "see Attached picture: a.png",
+        "Attached picture: ",
+        "Attached file: x.zip (application/zip, 1 KB) - not readable here",
+        `say ${notReadable("x.zip", "application/zip", "1 KB")}`,
+      ]) {
+        expect(splitReplayedOwnerText(text), text).toBeUndefined();
+      }
+    });
+  });
+
   it("bounds a name at the contract's 255 characters", () => {
     const [attachment] = splitReplayedOwnerText(`Attached file: ${"n".repeat(400)}\n\nx`)?.attachments ?? [];
     expect(attachment?.name).toHaveLength(255);

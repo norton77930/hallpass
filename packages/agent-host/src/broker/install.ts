@@ -21,7 +21,7 @@ import {
 import { redactedTail } from "./redact.js";
 import { INSTALL_STATE_FILE, LAST_TEST_FILE, markInterruptedInstalls } from "./shared-agent-state.js";
 import type { runCommand } from "./run-command.js";
-import { joinUnder, pathFor } from "./data-path.js";
+import { joinUnder, pathFor } from "../data-path.js";
 import { conversationIndexPath } from "./index-store.js";
 
 /**

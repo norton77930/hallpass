@@ -7,9 +7,15 @@ import { redact } from "./redact.js";
  * the agent replays the owner's earlier message, and an attached page or file comes back as text. The
  * owner's bubble should show a chip naming it, not the page's whole text (up to 50 000 characters).
  *
- * Three shapes are recognised, and nothing else:
+ * These shapes are recognised, and nothing else:
  *  - the broker's own text blocks for an agent without page context (`promptBlocks`, 042 R-568):
  *    `Attached tab: <title> (<url>)` and `Attached file: <name>`, then a blank line, then the text;
+ *  - the broker's one-line blocks (`promptBlocks`, 046 R-611, R-612): a file without text,
+ *    `Attached file: <name> (<type>, <size>) - not readable here; ...file_upload by this name.` (or, over
+ *    the per-call bound, `- not readable here, and over the <size> ... cannot be uploaded either.`), a file
+ *    chip named by the name alone; and `Attached picture: <name>`, a picture chip carrying the name - the
+ *    image block that follows it is that picture, so it adds no chip of its own (`ReplayedPictures`); an
+ *    image block with no line before it is the unnamed picture chip, as 022 R-343 has it;
  *  - Usher's wrapper of a `resource` block (Usher 0.3.0, `attachedPage`): a line
  *    `<attached-page uri="<url>">`, the resource text (`<title>`, a blank line, the page text) and a line
  *    `</attached-page>` - the page text's own closing tag is escaped by Usher, so the first one ends it;
@@ -19,12 +25,19 @@ import { redact } from "./redact.js";
  * one text, so its chunk is the typed words, then each attachment on lines of its own; the words before the
  * first marker (and between markers) stay as the owner's text. A mention in the middle of a sentence is no
  * marker. The text of a header-style block runs to the next `Attached file:` header (a header line and a
- * blank line) or the end of the chunk. A chip carries the title or name, or the address when there is no
- * title, and never the text.
+ * blank line, or the one-line header of a file without text) or the end of the chunk. A chip carries the
+ * title or name, or the address when there is no title, and never the text.
  */
 
 const TAB_HEADER = "Attached tab: ";
 const FILE_HEADER = "Attached file: ";
+const PICTURE_HEADER = "Attached picture: ";
+/**
+ * 046 R-611: how the one line of a file without text ends, after its `(<type>, <size>)` - either it
+ * can be uploaded by its name, or (046 review N1) it is over what one `file_upload` call carries.
+ */
+const NOT_READABLE_TAIL =
+  /\) - not readable here(?:; it can be put into a page's file input with file_upload by this name\.|, and over the \d+(?:\.\d)? [KM]B file_upload can put into a page in one call, so it cannot be uploaded either\.)$/u;
 const PAGE_OPEN = '<attached-page uri="';
 /** A summary's name bound (the contract's). */
 const NAME_MAX = 255;
@@ -33,7 +46,7 @@ const PAGE_WRAPPER = /<attached-page uri="([^"\n]*)">\n([\s\S]*?)\n<\/attached-p
 export type ReplayedOwnerText = { text: string; attachments: ConversationAttachmentSummary[] };
 
 /** A name passes the broker's redactor first (an address may carry a token), then the cut: redaction can lengthen it. */
-const chip = (kind: "tab" | "file", name: string): ConversationAttachmentSummary => ({ kind, name: redact(name).slice(0, NAME_MAX) });
+const chip = (kind: "tab" | "file" | "image", name: string): ConversationAttachmentSummary => ({ kind, name: redact(name).slice(0, NAME_MAX) });
 
 /** The title a page's resource text opens with ("title", a blank line, the text); `undefined` when it has no such shape. */
 function titleOf(resourceText: string): string | undefined {
@@ -46,15 +59,43 @@ export function resourceChip(resource: { uri: string; text: string }): Conversat
   return chip("tab", titleOf(resource.text) || resource.uri || "page");
 }
 
-/** Whether a header line (`Attached file: <name>`) at `index` is followed by a blank line. */
+/** The line starting at `index`, without its newline, and where it ends. */
+function lineAt(text: string, index: number): { line: string; end: number } {
+  const lineEnd = text.indexOf("\n", index);
+  const end = lineEnd < 0 ? text.length : lineEnd;
+  return { line: text.slice(index, end), end };
+}
+
+/**
+ * 046 R-611, R-612: a one-line block at line start `index` - a file without text (named by what comes
+ * before its last ` (<type>, <size>)`) or a picture's name line - and where it ends.
+ */
+function oneLineAt(text: string, index: number): { chip: ConversationAttachmentSummary; end: number } | undefined {
+  const { line, end } = lineAt(text, index);
+  if (line.startsWith(PICTURE_HEADER)) {
+    const name = line.slice(PICTURE_HEADER.length).trim();
+    return name === "" ? undefined : { chip: chip("image", name), end };
+  }
+  if (!line.startsWith(FILE_HEADER)) return undefined;
+  const tail = NOT_READABLE_TAIL.exec(line);
+  if (tail === null || tail.index < FILE_HEADER.length) return undefined;
+  const body = line.slice(FILE_HEADER.length, tail.index);
+  const open = body.lastIndexOf(" (");
+  if (open < 0) return undefined;
+  return { chip: chip("file", body.slice(0, open).trim() || "file"), end };
+}
+
+/** Whether a file header is at `index`: a header line (`Attached file: <name>`) followed by a blank line, or a file without text. */
 const isFileHeaderAt = (text: string, index: number): boolean => {
   if (!text.startsWith(FILE_HEADER, index)) return false;
   const lineEnd = text.indexOf("\n", index);
-  return lineEnd >= 0 && text.startsWith("\n\n", lineEnd);
+  return (lineEnd >= 0 && text.startsWith("\n\n", lineEnd)) || oneLineAt(text, index) !== undefined;
 };
 
 /** What starts at line start `index`, and where it ends (before the newline that joined it to the next block). */
 function attachmentAt(text: string, index: number): { chip: ConversationAttachmentSummary; end: number } | undefined {
+  const oneLine = oneLineAt(text, index);
+  if (oneLine !== undefined) return oneLine;
   if (text.startsWith(PAGE_OPEN, index)) {
     PAGE_WRAPPER.lastIndex = index;
     const match = PAGE_WRAPPER.exec(text);
@@ -80,6 +121,32 @@ function attachmentAt(text: string, index: number): { chip: ConversationAttachme
   const open = header.lastIndexOf(" (");
   const named = open >= 0 && header.endsWith(")") ? { title: header.slice(0, open), url: header.slice(open + 2, -1) } : { title: header, url: "" };
   return { chip: chip("tab", named.title.trim() || named.url.trim() || "page"), end };
+}
+
+/**
+ * 046 R-612: in a replay, each `Attached picture: <name>` line is followed by the image block it names.
+ * The line already gave the picture's chip, so that image adds none; an image with no line waiting for it
+ * is shown as before (022 R-343). Lines and images are matched in order; anything other than the owner's
+ * replayed message (`reset`) ends the wait, so a line never claims an image of a later message.
+ */
+export class ReplayedPictures {
+  private named = 0;
+
+  /** The chips a replayed owner text carried: each picture chip now waits for its image. */
+  noteChips(attachments: readonly ConversationAttachmentSummary[]): void {
+    this.named += attachments.filter((attachment) => attachment.kind === "image").length;
+  }
+
+  /** A replayed image block: `true` when a line already showed it as a chip (show nothing more). */
+  takeImage(): boolean {
+    if (this.named === 0) return false;
+    this.named -= 1;
+    return true;
+  }
+
+  reset(): void {
+    this.named = 0;
+  }
 }
 
 /**

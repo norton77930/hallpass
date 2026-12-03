@@ -114,10 +114,13 @@ had been answered with a flat refusal since 0.3.0 — which in practice meant th
 JSON file by hand before the agent could be useful at all. The local host now holds the call and
 the panel asks, naming every file in full *and the directory each sits in*, because "from now on"
 remembers the directory rather than the file. Three answers: these files once, these directories
-from now on, decline. Neither compared product asks this — one has no upload at all, the other
-takes a path from the agent with no owner in the loop. The list remains writable only by the owner:
-nothing in the agent's request surface reads it or widens it, and a drive or share root is never
-added to it.
+from now on, decline. One compared product has no upload at all; the other asks a separate upload
+question per site before uploading (observed in its version 1.26.1120). The list remains writable only
+by the owner: nothing in the agent's request surface reads it or widens it, and a drive or share root
+is never added to it.
+
+A Hallpass side-panel agent does not use these directories at all: it uploads only the files, pictures
+and tab screenshots the owner attached in that conversation (spec 046).
 
 ## §4 Tab groups, banner and ownership
 

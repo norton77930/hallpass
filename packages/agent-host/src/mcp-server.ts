@@ -59,6 +59,8 @@ import { resolveBrowser, type BrowserResolution } from "./resolve-browser.js";
 import { CallRouter, KEEP_ALIVE_CAP_MS } from "./router.js";
 import { createScreenshotCache, SCREENSHOT_UPLOAD_SENTENCES } from "./screenshot-cache.js";
 import { readUploadConfig, resolveUploadFiles, type UploadCandidate } from "./upload-policy.js";
+import { preparePanelUpload } from "./panel-upload.js";
+import { uploadStorePath } from "./upload-store.js";
 import { createUploadConfigStore } from "./upload-config-store.js";
 import { createTerminalConsent } from "./terminal-consent.js";
 
@@ -532,6 +534,17 @@ const PANEL_NOT_ADMITTED_HINT =
 /** 019 R-321: a panel server's browser is the one the broker named; it cannot be changed or asked about. */
 const PANEL_BROWSER_FIXED_HINT =
   "This conversation was started from the Hallpass side panel and uses that browser only.";
+
+/**
+ * 046 R-609: the reason a side-panel session's `file_upload` is refused for naming a path or a file
+ * that is not one of the conversation's attachments; the contract's sentence rides as the hint.
+ */
+const PANEL_UPLOAD_REFUSED_REASON = "upload-not-attachment";
+/**
+ * 046 review N1: the reason a side-panel session's `file_upload` is refused for naming more bytes than
+ * one call carries; the hint says the total and the bound. An outside session keeps its own answer.
+ */
+const PANEL_UPLOAD_TOO_LARGE_REASON = "upload-too-large";
 
 type PanelIdentity = { token: string; browserId: string; conversationId: string; serverName?: string };
 
@@ -2345,6 +2358,11 @@ export async function startAgentMcpServer(): Promise<AgentMcpServer> {
    * two ways: a second copy is what would let the two drift apart (the contract suite asserts there
    * is none). `response` is the standalone answer, word for word; `hint` is the one thing a call that
    * then *succeeds* still has to be told (014 FR-186, S3 review F7).
+   *
+   * 046 R-609: for a side-panel session (`panel`), `file_upload` takes a path of its own at the top
+   * of its branch - bare attachment names, resolved only in the conversation's upload store - and
+   * never reaches the upload directories, the directory question or the list below. `upload_image`
+   * is the same for both: it reaches no local file.
    */
   async function prepareUpload(
     callId: string,
@@ -2380,6 +2398,38 @@ export async function startAgentMcpServer(): Promise<AgentMcpServer> {
       }
       args = request.data;
       const paths = request.data.paths as string[];
+      /**
+       * 046 R-609 (FR-664 - FR-666, contracts/panel-file-upload.md): a side-panel conversation's
+       * agent uploads only the owner's own attachments of that conversation, by the names it was
+       * told, from the conversation's upload store - and returns here, before anything below. So a
+       * page that talks it into naming a file finds no upload directory read, no directory question
+       * and no list written, whatever the site's mode: none of that is on this path.
+       *
+       * A store that cannot be named for the conversation holds nothing (the id is the broker's and
+       * always one segment, so this is fail-closed against a bug, not a case). Every refusal is
+       * `denied` with its sentence as the hint: the contract's two, and (046 review N1) too large as
+       * `upload-too-large` naming the total and the bound. The diagnostic carries the reason only.
+       */
+      if (panel !== undefined) {
+        let store: string | undefined;
+        try {
+          store = uploadStorePath(hostDataDirectory(), panel.conversationId);
+        } catch {
+          store = undefined;
+        }
+        const prepared = await preparePanelUpload({ paths, store });
+        if (!prepared.ok) {
+          log("agent.upload.panel-refused", prepared.reason);
+          return refuse({
+            callId,
+            outcome: "denied",
+            reason: prepared.reason === "too-large" ? PANEL_UPLOAD_TOO_LARGE_REASON : PANEL_UPLOAD_REFUSED_REASON,
+            hint: prepared.text,
+          });
+        }
+        const { paths: _named, ...kept } = args;
+        return { ok: true, args: { ...kept, files: prepared.files } };
+      }
       let resolved = await resolveUploadFiles(paths, await readUploadConfig());
       /**
        * The one refusal the owner can overturn (014 FR-193, contracts/upload-directory.md).

@@ -5,6 +5,11 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.31.0 — 2026-12-03
+
+- **A side-panel agent uploads only what you attached in that conversation (#91).** `file_upload` there takes the names of the files, pictures and tab screenshots you attached to the conversation, and never reads your upload directories; any other name or a path is refused and the agent is told what is attached. Agents outside the panel keep the upload directories and the questions as before.
+- **The composer accepts any file.** A file that is not text is kept for upload and is not read into the message; the agent is told its name.
+
 ## 0.30.5 — 2026-12-03
 
 - **Screenshot of this tab no longer switches your window (#101).** If you change tabs while the side panel's picture is waiting its turn behind the agent's, it is refused (press it again) instead of bringing the tab forward and putting yours back.

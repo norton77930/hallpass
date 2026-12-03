@@ -16,7 +16,12 @@ import {
   type ConversationCommand,
   type ConversationError,
 } from "@hallpass/contracts";
+import { ATTACHMENT_NAME_MAX_CHARS, MAX_NAME_NUMBER, numberedName, sanitizeAttachmentName } from "../attachment-names.js";
+import { isBareName, uniqueStoreName } from "../upload-store.js";
 import type { Clock, ClockTimer } from "./conversation.js";
+
+// R-339: the name rules live in `attachment-names.ts` (046 R-607); these stay importable from here.
+export { ATTACHMENT_NAME_MAX_CHARS, sanitizeAttachmentName };
 
 /**
  * 022 - one conversation's attachments on their way to the agent (R-337, R-339, R-340; SC-150,
@@ -29,9 +34,17 @@ import type { Clock, ClockTimer } from "./conversation.js";
  * it its final name, by an exclusive create (a hard link, else a copy
  * that refuses an existing name), so no copy is ever visible half-written and no existing file is
  * ever replaced. 042 R-568 (T1177 F7): `take` also reads a file's bytes and hands the broker its text - the
- * prompt carries the text, never a path - and refuses a file that is not text (strict UTF-8, no NUL) or is
- * longer than the tab-text bound; the tab is never written to a file (it supersedes 023 R-366). This
+ * prompt carries the text, never a path; the tab is never written to a file (it supersedes 023 R-366).
+ * 046 R-611 (supersedes R-568's refusal): a file that is not text (strict UTF-8, no NUL) or is longer than
+ * the tab-text bound is taken all the same, with no text - the prompt names it instead. This
  * store is the authority on the limits; the panel's own checks are only early, friendly refusals.
+ *
+ * 046 R-607, R-612: `take` also keeps every file and picture (a tab screenshot is a picture; the tab's
+ * text is not kept) in the conversation's upload store, `<data>\uploads\<conversationId>`, under the
+ * store's own unique name - the name the send hands on and the agent is told. A file is copied exclusively
+ * from its placed copy (never linked: the store is a snapshot the owner's later edits do not reach),
+ * a picture written exclusively from its bytes; a name another writer took first moves on to the next. A
+ * store write that fails refuses the send, and what this send placed and kept is removed again.
  *
  * No name from the panel decides a path: the final name is the sanitised last segment of the name
  * it gave, the folder is the conversation's own after `realpath`, and `hallpass-attachments` must
@@ -53,22 +66,15 @@ export const ATTACHMENTS_FOLDER = "hallpass-attachments";
 export const ATTACHMENT_IDLE_MS = 120_000;
 /** R-340: a finished attachment that was never sent is dropped after this long. */
 export const ATTACHMENT_EXPIRY_MS = 10 * 60_000;
-/** R-339: the most characters a saved name has, ` (n)` included. */
-export const ATTACHMENT_NAME_MAX_CHARS = 120;
-/** R-339: ` (2)` ... ` (999)`; past that the send is refused rather than a name overwritten. */
-const MAX_NAME_NUMBER = 999;
 /** The raw bytes 700 000 base64 characters hold. */
 const IMAGE_MAX_BYTES = (CONVERSATION_IMAGE_MAX_CHARS / 4) * 3;
 /** 50 000 UTF-16 code units are at most 150 000 bytes of UTF-8. */
 const TAB_MAX_BYTES = CONVERSATION_TEXT_FILE_MAX_BYTES;
 /**
- * T1177 G2: how much of a staged file is read to tell text from not-text. One UTF-8 character more than
- * the bound, so a file just over it is judged on bytes past the bound too; a character cut by the end of
- * the read is not counted as invalid (the decoder streams).
+ * T1177 G2: how much of a staged file is read to tell text from not-text. More than the bound's bytes, so
+ * a file that fills the read is longer than any text the prompt carries (046 R-611: it goes without text).
  */
 const TEXT_PROBE_BYTES = TAB_MAX_BYTES + 4;
-/** An extension longer than this is not kept apart when a long name is shortened. */
-const EXTENSION_MAX_CHARS = 20;
 /** T618: what a part file is called, and the only names the stale sweep ever removes. */
 const PART_NAME = /^\.[A-Za-z0-9_-]{1,64}\.part$/u;
 /** T618: the wait before the one retry of removing a part file another process briefly held. */
@@ -80,7 +86,8 @@ export type AttachPiece = Omit<AttachCommand["payload"], "conversationId">;
 
 /**
  * What a send hands the prompt and the owner's bubble, in the order the send named them. A file's
- * `text` (042 R-568) is what the prompt carries; its `path` is only the owner's bubble's.
+ * `text` (042 R-568) is what the prompt carries, absent for a file that is not text (046 R-611); its
+ * `path` is only the owner's bubble's. A file's and a picture's `name` is its upload-store name (046 R-607).
  */
 export type ReadyAttachment =
   | { kind: "image"; id: string; name: string; size: number; mimeType: string; data: string; thumbnail?: string }
@@ -94,7 +101,7 @@ export type ReadyAttachment =
       text: string;
       cut: boolean;
     }
-  | { kind: "file"; id: string; name: string; size: number; path: string; text: string };
+  | { kind: "file"; id: string; name: string; size: number; path: string; text?: string };
 
 /** The file a ready attachment put in the folder, if any. */
 const placedPath = (attachment: ReadyAttachment): string | undefined => (attachment.kind === "file" ? attachment.path : undefined);
@@ -149,6 +156,8 @@ const nodeFs: AttachmentFs = {
 export type AttachmentStoreOptions = {
   /** The conversation's folder (a project folder, or its scratch folder). */
   folder: string;
+  /** 046 R-607: the conversation's upload store (`uploadStorePath`), made on the first take that keeps something. */
+  uploadStore: string;
   clock: Clock;
   idleMs?: number;
   expiryMs?: number;
@@ -156,6 +165,8 @@ export type AttachmentStoreOptions = {
   log?: (code: string, detail?: string) => void;
   /** Wall-clock now, compared with part files' modification times by the stale sweep. */
   wallNow?: () => number;
+  /** 046 R-607: the first free name in the store for a wanted one (`uniqueStoreName`); injectable for a test. */
+  storeName?: (store: string, wanted: string) => Promise<string | undefined>;
 };
 
 type Staged = {
@@ -187,54 +198,6 @@ const errorCode = (error: unknown): string | undefined =>
   error && typeof error === "object" ? ((error as { code?: unknown }).code as string | undefined) : undefined;
 
 /* ------------------------------------------------------------------------------------------- */
-/* Names (R-339)                                                                                */
-/* ------------------------------------------------------------------------------------------- */
-
-/** What Windows refuses in a file name: `<>:"/\|?*` and control characters. */
-const REFUSED_CHARACTERS = /[<>:"/\\|?*\u0000-\u001f\u007f]/gu;
-/** Device names, whatever follows the first dot; `COM¹` and kin are devices too. */
-const DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])$/iu;
-const TRAILING_DOTS_AND_SPACES = /[. ]+$/u;
-
-const codePoints = (text: string) => Array.from(text);
-
-/** `stem` and `.ext` of a name; a leading dot is part of the stem, a long "extension" is not one. */
-function splitExtension(name: string): { stem: string; extension: string } {
-  const dot = name.lastIndexOf(".");
-  if (dot <= 0) return { stem: name, extension: "" };
-  const extension = name.slice(dot);
-  if (codePoints(extension).length > EXTENSION_MAX_CHARS) return { stem: name, extension: "" };
-  return { stem: name.slice(0, dot), extension };
-}
-
-/** `stem` + `suffix` + `extension` within the name bound, the stem giving way. */
-function fit(stem: string, suffix: string, extension: string): string {
-  const room = ATTACHMENT_NAME_MAX_CHARS - codePoints(suffix).length - codePoints(extension).length;
-  const cut = codePoints(stem).slice(0, Math.max(room, 1)).join("").replace(TRAILING_DOTS_AND_SPACES, "");
-  return `${cut === "" ? "attachment" : cut}${suffix}${extension}`;
-}
-
-/**
- * R-339: the name a file is saved under. The last path segment of what the panel gave, refused
- * characters replaced with `_`, trailing dots and spaces trimmed, a device name prefixed with `_`,
- * at most 120 characters (the extension kept); nothing left becomes `attachment`.
- */
-export function sanitizeAttachmentName(raw: string): string {
-  const last = raw.split(/[\\/]/u).at(-1) ?? "";
-  const name = last.replace(REFUSED_CHARACTERS, "_").replace(TRAILING_DOTS_AND_SPACES, "");
-  if (name === "") return "attachment";
-  const device = DEVICE_NAME.test((name.split(".")[0] ?? "").trimEnd());
-  const { stem, extension } = splitExtension(device ? `_${name}` : name);
-  return fit(stem, "", extension);
-}
-
-/** `data (2).csv` for `data.csv`, within the name bound. */
-function numberedName(name: string, n: number): string {
-  const { stem, extension } = splitExtension(name);
-  return fit(stem, ` (${n})`, extension);
-}
-
-/* ------------------------------------------------------------------------------------------- */
 /* The store                                                                                    */
 /* ------------------------------------------------------------------------------------------- */
 
@@ -248,6 +211,8 @@ export class AttachmentStore {
   private swept = false;
   /** T618: part files already placed under their final name whose removal failed; retried later. */
   private readonly leftovers = new Set<string>();
+  /** 046 R-607: where each attachment a take handed on was kept in the upload store, for `discard`. */
+  private readonly keptPaths = new WeakMap<ReadyAttachment, string>();
   private lastPiece: number | undefined;
 
   constructor(private readonly options: AttachmentStoreOptions) {
@@ -525,15 +490,24 @@ export class AttachmentStore {
     };
     for (const staged of chosen) {
       if (staged.kind === "image") {
-        ready.push({
+        // 046 R-612: a picture (a tab screenshot too) is kept from its bytes under the store's name.
+        const bytes = Buffer.concat(staged.chunks);
+        const kept = await this.keep(sanitizeAttachmentName(staged.name), { bytes });
+        if (!kept.ok) {
+          await this.removePlaced(ready);
+          return kept;
+        }
+        const picture: ReadyAttachment = {
           kind: "image",
           id: staged.id,
-          name: staged.name,
+          name: basename(kept.value!),
           size: staged.declaredSize,
           mimeType: staged.mimeType!,
-          data: Buffer.concat(staged.chunks).toString("base64"),
+          data: bytes.toString("base64"),
           ...(staged.thumbnail === undefined ? {} : { thumbnail: staged.thumbnail }),
-        });
+        };
+        this.keptPaths.set(picture, kept.value!);
+        ready.push(picture);
         continue;
       }
       if (staged.kind === "tab") {
@@ -541,7 +515,7 @@ export class AttachmentStore {
         ready.push({ kind: "tab", id: staged.id, name: staged.name, size: staged.declaredSize, ...staged.tab!, text });
         continue;
       }
-      // 042 R-568: the file's text goes in the prompt, so a file that is not text is refused before it is placed.
+      // 042 R-568: a text file's text goes in the prompt; 046 R-611: a file that is not text goes without it.
       const read = await this.readText(staged);
       if (!read.ok) {
         await this.removePlaced(ready);
@@ -553,14 +527,23 @@ export class AttachmentStore {
         await this.removePlaced(ready);
         return placed;
       }
-      ready.push({
+      // 046 R-607: every file, text or not, is kept in the store, named from its placed copy.
+      const kept = await this.keep(basename(placed.value!), { source: placed.value! });
+      if (!kept.ok) {
+        await this.fs.unlink(placed.value!).catch(() => undefined);
+        await this.removePlaced(ready);
+        return kept;
+      }
+      const file: ReadyAttachment = {
         kind: "file",
         id: staged.id,
-        name: basename(placed.value!),
+        name: basename(kept.value!),
         size: staged.declaredSize,
         path: placed.value!,
-        text: read.value!,
-      });
+        ...(read.value === undefined ? {} : { text: read.value }),
+      };
+      this.keptPaths.set(file, kept.value!);
+      ready.push(file);
     }
     for (const staged of chosen) {
       staged.timer?.cancel();
@@ -571,33 +554,71 @@ export class AttachmentStore {
 
   /**
    * 042 R-568 (T1177 F7, G2): a staged file's text - strict UTF-8, no NUL byte, at most the tab-text bound
-   * (`CONVERSATION_TAB_TEXT_MAX_CHARS` characters). Anything else is refused with the file's name as the
-   * `detail`, which the panel puts into its own words. What the file is comes before how big it is: only
-   * the first bytes past the bound are read, and a file that is not text there is `attachment-not-text`
-   * whatever its size; a text file over the bound is `attachment-text-too-large`. A file that cannot be
-   * read back is a write failure.
+   * (`CONVERSATION_TAB_TEXT_MAX_CHARS` characters). 046 R-611: anything else is no refusal any more but a
+   * file without text (`value` undefined), which the prompt names instead of quoting. Only the first bytes
+   * past the bound are read. A file that cannot be read back is a write failure.
    */
   private async readText(staged: Staged): Promise<AttachmentOutcome<string>> {
-    const name = sanitizeAttachmentName(staged.name);
     let bytes: Buffer;
     try {
       bytes = await this.fs.readPrefix(staged.partPath!, TEXT_PROBE_BYTES);
     } catch (error) {
       return this.writeFailure(error);
     }
-    if (bytes.includes(0)) return refuse("attachment-not-text", name);
-    // A file longer than what was read ends mid-stream, so a character cut at the end is not an error.
-    const whole = bytes.length < TEXT_PROBE_BYTES;
+    // More than was read is longer than the bound, so it is not carried as text whatever it holds.
+    if (bytes.length >= TEXT_PROBE_BYTES || bytes.includes(0)) return { ok: true };
     let text: string;
     try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: !whole });
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
-      return refuse("attachment-not-text", name);
+      return { ok: true };
     }
-    if (!whole || text.length > CONVERSATION_TAB_TEXT_MAX_CHARS) {
-      return refuse("attachment-text-too-large", name);
+    return text.length > CONVERSATION_TAB_TEXT_MAX_CHARS ? { ok: true } : { ok: true, value: text };
+  }
+
+  /**
+   * 046 R-607: one attachment into the conversation's upload store under the first free name there - an
+   * exclusive copy of `source` or `bytes` written exclusively. Never a hard link (046 review N3): the store
+   * is a snapshot of what was attached, so an owner's in-place edit of the copy in their folder, or a
+   * handle open on it, neither changes nor pins it. A name another writer took first (EEXIST) moves on
+   * to the next. Answers the kept path.
+   */
+  private async keep(wanted: string, from: { source: string } | { bytes: Buffer }): Promise<AttachmentOutcome<string>> {
+    const store = this.options.uploadStore;
+    try {
+      await this.fs.mkdir(store);
+    } catch (error) {
+      return this.keepFailure(error);
     }
-    return { ok: true, value: text };
+    for (let attempt = 0; attempt < MAX_NAME_NUMBER; attempt++) {
+      let name: string | undefined;
+      try {
+        name = await (this.options.storeName ?? uniqueStoreName)(store, wanted);
+      } catch (error) {
+        return this.keepFailure(error);
+      }
+      if (name === undefined) break;
+      // 046 review N4: a name is written only if the MCP server can read it back by that name (R-609).
+      if (!isBareName(name)) return this.keepFailure("not-bare-name");
+      const target = join(store, name);
+      try {
+        if ("bytes" in from) await this.fs.writeExclusive(target, from.bytes);
+        else await this.fs.copyExclusive(from.source, target);
+        return { ok: true, value: target };
+      } catch (error) {
+        if (errorCode(error) === "EEXIST") continue;
+        // The exclusive create did not find the name taken, so whatever is there now is this call's.
+        await this.fs.unlink(target).catch(() => undefined);
+        return this.keepFailure(error);
+      }
+    }
+    return refuse("attachment-write-failed", `Too many attachments named ${wanted} in this conversation already; rename it and attach it again.`);
+  }
+
+  /** `cause` is the failed operation's error, or a code of the store's own (`not-bare-name`). */
+  private keepFailure(cause: unknown): { ok: false; error: ConversationError } {
+    this.options.log?.("conversation.upload-store-write-failed", (typeof cause === "string" ? cause : errorCode(cause)) ?? "unknown");
+    return refuse("attachment-write-failed", "Hallpass could not keep the attachment for this conversation.");
   }
 
   /** The part file under its final name: exclusive, ` (n)` past a taken one, then the part removed. */
@@ -655,10 +676,13 @@ export class AttachmentStore {
     this.leftovers.add(part);
   }
 
+  /** What these attachments placed in the folder and (046 R-607) kept in the upload store goes again. */
   private async removePlaced(ready: readonly ReadyAttachment[]): Promise<void> {
     for (const attachment of ready) {
       const path = placedPath(attachment);
       if (path !== undefined) await this.fs.unlink(path).catch(() => undefined);
+      const kept = this.keptPaths.get(attachment);
+      if (kept !== undefined) await this.fs.unlink(kept).catch(() => undefined);
     }
   }
 

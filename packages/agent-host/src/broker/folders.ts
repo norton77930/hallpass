@@ -9,7 +9,7 @@ import { readHostJsonFile } from "./index-store.js";
 import { redact } from "./redact.js";
 import { runCommand, type RunResult } from "./run-command.js";
 import { EXPLORER_EXE, WINDOWS_POWERSHELL } from "./windows-programs.js";
-import { joinUnder } from "./data-path.js";
+import { joinUnder } from "../data-path.js";
 
 /**
  * The owner's folders and the conversations' scratch folders (019 T562; R-319, R-320, FR-303,

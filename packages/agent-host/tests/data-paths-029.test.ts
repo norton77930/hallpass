@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { adapterDirectory, installedAdapterDirectory, installPointerPath } from "../src/broker/agents.js";
-import { joinUnder } from "../src/broker/data-path.js";
+import { joinUnder } from "../src/data-path.js";
 import { scratchFolderPath } from "../src/broker/folders.js";
 import {
   agentStateDirectory,

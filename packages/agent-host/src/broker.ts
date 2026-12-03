@@ -23,6 +23,7 @@ import { createFolderActions, fileFolderList, folderListPath } from "./broker/fo
 import { conversationIndexPath, fileConversationIndex } from "./broker/index-store.js";
 import { agentModelsPath, fileModelStore } from "./broker/model-store.js";
 import { ConversationPool, spawnAgentProcess } from "./broker/conversation.js";
+import { sweepUploadStores, type SweepResult } from "./broker/upload-store-sweep.js";
 import { createListedTreesRemoval, installAgent, prepareAgentsAtStart, removeListedTrees, shippedManifestsDirectory } from "./broker/install.js";
 import { createKillOnCloseJob } from "./broker/job.js";
 import { installSkill, readSkillStates, type SkillEnvironment } from "./agent-skill.js";
@@ -207,6 +208,16 @@ async function main(): Promise<void> {
     return 0;
   });
   if (pruned > 0) log("broker.conversations-pruned", String(pruned));
+  // 046 R-608: upload stores whose conversation is no longer in the index go (after the prune, so its
+  // conversations' stores go too). An index that is absent or could not be read lists nothing - then
+  // the sweep removes nothing and says why (046 review N2; the sweep decides, before and after its listing).
+  const swept = await sweepUploadStores(dataDir, index, { indexPath: conversationIndexPath(dataDir), log }).catch((error: unknown): SweepResult => {
+    const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+    log("broker.upload-stores-sweep-failed", typeof code === "string" ? code : "unknown");
+    return { removed: 0, failed: 0 };
+  });
+  if (swept.skipped !== undefined) log("broker.upload-stores-sweep-skipped", swept.skipped);
+  else log("broker.upload-stores-swept", `${swept.removed}${swept.failed > 0 ? ` failed=${swept.failed}` : ""}`);
   const folders = fileFolderList({ path: folderListPath(dataDir), log });
   const folderActions = createFolderActions({ folders, log });
   const ports = defaultAgentPorts();

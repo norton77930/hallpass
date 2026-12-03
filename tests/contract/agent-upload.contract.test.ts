@@ -55,6 +55,20 @@ describe("T060 agent file upload contracts", () => {
     expectRejected(frame, { tabId: TAB, ref: "tgt-1", files: [] }, "an upload with no files");
   });
 
+  // 046/T1321 (FR-670): the rule a panel agent cannot discover by trying - its `paths` are the names
+  // of what the owner attached, not places on a disk. The input shape stays as the test above pins it.
+  it("tells the agent that in a side panel conversation paths are attachment names", () => {
+    const descriptors = contractExport<ReadonlyArray<{ name: string; description: string }>>(
+      "AGENT_TOOL_DESCRIPTORS",
+    );
+    const upload = descriptors.find((descriptor) => descriptor.name === "file_upload");
+    expect(upload?.description).toContain(
+      "In a Hallpass side panel conversation, `paths` are the names of files the owner attached in that " +
+        'conversation, exactly as given in "Attached file: ..." or "Attached picture: ...". The upload ' +
+        "directories are not used there.",
+    );
+  });
+
   it("bounds how many files and how much of them one call may carry", () => {
     const frame = args("file_upload");
     const file = (name: string) => ({ name, type: "text/plain", bytesBase64: "aGk=" });

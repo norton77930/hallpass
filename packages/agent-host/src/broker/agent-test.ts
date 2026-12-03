@@ -7,7 +7,7 @@ import type { AgentTestRunnerPort } from "./commands.js";
 import { Conversation, systemClock, type Clock, type LaunchResolution } from "./conversation.js";
 import { killTreeAsync } from "./run-command.js";
 import { writeLastTest } from "./shared-agent-state.js";
-import { joinUnder } from "./data-path.js";
+import { joinUnder } from "../data-path.js";
 
 /**
  * 024 R-379 (D-024-10, FR-381): the settings page's Test of an agent - one short prompt to a copy of

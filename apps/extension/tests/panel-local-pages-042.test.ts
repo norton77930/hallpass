@@ -338,6 +338,31 @@ describe("042 FR-610: a side-panel agent cannot reach, capture, read or act on a
       }
     });
 
+    // 046 T1316 (FR-668 as amended by R-610): the host now sends a panel upload with its bytes already
+    // read, so the worker's page guard is the refusal for a local tab - before any runner, any page
+    // message or any question for the owner.
+    it("is refused a file_upload with its bytes prepared on a tab that shows a local file (046 T1316)", async () => {
+      const { port, runtime } = await composed();
+      await panelSession(port, runtime);
+      const sendMessage = vi.spyOn(chrome.tabs, "sendMessage");
+      const executeScript = vi.spyOn(chrome.scripting, "executeScript");
+      const files = [{ name: "form.pdf", type: "application/pdf", bytesBase64: Buffer.from("%PDF-form").toString("base64") }];
+
+      port.emit(call(PANEL_SESSION, "c-up", "file_upload", { tabId: FILE_TAB, ref: "e1", files }));
+
+      expect(await answered(port, "c-up")).toEqual({
+        callId: "c-up",
+        outcome: "not-actionable",
+        reason: "restricted-page",
+        refusal: { reason: "restricted-page" },
+        hint: LOCAL_PAGE_HINT,
+      });
+      expect(sendMessage, "the content runtime was called").not.toHaveBeenCalled();
+      expect(executeScript, "a script was injected").not.toHaveBeenCalled();
+      expect(fake.commands, "the debugger was used").toEqual([]);
+      expect(runtime.prompts.current(), "a card was raised").toBeUndefined();
+    });
+
     it("is refused a navigation to a local file before Chrome is asked (b)", async () => {
       const { port, runtime } = await composed();
       await panelSession(port, runtime);
