@@ -5,6 +5,11 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.32.3 — 2026-12-08
+
+- **No change to the extension or the host.** The 40-second video in the README is remade without the zoom: every shot shows the real screens at full size from sharper captures, and only the consent card gets one gentle push.
+- **Upgrade.** Nothing to do if you run 0.32.2.
+
 ## 0.32.2 — 2026-12-07
 
 - **Hallpass has an icon.** The toolbar, the extensions menu and `chrome://extensions` now show the Hallpass logo, an indigo pass with a check, instead of a grey letter.

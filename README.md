@@ -112,7 +112,7 @@ that is in [docs/design-notes.md](docs/design-notes.md).
 
 The whole idea in 40 seconds:
 
-https://github.com/user-attachments/assets/4db21163-fcdf-4645-83a2-1ac3d7d5bc45
+https://github.com/user-attachments/assets/4f31c164-1ff8-4099-b5b2-82092e157ccb
 
 ## Install
 

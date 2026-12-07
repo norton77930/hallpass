@@ -26,6 +26,14 @@ import { expect, test, type PackagedWorker } from "../fixtures/packaged-extensio
  * PNG per promo still (composite, `-page` and `-panel`) with a `manifest.json`. HALLPASS_FFMPEG names ffmpeg when it is
  * not on the PATH.
  *
+ * Sharper stills for the promo: run the spec with `HALLPASS_README_SHOTS_SCALE=2.5` (the browser is started as above;
+ * 2.5 is 2x the pixels of the machine's usual 1.25 display scale, 2 is accepted too).
+ * The layout stays the same in CSS pixels (same window, same panel width); each photograph (page, panel, settings
+ * page) is taken at an emulated device pixel ratio of 2 or 2.5 on its own CDP session, so it is rendered at 2x, not
+ * upscaled (`--force-device-scale-factor=2` does not do: the 1280x880 window no longer fits the screen). The
+ * pictures go to `.scratch/promo-material-2x/<en|zh-TW>/` (same ids and manifest shape); the GIFs of such a run are
+ * written under `.scratch/readme-shots-out-2x/`, never to `docs/media`.
+ *
  * The sites are `shop.example`, `docs.example`, `forms.example` and `bank.example`: reserved names the test browser
  * resolves to `tests/harness/readme-sites.ts` (`readme-shots-browser.mjs`). Each picture is a page half and a panel half:
  * the page is photographed by the extension's own `captureVisibleTab` (a Playwright screenshot of an agent tab hung in
@@ -38,9 +46,16 @@ const ui = (key: string): string => lookup(key, locale);
 const LOC = locale === "zh-TW" ? "zh-TW" : "en";
 
 const REPO = process.cwd();
-const MEDIA = join(REPO, "docs", "media");
-const WORK = join(REPO, ".scratch", "readme-shots-out", LOC);
-const PROMO = join(REPO, ".scratch", "promo-material", LOC);
+/** Device scale of the shots: 1 (the README media) or the emulated ratio of the promo stills (2.5 = 2x the 1.25 display scale). */
+const SCALE = ((): number => {
+  const asked = Number(process.env.HALLPASS_README_SHOTS_SCALE);
+  return Number.isFinite(asked) && asked > 1 ? asked : 1;
+})();
+const SCALED = SCALE !== 1;
+const SUFFIX = SCALED ? "-2x" : "";
+const MEDIA = SCALED ? join(REPO, ".scratch", "readme-shots-out-2x", LOC, "media") : join(REPO, "docs", "media");
+const WORK = join(REPO, ".scratch", `readme-shots-out${SUFFIX}`, LOC);
+const PROMO = join(REPO, ".scratch", `promo-material${SUFFIX}`, LOC);
 const GIF_WIDTH = 1100;
 const GIF_BUDGET_BYTES = 4 * 1024 * 1024;
 const STACK_HEIGHT = 720;
@@ -280,8 +295,14 @@ async function openScene(fixtures: Fixtures, name: string) {
     const visible = await panel.evaluatePanel(VISIBLE_TEXT);
     const leak = namesThisAccount(typeof visible === "string" ? visible : "");
     expect(leak, `${file}: the panel shows ${JSON.stringify(leak)}`).toBeUndefined();
+    if (SCALED) {
+      const box = (await panel.evaluatePanel(`({width:innerWidth,height:innerHeight})`)) as { width: number; height: number };
+      await panel.sendToPanel("Emulation.setDeviceMetricsOverride", { ...box, deviceScaleFactor: SCALE, mobile: false });
+      await sleep(400);
+    }
     const shot = await panel.sendToPanel("Page.captureScreenshot", { format: "png" });
     const data = (shot.result as { data?: string } | undefined)?.data;
+    if (SCALED) await panel.sendToPanel("Emulation.clearDeviceMetricsOverride", {});
     expect(data, JSON.stringify(shot).slice(0, 300)).toBeTruthy();
     await panel.sendToPanel("Emulation.setEmulatedMedia", { features: [] });
     const path = join(dir, file);
@@ -306,7 +327,7 @@ async function openScene(fixtures: Fixtures, name: string) {
       const index = String(frames.length).padStart(2, "0");
       let page: string | undefined;
       if (tabId !== undefined) {
-        const bytes = await captureTab(worker, tabId);
+        const bytes = SCALED ? await captureTab2x(worker, context, tabId) : await captureTab(worker, tabId);
         page = join(dir, `${index}-page.png`);
         writeFileSync(page, bytes);
         log(`${name}: ${index}-page.png is ${pngSize(page).width}x${pngSize(page).height}`);
@@ -328,7 +349,8 @@ async function openScene(fixtures: Fixtures, name: string) {
           if (element.children.length === 0 && /config\.json|[A-Z]:\\/.test(element.textContent ?? "")) element.style.visibility = "hidden";
         }
       });
-      await driver.page.screenshot({ path: page });
+      if (SCALED) writeFileSync(page, await shootPage2x(context, driver.page));
+      else await driver.page.screenshot({ path: page });
       const panelFile = await shootPanel(`${index}-panel.png`);
       record({ name: index, hold, page, panel: panelFile, note }, still);
     },
@@ -431,6 +453,34 @@ async function captureTab(worker: PackagedWorker, tabId: number): Promise<Buffer
   }, tabId);
   expect(dataUrl, "captureVisibleTab answered nothing").toMatch(/^data:image\/png;base64,/u);
   return Buffer.from(dataUrl.slice("data:image/png;base64,".length), "base64");
+}
+
+/** The tab as `captureTab` shows it, photographed at an emulated device pixel ratio of 2 (rendered at that ratio, not scaled up). */
+async function captureTab2x(worker: PackagedWorker, context: BrowserContext, tabId: number): Promise<Buffer> {
+  await showTab(worker, tabId);
+  await sleep(700);
+  const url = await worker.evaluate(async (id: number) => (await chrome.tabs.get(id)).url ?? "", tabId);
+  const page = context.pages().find((candidate) => candidate.url() === url);
+  expect(page, `no page for the tab ${tabId} at ${url}`).toBeDefined();
+  await page!.bringToFront();
+  return shootPage2x(context, page!);
+}
+
+/** One page's viewport at the emulated device pixel ratio, the CSS size unchanged; the override is cleared again. */
+async function shootPage2x(context: BrowserContext, page: Page): Promise<Buffer> {
+  const box = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  const cdp = await context.newCDPSession(page);
+  try {
+    await cdp.send("Emulation.setDeviceMetricsOverride", { ...box, deviceScaleFactor: SCALE, mobile: false });
+    await sleep(500);
+    const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
+    const bytes = Buffer.from(shot.data, "base64");
+    expect(bytes.readUInt32BE(16), `the picture is not at device scale ${SCALE}`).toBe(Math.round(box.width * SCALE));
+    return bytes;
+  } finally {
+    await cdp.detach().catch(() => undefined);
+  }
 }
 
 async function groupTitles(worker: PackagedWorker): Promise<string[]> {

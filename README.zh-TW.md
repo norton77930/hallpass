@@ -108,7 +108,7 @@ Claude in Chrome 會逐動作詢問，但只服務 Claude，且需要付費的 A
 
 40 秒看完整個概念：
 
-https://github.com/user-attachments/assets/f26b70dd-7d13-4ab5-9185-0ed1d7f7c3f1
+https://github.com/user-attachments/assets/1b5ecdb0-83f3-4b31-84c9-27f6fce0ea9a
 
 ## 安裝
 

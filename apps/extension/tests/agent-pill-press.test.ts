@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HELD_HINT } from "@hallpass/contracts";
 import type { AgentPortLike } from "../src/service-worker/agent-bridge.js";
@@ -81,6 +82,25 @@ type Fake = {
   press(message: unknown, sender: ContentSender): { returned: unknown; reply: Promise<unknown>; replies: unknown[] };
 };
 
+/**
+ * The worker reaches the browser through the global `chrome`, and a composed runtime is never stopped, so
+ * the work one test's runtime still has in flight (a redraw queued behind a storage read, a timer) would
+ * land on whichever test's stub `chrome` is the global by then. Each stub is therefore the store of the
+ * async context its test installed it in: what that test's runtime starts, whenever it runs, keeps
+ * reaching that test's stub and no other. `latestChrome` answers code running outside any test's context.
+ */
+const chromeOfContext = new AsyncLocalStorage<object>();
+let latestChrome: object | undefined;
+const chromeByContext = new Proxy(
+  {},
+  {
+    get: (_target, key) => {
+      const stub = chromeOfContext.getStore() ?? latestChrome;
+      return stub === undefined ? undefined : Reflect.get(stub, key);
+    },
+  },
+);
+
 function installChrome(seed: { local?: Record<string, unknown>; session?: Record<string, unknown> } = {}): Fake {
   const local: Record<string, unknown> = seed.local ?? {};
   const session: Record<string, unknown> = seed.session ?? {};
@@ -154,7 +174,7 @@ function installChrome(seed: { local?: Record<string, unknown>; session?: Record
     },
   });
   let nextGroupId = 100;
-  (globalThis as { chrome?: unknown }).chrome = {
+  const stub = {
     storage: {
       local: {
         ...area(local),
@@ -233,6 +253,9 @@ function installChrome(seed: { local?: Record<string, unknown>; session?: Record
       onDetach: { addListener() {} },
     },
   };
+  latestChrome = stub;
+  chromeOfContext.enterWith(stub);
+  (globalThis as { chrome?: unknown }).chrome = chromeByContext;
   return fake;
 }
 
@@ -850,14 +873,11 @@ describe("T1008 a press on the pill", () => {
     it("draws a panel session's card idle between turns and acting while its turn runs", async () => {
       const { fake, port } = await panelSession();
       /**
-       * The modes the tab was told, a repeat of the same mode counted once: an earlier test's runtime is
-       * never stopped and still reaches this test's fake `chrome`, so it may redraw the same session's
-       * tab with the mode it already shows.
+       * The modes the tab was told, every message counted: an earlier test's runtime is never stopped,
+       * but it reaches only its own test's `chrome`, so none of these is a redraw of its.
        */
       const modes = () =>
-        messagesTo(fake, "indicator")
-          .map((sent) => `${String(sent.message.mode)}/${String(sent.message.kind)}`)
-          .filter((mode, at, all) => at === 0 || all[at - 1] !== mode);
+        messagesTo(fake, "indicator").map((sent) => `${String(sent.message.mode)}/${String(sent.message.kind)}`);
       await vi.waitFor(() => expect(modes()).toEqual(["idle/panel"]));
 
       port.emit(overviewIn("running"));
