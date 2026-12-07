@@ -117,6 +117,9 @@ export const PAIRED = {
   acceptedAt: "2026-09-13T00:00:00.000Z",
 };
 
+/** A sample location of the MCP server, as the helper reports it in `relay-started` (047 FR-693). */
+export const MCP_SERVER = "D:\\hallpass\\host\\mcp-server.js";
+
 /** A paired, connected, idle browser: the base every other state is one field away from. */
 export const IDLE: AgentPanelState = {
   paired: [PAIRED],

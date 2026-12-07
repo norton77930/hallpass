@@ -4,6 +4,8 @@ import { panelAgents, type SettingsState } from "@hallpass/contracts";
 import { prototypeAState } from "./fixtures/settings-prototype-a.js";
 import { NOW, renderSettings, ui, withAgent } from "./fixtures/settings-harness.js";
 import { agentState } from "../src/settings/agent-model.js";
+import { overviewModel } from "../src/settings/overview-model.js";
+import { makeTranslate } from "../src/settings/settings-text.js";
 import { signInStepOf } from "../src/agent-entries.js";
 
 /**
@@ -11,8 +13,12 @@ import { signInStepOf } from "../src/agent-entries.js";
  * offered entries only, says where coding agents reach Hallpass instead (the MCP route), and no longer
  * has the extra MCP servers for side-panel conversations (spec 027) - only a one-line pointer.
  * 044: the one offered entry is Usher, and the note on the section says the MCP route in general terms.
+ * 047 R-617: that note is now the Outside agents tab's description, the pointer opens that tab, and what the
+ * side list's summary counted is the Overview's (`overviewModel`).
  */
 afterEach(cleanup);
+
+const overviewOf = (value: SettingsState) => overviewModel(value, makeTranslate("en-US"), (agent) => (agent === "usher" ? "Usher" : agent));
 
 const OFFERED = panelAgents().map((entry) => entry.id);
 const state = (): SettingsState => prototypeAState(NOW);
@@ -29,26 +35,27 @@ describe("T1169 the Agents section", () => {
   });
 
   for (const language of ["en-US", "zh-TW"] as const) {
-    it(`says coding agents reach Hallpass over MCP and points to the pairing steps (${language})`, () => {
-      const { container, routes } = renderSettings({ appearance: { theme: "system", language } });
+    it(`says coding agents reach Hallpass over MCP, as the Outside agents tab's description (${language})`, () => {
+      const usher = renderSettings({ appearance: { theme: "system", language } });
+      // No note box on the Usher tab any more (047 R-617, R-621).
+      expect(usher.container.querySelector(".note[data-note=mcp-route]")).toBeNull();
+      usher.unmount();
 
-      const note = container.querySelector<HTMLElement>("[data-note=mcp-route]")!;
-      expect(note.textContent).toContain(ui("settings.agents.mcpNote", {}, language));
-      fireEvent.click(within(note).getByRole("button", { name: ui("settings.agents.mcpLink", {}, language) }));
-      expect(routes).toEqual([{ section: "sites" }]);
+      const { container } = renderSettings({ route: "outside", appearance: { theme: "system", language } });
+      expect(container.querySelector(".sec-head p")?.textContent).toBe(ui("settings.tabs.outside.desc", {}, language));
+      expect(ui("settings.tabs.outside.desc", {}, language)).toMatch(/MCP/u);
     });
   }
 
-  it("counts only the offered agents in the navigation summary", () => {
-    const { container } = renderSettings();
-
-    const nav = container.querySelector<HTMLElement>("[data-section=agents]")!;
-    expect(nav.textContent).toContain(`/${OFFERED.length}`);
-    expect(container.querySelector(".side-sum")?.textContent).toContain(ui("settings.summary.ready", { ready: 1, total: OFFERED.length }));
+  it("counts only the offered agents on the Overview", () => {
+    const withRetired: SettingsState = { ...state(), agents: [...state().agents, { agent: "claude-code", availability: "needs-install" }] };
+    const overview = overviewOf(withRetired);
+    expect(overview.verdict).toBe("fine");
+    expect(overview.tiles.find((tile) => tile.id === "usher")?.valueText).toBe(ui("settings.state.ready"));
   });
 
   it("a route to a retired agent's card opens the section without a card", () => {
-    const { container } = renderSettings({ route: { section: "agents", agent: "claude-code" } });
+    const { container } = renderSettings({ route: { section: "usher", agent: "claude-code" } });
 
     expect(container.querySelector("[data-agent=claude-code]")).toBeNull();
   });
@@ -68,7 +75,7 @@ describe("T1169 no extra servers for side-panel agents (FR-609)", () => {
     const pointer = container.querySelector<HTMLElement>("[data-note=mcp-route]")!;
     expect(pointer.textContent).toContain(ui("settings.tools.mcpRoute"));
     fireEvent.click(within(pointer).getByRole("button", { name: ui("settings.agents.mcpLink") }));
-    expect(routes).toEqual([{ section: "sites" }]);
+    expect(routes).toEqual([{ section: "outside" }]);
   });
 
   it("the tools table lists the offered agents only", () => {
@@ -100,10 +107,10 @@ describe("an agent that needs sign-in (042 R-559, FR-593)", () => {
     });
   }
 
-  it("is not counted as ready in the navigation summary", () => {
-    const { container } = renderSettings({ state: signedOut() });
-
-    expect(container.querySelector(".side-sum")?.textContent).toContain(ui("settings.summary.ready", { ready: 0, total: OFFERED.length }));
+  it("is not counted as ready on the Overview: it is a thing that needs the owner", () => {
+    const overview = overviewOf(signedOut());
+    expect(overview.items.map((item) => [item.id, item.titleKey])).toEqual([["usher", "settings.overview.item.signIn.title"]]);
+    expect(overview.tiles.find((tile) => tile.id === "usher")?.valueText).toBe(ui("settings.state.needsSignIn"));
   });
 });
 
@@ -117,7 +124,9 @@ describe("an agent the broker is still checking (042 `checking`)", () => {
     expect(card.getAttribute("data-state")).toBe("checking");
     expect(within(card).getByText(ui("settings.state.checking"))).toBeTruthy();
     expect(card.textContent).not.toContain(signInStepOf("usher", "en-US"));
-    expect(container.querySelector(".side-sum")?.textContent).toContain(ui("settings.summary.ready", { ready: 0, total: OFFERED.length }));
+    // Not ready, and not a thing the owner must do yet.
+    expect(overviewOf(checking).items).toEqual([]);
+    expect(overviewOf(checking).tiles.find((tile) => tile.id === "usher")?.valueText).toBe(ui("settings.state.checking"));
   });
 
   it("a card first seen as checking opens when the answer needs the owner (Needs sign-in): its sign-in step is on show", () => {

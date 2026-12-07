@@ -18,10 +18,14 @@ const NOTE_KEYS: Record<ToolsStatus, string> = {
  * agents use the browser tools"), above a table that only reports - which agent can use the tools and,
  * when it cannot, why. The switch shows what the worker last projected; a press only asks, exactly as
  * the side panel's own switch does, so the two never disagree about the consent.
+ *
+ * 047 R-617: shown under the Usher card on the Usher tab, with its own heading; the MCP-route pointer opens
+ * the Outside agents tab.
  */
 export function BrowserToolsSection(): ReactElement {
   const { state, t, run, nameOf, navigate } = useSettings();
   const noteId = useId();
+  const headingId = useId();
   const granted = state.consent === "granted";
   const note = state.consent === "granted" ? "settings.tools.switchOn" : state.consent === "withdrawn" ? "settings.tools.switchOff" : "settings.tools.switchUnknown";
   const entries = agentOrder().flatMap((agent) => {
@@ -31,7 +35,8 @@ export function BrowserToolsSection(): ReactElement {
   const helperProblem = state.agentsUnavailable !== undefined || entries.length === 0;
 
   return (
-    <div className="stack narrow" data-section-body="tools" data-consent={state.consent}>
+    <section className="stack narrow tools-section" data-section-body="tools" data-consent={state.consent} aria-labelledby={headingId}>
+      <h3 id={headingId}>{t("settings.nav.tools")}</h3>
       <div className="blk">
         <div className="row-item boxed" data-tools-switch-card>
           <span className="grow">
@@ -89,10 +94,10 @@ export function BrowserToolsSection(): ReactElement {
       {/* 042 FR-609, R-565: side-panel agents get no extra MCP servers (spec 027's section is gone); more tools come over the MCP route. */}
       <p className="meta" data-note="mcp-route">
         {t("settings.tools.mcpRoute")}{" "}
-        <button type="button" className="btn" onClick={() => navigate({ section: "sites" })}>
+        <button type="button" className="btn" onClick={() => navigate({ section: "outside" })}>
           {t("settings.agents.mcpLink")}
         </button>
       </p>
-    </div>
+    </section>
   );
 }

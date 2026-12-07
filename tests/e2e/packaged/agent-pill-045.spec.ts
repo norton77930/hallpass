@@ -16,7 +16,7 @@ import { expect, readLiveBrowserRecords, test, type PackagedWorker } from "../fi
 /**
  * 045 / T1291, T1292 - the page indicator's captures (one PNG per visual gate) and its live checks.
  *
- * Rerunnable command (PowerShell; the private-browser recipe of CLAUDE.md "Browser suites" - the skill
+ * Rerunnable command (PowerShell; the private-browser recipe of CONTRIBUTING.md "Tests" - the skill
  * `.claude/skills/verify-hallpass` starts the browser with the private LOCALAPPDATA and the page fixtures).
  * The pill's words come from the browser's own UI language, so each locale is its own launch:
  *

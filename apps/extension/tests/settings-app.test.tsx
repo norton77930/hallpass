@@ -91,7 +91,8 @@ const mount = async (): Promise<ReturnType<typeof render>> => {
 const sentCommands = (port: ReturnType<typeof installChrome>) => port.sent.map((message) => settingsCommandSchema.parse(message));
 
 beforeEach(() => {
-  window.location.hash = "";
+  // 047 R-617: an empty hash opens the Overview; these tests press buttons on Usher's card, so they start there.
+  window.location.hash = "#usher";
 });
 afterEach(() => {
   cleanup();
@@ -189,7 +190,7 @@ describe("the connector: commands and their results", () => {
     const port = installChrome();
     await mount();
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(ui("settings.nav.connection")) }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(ui("settings.tabs.connection")) }));
     expect(sentCommands(port).filter((command) => command.type === "ui.conversation.diagnostics")).toHaveLength(0);
     const block = document.querySelector("[data-diag='usher']") as HTMLElement;
     await act(async () => {
@@ -250,7 +251,7 @@ describe("the connector: the address bar", () => {
     const port = installChrome();
     await mount();
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(ui("settings.nav.sites"));
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(ui("settings.tabs.sites"));
     expect(document.querySelector("[data-site='https://github.com']")?.className).toContain("flash");
   });
 
@@ -258,14 +259,28 @@ describe("the connector: the address bar", () => {
     const port = installChrome();
     await mount();
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(ui("settings.nav.tools")) }));
-    expect(window.location.hash).toBe("#tools");
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(ui("settings.nav.tools"));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(ui("settings.tabs.outside")) }));
+    expect(window.location.hash).toBe("#outside");
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(ui("settings.tabs.outside"));
     act(() => {
       window.location.hash = "#connection";
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(ui("settings.nav.connection"));
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(ui("settings.tabs.connection"));
+  });
+
+  it("opens the Overview for an empty hash, and Usher for an old address (047 FR-683)", async () => {
+    window.location.hash = "";
+    const port = installChrome();
+    await mount();
+    port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
+    expect(document.querySelector("[data-section-body='overview']")).not.toBeNull();
+    act(() => {
+      window.location.hash = "#tools";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(ui("settings.tabs.usher"));
+    expect(document.querySelector("[data-section-body='tools']")).not.toBeNull();
   });
 });
 
@@ -290,6 +305,7 @@ describe("the connector: the appearance", () => {
 
   it("applies a choice once the worker has taken it", async () => {
     const port = installChrome();
+    window.location.hash = "#connection"; // 047 R-617: the appearance block is on Connection & diagnostics
     await mount();
     port.emit({ type: "worker.settings.state", payload: prototypeAState(NOW) });
     await act(async () => {

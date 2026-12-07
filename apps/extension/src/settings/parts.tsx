@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from "react";
 import type { ConversationAgent } from "@hallpass/contracts";
+import { AttentionMark } from "../ui-shared/AttentionMark.js";
 
 /**
  * 024: the small pieces more than one section uses - the switch (the 006/019 `role="switch"` button
@@ -45,7 +46,10 @@ export function Avatar(props: { agent: ConversationAgent; name: string; size?: "
 export type MarkKind = "ok" | "warn" | "bad" | "muted";
 const MARK_GLYPH: Record<MarkKind, string> = { ok: "✓", warn: "!", bad: "✕", muted: "–" };
 
+/** 047 R-616: a warning or an error is the shared attention badge; ok and muted keep the quiet glyph. */
 export function Mark(props: { kind: MarkKind }): ReactElement {
+  if (props.kind === "warn") return <AttentionMark severity="warning" />;
+  if (props.kind === "bad") return <AttentionMark severity="error" />;
   return (
     <span className={`mark ${props.kind}`} aria-hidden="true">
       {MARK_GLYPH[props.kind]}

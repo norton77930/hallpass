@@ -1,26 +1,13 @@
 import { useId, useState, type ReactElement } from "react";
-import type { SettingsState } from "@hallpass/contracts";
 import { normalizeBrowserName } from "../../browser-name.js";
 import { agentOrder } from "../agent-model.js";
 import { useSettings } from "../context.js";
-import { Mark, type MarkKind } from "../parts.js";
+import { Mark } from "../parts.js";
 import { AgentOutputs } from "./AgentOutputs.js";
+import { AppearanceBlock } from "./AppearanceBlock.js";
 import { writeClipboard } from "./clipboard.js";
-
-type HelperStatus = "connected" | "notConnected" | "needsUpdate";
-
-const HELPER_TEXT: Record<HelperStatus, { key: string; mark: MarkKind }> = {
-  connected: { key: "settings.connection.helperConnected", mark: "ok" },
-  notConnected: { key: "settings.connection.helperNotConnected", mark: "bad" },
-  needsUpdate: { key: "settings.connection.helperNeedsUpdate", mark: "warn" },
-};
-
-/** FR-395: not connected first; then too old (the host said so, or the pair does not match); else connected. */
-export function helperStatus(state: SettingsState): HelperStatus {
-  if (state.bridge !== "connected") return "notConnected";
-  if (state.agentsUnavailable === "host-outdated" || (state.versions.host !== undefined && !state.versions.match)) return "needsUpdate";
-  return "connected";
-}
+import { HELPER_TEXT, helperStatus, versionsText } from "./helper-status.js";
+import { McpSetupActions } from "./McpSetupActions.js";
 
 /**
  * 024 FR-387, FR-395, D-024-17: whether the helper is there, the versions, the browsers connected to
@@ -29,18 +16,15 @@ export function helperStatus(state: SettingsState): HelperStatus {
  *
  * Everything but the agents' lines comes from the extension, so a missing helper takes away only those
  * (and says why); the page does not stop.
+ *
+ * 047 R-617, FR-694: the tab Connection & diagnostics also holds the MCP setup actions and the Appearance
+ * block (theme and language, moved from the top bar). FR-689: no browser says what fills the list.
  */
 export function ConnectionSection(): ReactElement {
   const { state, t, notify } = useSettings();
   const status = helperStatus(state);
   const helper = HELPER_TEXT[status];
-  const versionsText =
-    state.versions.host === undefined
-      ? t("settings.connection.versionsUnknown", { extension: state.versions.extension })
-      : t(state.versions.match ? "settings.connection.versionsMatched" : "settings.connection.versionsMismatched", {
-          extension: state.versions.extension,
-          helper: state.versions.host,
-        });
+  const versions = versionsText(state, t);
   const browsers = state.browsers ?? (state.browser === undefined ? [] : [{ browserId: "self", name: state.browser.name, kind: state.browser.kind, self: true }]);
   const thisName = state.browser?.name ?? browsers.find((browser) => browser.self)?.name;
   const helperMissing = state.agentsUnavailable !== undefined || state.agents.length === 0;
@@ -50,7 +34,7 @@ export function ConnectionSection(): ReactElement {
     // What a person asked for help would need - and no path of this computer (the helper's config file, the upload folders).
     const text = [
       `${t("settings.connection.helper")}: ${t(helper.key)}`,
-      `${t("settings.connection.versions")}: ${versionsText}`,
+      `${t("settings.connection.versions")}: ${versions}`,
       `${t("settings.connection.browsers")}: ${browsers.map((browser) => (browser.self ? `${browser.name} (${t("settings.connection.thisBrowser")})` : browser.name)).join(", ")}`,
     ].join("\n");
     void writeClipboard(text).then(
@@ -71,12 +55,17 @@ export function ConnectionSection(): ReactElement {
           </dd>
           <dt>{t("settings.connection.versions")}</dt>
           <dd>
-            <span>{versionsText}</span>
+            <span>{versions}</span>
           </dd>
           <dt id={`${browsersId}-list`}>{t("settings.connection.browsers")}</dt>
           <dd>
             {browsers.length === 0 ? (
-              <Mark kind="muted" />
+              <div className="empty-inline" data-empty="browsers">
+                <Mark kind="muted" />
+                <span>
+                  <span>{t("settings.connection.browsers.empty")}</span> <span className="empty-next">{t("settings.connection.browsers.empty.next")}</span>
+                </span>
+              </div>
             ) : (
               <ul aria-labelledby={`${browsersId}-list`} className="browser-list">
                 {browsers.map((browser) => (
@@ -96,7 +85,13 @@ export function ConnectionSection(): ReactElement {
           </button>
         </div>
       </section>
+      <section className="blk" data-section="mcp-setup" aria-labelledby={`${browsersId}-mcp`}>
+        <h3 id={`${browsersId}-mcp`}>{t("settings.mcpSetup.title")}</h3>
+        <p className="meta">{t("settings.mcpSetup.desc")}</p>
+        <McpSetupActions />
+      </section>
       <DiagnosticsSection missing={helperMissing} agents={agentOrder().filter((agent) => state.agents.some((entry) => entry.agent === agent))} />
+      <AppearanceBlock />
     </div>
   );
 }

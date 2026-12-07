@@ -263,7 +263,7 @@ export type AgentBridgeDeps = {
    * sessions whose servers dial back in and greet again survive, the rest are released. The path
    * is where that relay writes its record, when it said (006 FR-082, an optional field).
    */
-  onRelayStarted?: (relayPid: number, recordPath: string | undefined) => void;
+  onRelayStarted?: (relayPid: number, recordPath: string | undefined, mcpServerPath?: string) => void;
   onStatusChange?: (status: AgentBridgeStatus) => void;
   /**
    * The host is holding a `file_upload` for a file outside the owner's directories (014/R-187 §3).
@@ -467,6 +467,7 @@ export function createAgentBridge(deps: AgentBridgeDeps): AgentBridge {
     answering: AgentPortLike,
     relayPid: number,
     recordPath: string | undefined,
+    mcpServerPath: string | undefined,
     browserRunId: string | undefined,
     identity: AgentBrowserIdentity | undefined,
   ): void {
@@ -489,7 +490,7 @@ export function createAgentBridge(deps: AgentBridgeDeps): AgentBridge {
       ...(deps.onBrowserChoiceRequest === undefined ? {} : { features: [BROWSER_CHOICE_FEATURE] }),
     });
     setStatus("connected");
-    deps.onRelayStarted?.(relayPid, recordPath);
+    deps.onRelayStarted?.(relayPid, recordPath, mcpServerPath);
   }
 
   /**
@@ -624,14 +625,14 @@ export function createAgentBridge(deps: AgentBridgeDeps): AgentBridge {
           identityUnread = false;
           {
             const answering = port;
-            const { relayPid, recordPath } = link.data;
+            const { relayPid, recordPath, mcpServerPath } = link.data;
             if (answering === undefined) return;
             if (deps.browserRunId === undefined && deps.browserIdentity === undefined) {
-              acknowledgeRelay(answering, relayPid, recordPath, undefined, undefined);
+              acknowledgeRelay(answering, relayPid, recordPath, mcpServerPath, undefined, undefined);
             } else {
               void Promise.all([browserRunForAck(), identityForAck()]).then(([id, identity]) => {
                 if (identity === IDENTITY_UNREAD) abandonUnidentifiedLink(answering);
-                else acknowledgeRelay(answering, relayPid, recordPath, id, identity);
+                else acknowledgeRelay(answering, relayPid, recordPath, mcpServerPath, id, identity);
               });
             }
           }

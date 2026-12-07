@@ -50,14 +50,9 @@ export const FORBIDDEN_PATHS = [
   ".claude/settings*.json",
   ".claude/worktrees/**",
   ".claude/skills/verify-hallpass",
-  "CLAUDE-CODE-HANDOFF.md",
   ".mcp.json",
   ".scratch/**",
   "tests/acceptance/*checkpoint*.md",
-  "tests/acceptance/owner-remaining-runbook.md",
-  "tests/acceptance/local-run-checklist.md",
-  "tests/acceptance/evidence-index.md",
-  "tests/acceptance/browser-matrix.md",
   "scripts/snapshot-private-patterns.json",
 ] as const;
 

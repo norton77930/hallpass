@@ -72,6 +72,8 @@ describe("T608 Y1 a session card's controls", () => {
     expect(rule(".agent-session-name")).toMatch(/text-overflow:\s*ellipsis/);
     expect(rule(".agent-session-name")).toMatch(/white-space:\s*nowrap/);
     expect(rule(".agent-session-headmain")).toMatch(/display:\s*grid/);
-    expect(rule(".agent-session-headmain")).toMatch(/minmax\(0,\s*1fr\)/);
+    // 047: the header is one grid whose name track is minmax(0, 1fr); the open/fold block takes its tracks.
+    expect(rule(".agent-session-head")).toMatch(/minmax\(0,\s*1fr\)/);
+    expect(rule(".agent-session-headmain")).toMatch(/grid-template-columns:\s*subgrid/);
   });
 });

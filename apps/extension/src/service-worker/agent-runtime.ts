@@ -338,6 +338,34 @@ function recordBridgeDisconnect(reason: string | undefined): Promise<void> {
 }
 
 /**
+ * Where the host's `mcp-server.js` is (047 FR-693, R-618): the last location a relay reported, in
+ * `chrome.storage.local` so it outlives the browser. The one fact the panel needs to print the exact
+ * command that registers the server with an agent; this worker cannot see the host's folder itself.
+ */
+export const AGENT_MCP_SERVER_PATH_KEY = "agentMcpServerPath";
+
+/** The write in flight, so a diagnostics read right after a greeting sees the value it carried. */
+let mcpServerPathWrite: Promise<void> = Promise.resolve();
+
+function rememberMcpServerPath(path: string): Promise<void> {
+  const area = typeof chrome !== "undefined" ? chrome.storage?.local : undefined;
+  if (!area) return Promise.resolve();
+  const next = mcpServerPathWrite.then(() => area.set({ [AGENT_MCP_SERVER_PATH_KEY]: path }));
+  mcpServerPathWrite = next.catch(() => reportTestDiagnostic("agent.bridge.mcp-path-write-failed"));
+  return mcpServerPathWrite;
+}
+
+async function readMcpServerPath(): Promise<string | undefined> {
+  await mcpServerPathWrite;
+  const area = typeof chrome !== "undefined" ? chrome.storage?.local : undefined;
+  if (!area) return undefined;
+  const raw = (await area.get([AGENT_MCP_SERVER_PATH_KEY]).catch(() => ({}))) as Record<string, unknown>;
+  const value = raw[AGENT_MCP_SERVER_PATH_KEY];
+  // Bounded as the contract is: a stored value that would not parse is not projected.
+  return typeof value === "string" && value.length > 0 && value.length <= 4096 ? value : undefined;
+}
+
+/**
  * The bridge facts the not-connected page folds away (006 FR-082), read from the rings above rather
  * than from this instance's memory alone: a fresh worker after an eviction has no `lastRelayPid`,
  * but the greeting its predecessor recorded is still in the session area. The record path comes
@@ -353,10 +381,12 @@ async function readBridgeDiagnostics(): Promise<AgentBridgeDiagnostics> {
   const drops = Array.isArray(raw[AGENT_BRIDGE_DISCONNECTS_KEY]) ? (raw[AGENT_BRIDGE_DISCONNECTS_KEY] as AgentBridgeDisconnect[]) : [];
   const relayPid = lastRelayPid ?? greetings.at(-1)?.relay;
   const recordPath = lastRecordPath ?? greetings.at(-1)?.record;
+  const mcpServerPath = await readMcpServerPath();
   const last = drops.at(-1);
   return {
     ...(relayPid === undefined ? {} : { relayPid }),
     ...(recordPath === undefined ? {} : { recordPath }),
+    ...(mcpServerPath === undefined ? {} : { mcpServerPath }),
     ...(last === undefined ? {} : { lastDisconnect: { at: last.at, ...(last.reason === undefined ? {} : { reason: last.reason }) } }),
   };
 }
@@ -3566,8 +3596,11 @@ export function composeAgentRuntime(options: AgentRuntimeOptions = {}): AgentRun
       }
       void releaseSession(ended).catch(() => reportTestDiagnostic("agent.session.end-failed"));
     },
-    onRelayStarted(relayPid, recordPath) {
+    onRelayStarted(relayPid, recordPath, mcpServerPath) {
       lastRelayPid = relayPid;
+      // 047 R-618: kept only when the greeting named one, as the record path above; an older helper
+      // must not blank the location its successor reported.
+      if (mcpServerPath !== undefined) void rememberMcpServerPath(mcpServerPath);
       // Kept only when the greeting named one: a relay from before the field must not blank a
       // path its predecessor gave, which is still where the record is.
       if (recordPath !== undefined) lastRecordPath = recordPath;

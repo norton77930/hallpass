@@ -646,6 +646,11 @@ export function AgentShell(props: { locale: string }): ReactElement {
    */
   /** T607 (Q1): the conversation part says the helper cannot be reached (the Conversation tab's own page for it). */
   const helperDown = state.conversation?.available === false && state.conversation.reason === "broker-unavailable";
+  const statusRow = (
+    <StatusRow sessionCount={state.sessions.length} locale={props.locale} onOpenSettings={() => openSettings("#agents")} />
+  );
+  /** 047 R-620: a projection with no conversation part has no tab bar, so the status row takes the header band. */
+  const statusRowAsBand = state.conversation === undefined && composition !== "not-connected";
   const connections =
     composition === "not-connected" ? (
       <NotConnected
@@ -658,7 +663,8 @@ export function AgentShell(props: { locale: string }): ReactElement {
       />
     ) : (
       <>
-        <StatusRow sessionCount={state.sessions.length} locale={props.locale} onOpenSettings={() => openSettings("#agents")} />
+        {/* 047 R-620: with no tabs the status row is the header band, so it is placed above the cards (see below). */}
+        {statusRowAsBand ? null : statusRow}
         {sessions.length === 0 ? (
           // 024 FR-392: an empty tab says so and points at the page where connections are set up.
           <div className="agent-sessions-empty" data-sessions-empty="">
@@ -724,8 +730,48 @@ export function AgentShell(props: { locale: string }): ReactElement {
 
   return (
     <div className="agent-shell" data-agent-state={composition}>
+      {/*
+        047 FR-682, R-620: the header band is the shell's first child - the tab bar, or with no tabs the status row -
+        so its ground runs edge to edge with nothing above it. The question slot and the notice follow it.
+      */}
+      {state.conversation === undefined ? (
+        statusRowAsBand ? <div className="agent-band">{statusRow}</div> : null
+      ) : (
+        <div role="tablist" aria-label={t("agent.tabs.label")} className="agent-tabs" onKeyDown={onTabKeyDown}>
+          {PANEL_TABS.map((name) => {
+            const selected = tab === name;
+            const count = name === "sessions" && !selected ? attention : 0;
+            return (
+              <button
+                key={name}
+                type="button"
+                role="tab"
+                id={`agent-tab-${name}`}
+                aria-selected={selected}
+                aria-controls={`agent-tabpanel-${name}`}
+                tabIndex={selected ? 0 : -1}
+                className="agent-tab"
+                ref={(element) => {
+                  tabRefs.current[name] = element;
+                }}
+                onClick={() => chooseTab(name)}
+              >
+                {t(name === "conversation" ? "agent.tabs.conversation" : "agent.tabs.sessions")}
+                {count > 0 ? (
+                  <>
+                    <span className="agent-tab-count" data-tab-count aria-hidden="true">
+                      {count}
+                    </span>
+                    <span className="agent-sr-only">{t("agent.tabs.waiting").replace("{count}", String(count))}</span>
+                  </>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {/* 016 FR-224: no in-panel heading - the browser's side-panel header already names the product. */}
-      {/* 019 FR-283: the question slot sits above the tab bar, so it is on screen on both tabs. */}
+      {/* 019 FR-283: the question slot is outside the tab panels, so it is on screen on both tabs (047 R-620: under the band). */}
       <PromptCard state={state} locale={props.locale} promptAgent={promptAgent} send={send} />
       {/*
         008 FR-114: under the question area, never in it. A notice is not an answerable question,
@@ -738,38 +784,6 @@ export function AgentShell(props: { locale: string }): ReactElement {
         connections
       ) : (
         <>
-          <div role="tablist" aria-label={t("agent.tabs.label")} className="agent-tabs" onKeyDown={onTabKeyDown}>
-            {PANEL_TABS.map((name) => {
-              const selected = tab === name;
-              const count = name === "sessions" && !selected ? attention : 0;
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  role="tab"
-                  id={`agent-tab-${name}`}
-                  aria-selected={selected}
-                  aria-controls={`agent-tabpanel-${name}`}
-                  tabIndex={selected ? 0 : -1}
-                  className="agent-tab"
-                  ref={(element) => {
-                    tabRefs.current[name] = element;
-                  }}
-                  onClick={() => chooseTab(name)}
-                >
-                  {t(name === "conversation" ? "agent.tabs.conversation" : "agent.tabs.sessions")}
-                  {count > 0 ? (
-                    <>
-                      <span className="agent-tab-count" data-tab-count aria-hidden="true">
-                        {count}
-                      </span>
-                      <span className="agent-sr-only">{t("agent.tabs.waiting").replace("{count}", String(count))}</span>
-                    </>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
           <div role="tabpanel" id={`agent-tabpanel-${tab}`} aria-labelledby={`agent-tab-${tab}`} className="agent-tabpanel">
             {tab === "conversation" ? (
               <ConversationTab

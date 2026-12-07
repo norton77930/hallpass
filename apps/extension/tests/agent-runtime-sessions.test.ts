@@ -966,6 +966,46 @@ describe("T189 owner controls from the panel and the projection they read", () =
     const successor = composeAgentRuntime({ connectNative: () => fakePort() });
     expect((await successor.projection()).diagnostics).toEqual({ relayPid: 5150, recordPath: path });
   });
+
+  /** 047 T1343 (R-618): where the MCP server is, kept in storage.local so a browser restart does not lose it. */
+  describe("047 the MCP server location", () => {
+    const SERVER = "D:\\hallpass\\host\\mcp-server.js";
+
+    it("stores the path a relay-started frame carried and projects it into the diagnostics", async () => {
+      const port = fakePort();
+      const runtime = composeAgentRuntime({ connectNative: () => port });
+      runtime.start();
+      port.emit({ type: "relay-started", relayPid: 5151, mcpServerPath: SERVER });
+      await vi.waitFor(() => expect(fake.local.agentMcpServerPath).toBe(SERVER));
+
+      expect((await runtime.projection()).diagnostics).toMatchObject({ mcpServerPath: SERVER });
+    });
+
+    it("keeps the stored path when a later frame, from an older helper, carries none", async () => {
+      fake.local.agentMcpServerPath = SERVER;
+      const port = fakePort();
+      const runtime = composeAgentRuntime({ connectNative: () => port });
+      runtime.start();
+      port.emit({ type: "relay-started", relayPid: 5152 });
+      await vi.waitFor(() => expect(fake.session[AGENT_BRIDGE_GREETINGS_KEY]).toBeDefined());
+
+      expect(fake.local.agentMcpServerPath).toBe(SERVER);
+      expect((await runtime.projection()).diagnostics).toMatchObject({ mcpServerPath: SERVER });
+    });
+
+    it("is read back by a fresh runtime that has seen no relay-started (after a browser restart)", async () => {
+      fake.local.agentMcpServerPath = SERVER;
+      const runtime = composeAgentRuntime({ connectNative: () => fakePort() });
+
+      expect((await runtime.projection()).diagnostics).toMatchObject({ mcpServerPath: SERVER });
+    });
+
+    it("leaves the field out while nothing was ever reported", async () => {
+      const runtime = composeAgentRuntime({ connectNative: () => fakePort() });
+
+      expect((await runtime.projection()).diagnostics).not.toHaveProperty("mcpServerPath");
+    });
+  });
 });
 
 /**

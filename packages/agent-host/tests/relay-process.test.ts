@@ -155,6 +155,8 @@ describe("T093 the relay listens and multiplexes", () => {
       type: "relay-started",
       relayPid: child.pid,
       recordPath: browsersDirectory({ LOCALAPPDATA: dataDir }),
+      // 047 R-618: the built server sits beside the relay, so the frame names it.
+      mcpServerPath: resolve(dirname(RELAY_ENTRY), "mcp-server.js"),
     });
   });
 

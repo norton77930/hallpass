@@ -33,7 +33,11 @@ export function UploadFolders(): ReactElement {
             </p>
           ))}
           {roots.roots.length === 0 ? (
-            <p className="empty">{t("settings.uploads.empty")}</p>
+            // 047 FR-689: an empty list says what fills it (the next step stands in for the line below the list).
+            <div className="empty" data-empty="uploads">
+              <p>{t("settings.uploads.empty")}</p>
+              <p className="empty-next">{t("settings.uploads.empty.next")}</p>
+            </div>
           ) : (
             <ul className="site-list">
               {roots.roots.map((root) => (
@@ -58,7 +62,7 @@ export function UploadFolders(): ReactElement {
               ))}
             </ul>
           )}
-          <p className="meta">{t("settings.uploads.addedWhenAsked")}</p>
+          {roots.roots.length === 0 ? null : <p className="meta">{t("settings.uploads.addedWhenAsked")}</p>}
           {/* 014 FR-191 (the panel's T606 B2 line): where the list file is, for an owner who edits it
               by hand - a fact about their machine shown to them, and in nothing the page copies out. */}
           <p className="meta upload-list-path" title={roots.path}>

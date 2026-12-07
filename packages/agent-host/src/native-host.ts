@@ -28,6 +28,7 @@ import { brokerSupported, createBrokerSupervisor, launchBroker, type BrokerSuper
 import { ensurePrivateDirectorySync, HOST_FILE_MODE } from "./host-files.js";
 import { browsersDirectory, hostDataDirectory } from "./host-paths.js";
 import { createRelayMux, type RelayMux } from "./relay-mux.js";
+import { relayStartedFrame } from "./relay-started.js";
 import {
   decideRelayAck,
   readRelayAck,
@@ -277,7 +278,9 @@ async function main(): Promise<void> {
   // along (006 FR-082): the worker cannot see this directory, and the not-connected page shows it.
   // Since 018 that is the per-browser directory - the file inside it is named after the browser's
   // id, which arrives only on the ack this frame asks for.
-  writeToChrome({ type: "relay-started", relayPid: process.pid, recordPath: browsersDirectory() });
+  writeToChrome(
+    relayStartedFrame({ relayPid: process.pid, recordPath: browsersDirectory(), moduleUrl: import.meta.url }),
+  );
 
   /**
    * The record this relay publishes for its browser (018 R-266), set once the ack is adopted and

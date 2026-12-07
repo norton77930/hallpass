@@ -34,7 +34,11 @@ export function SiteRows(props: { route: SettingsRoute }): ReactElement {
         </p>
       )}
       {state.sites.length === 0 ? (
-        <p className="empty">{t("settings.sites.empty")}</p>
+        // 047 FR-689: an empty list says what fills it.
+        <div className="empty" data-empty="sites">
+          <p>{t("settings.sites.empty")}</p>
+          <p className="empty-next">{t("settings.sites.empty.next")}</p>
+        </div>
       ) : (
         <ul className="site-list">
           {state.sites.map((record) => (

@@ -24,7 +24,7 @@ server, relay, installer, the side-panel conversation broker), `packages/contrac
 
 ## Tests
 
-Three suites run in CI on every push and pull request, none needs a browser:
+Three suites run in CI on every push to `main` and every pull request, none needs a browser:
 
 ```powershell
 npm run typecheck

@@ -117,7 +117,13 @@ the host needs no reinstall.
 ## First use
 
 1. With Chrome open, tell your agent: *"Use hallpass to open https://en.wikipedia.org and tell me
-   the page title."*
+   the page title."* If the agent does not have Hallpass yet, open the side panel: until an agent
+   connects it says **No agent is connected to this browser**. Press **Copy MCP setup** to copy the
+   Claude Code command exactly as the installer prints it, or **Setup for other clients** for the
+   server definition other tools take, and paste it into your AI tool. (If the helper has never
+   reached this browser, the panel tells you to run the installer from the folder you downloaded
+   instead; the same copy buttons are also under *Outside agents* and *Connection & diagnostics* on
+   the settings page.)
 2. The first tool call shows a **pairing card** in the side panel (click the toolbar icon or press
    Alt+A): "Claude Code wants to connect to this browser". Allow it. You pair once; Chrome remembers.
    If the panel is closed, the agent tells you so and the toolbar icon shows a red **!**; the card
@@ -146,7 +152,7 @@ the host needs no reinstall.
 ### More than one browser
 
 Every browser (or browser profile) that runs Hallpass is served at the same time. The settings
-page's *Connection & diagnostics* shows what this browser is called — rename it there, e.g.
+page's *Connection & diagnostics* tab shows what this browser is called — rename it there, e.g.
 "Work Edge" — and the other browsers connected on this computer.
 
 - With **one** browser running, nothing changes: the agent uses it.
@@ -162,23 +168,34 @@ page's *Connection & diagnostics* shows what this browser is called — rename i
 ### The settings page
 
 Standing decisions live on a settings page in a full tab: open it from the side panel's menu, from
-the first-open card, or from *Extension options* at `chrome://extensions`. It has four sections:
+the first-open card, or from *Extension options* at `chrome://extensions`. The panel, this page and the
+card on the page share one look, matching the blue glow at the page edge; anything that needs you is
+marked with the same round **!** badge. The page opens on **Overview** and has four tabs after it:
 
-- **Agents**: Usher's card with its state (ready, ready with warnings, needs a download,
+- **Overview**: a verdict (*Everything is fine*, or how many things need you), one row for each thing
+  that needs you with a button that opens the tab holding the fix, and six status tiles (connection,
+  Usher, outside agents, sites, upload folders, agent skill) that each open their tab. Older links
+  such as `#agents`, `#sites` and `#connection` still open the right tab.
+- **Usher**: Usher's card with its state (ready, ready with warnings, needs a download,
   downloading, not installed), version and checks; the download it needs, with progress and Cancel;
-  **Test**, one short model call that says whether Usher starts, answers and gets the browser tools.
-  Below the card, **Skill for your coding agents** installs a short guide (`skills/hallpass/SKILL.md`) into
-  Claude Code's and the shared agents' skill folders in your profile, so an outside agent knows how
-  pairing and consent cards work and does not retry what you declined. It is written only when you
-  press Install, never into a project, and the uninstall removes it unless you changed it.
-- **Sites & permissions**: the paired agents with Unpair, every site's mode and diagnostics grant with
-  Revoke (and Undo), and the upload folders. Revoking a site also takes back what any running session
-  was allowed there for the session, so its next action on that site asks again. A session card's *Manage this site's permissions ↗* opens
-  this section at its site.
-- **Browser tools**: which agents can use Hallpass's browser tools, and the switch that lets side-panel
-  agents use them.
-- **Connection & diagnostics**: whether the helper is connected, the versions, this browser's name, and
-  an agent's last lines of output when you ask, with secrets removed.
+  **Test**, one short model call that says whether Usher starts, answers and gets the browser tools;
+  and the switch **Let side-panel agents use the browser tools**, with its status table.
+- **Outside agents**: the paired agents with Unpair, and **Skill for your coding agents**, which
+  installs a short guide (`skills/hallpass/SKILL.md`) into Claude Code's and the shared agents' skill
+  folders in your profile, so an outside agent knows how pairing and consent cards work and does not
+  retry what you declined. It is written only when you press Install, never into a project, and the
+  uninstall removes it unless you changed it. With no agent paired, the tab says what to do and offers
+  **Copy MCP setup** and **Setup for other clients**.
+- **Sites & permissions**: every site's mode and diagnostics grant with Revoke (and Undo), and the
+  upload folders. Revoking a site also takes back what any running session was allowed there for the
+  session, so its next action on that site asks again. A session card's *Manage this site's
+  permissions ↗* opens this tab at its site.
+- **Connection & diagnostics**: whether the helper is connected, the versions, this browser's name,
+  **MCP setup** (**Copy MCP setup** and **Setup for other clients**, the two texts the installer
+  prints), an agent's last lines of output when you ask, with secrets removed, and **Appearance**
+  (theme and language).
+
+Every empty list says what fills it.
 
 No API key is asked for, shown or stored there; key variables are named only.
 
@@ -217,7 +234,7 @@ How a conversation works:
   from the side panel may use this browser. There is no per-conversation pairing; the same site modes
   apply as for an external agent, and the decisions are shared with them. The settings page's site
   list says whether the panel or an external agent last changed a site. Take the consent back with
-  **Let side-panel agents use the browser tools** under *Browser tools* on the settings page.
+  **Let side-panel agents use the browser tools** on the settings page's *Usher* tab.
 - **Consent comes only from Hallpass.** There is one conversation mode. A panel agent has no file or
   command of its own to ask about, so the only card you see is Hallpass's own: the site's consent
   card, as for an external agent. A site on **ask** raises it before the action; **follow-a-plan** and
@@ -263,7 +280,7 @@ Set them up with the steps under [Install](#install): add `node "<folder>\host\m
 stdio MCP server in the agent's own configuration (step 4; the zip's `README.md` shows where Claude
 Desktop, Codex CLI, Cursor and CodeBuddy keep it - for Codex CLI, a `[mcp_servers.hallpass]` entry in
 its `config.toml`), then ask the agent to use hallpass. The first call shows the pairing card in the
-side panel, as in [First use](#first-use). The settings page's **Skill for your coding agents** gives
+side panel, as in [First use](#first-use). The settings page's *Outside agents* tab has **Skill for your coding agents**, which gives
 Codex and other agents a short guide to the cards. The optional extra-MCP-servers list that earlier
 versions kept for side-panel conversations is gone from the settings page; a list you saved is left
 as it was, in `panel-mcp-servers.json` under `%LOCALAPPDATA%\hallpass\`, and nothing reads it.

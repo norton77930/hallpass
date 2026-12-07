@@ -38,6 +38,11 @@ const ALLOWED: ReadonlyMap<string, string> = new Map([
   ["packages/agent-host/src/broker/agent-launch-settings.ts", "Hermes' managed layer lives in Hermes' own agent folder, keyed by the hook table's entry id"],
   ["packages/agent-host/src/broker/agents.ts", "the host hook table is keyed by entry id (R-553), and the setup step named `hermes`"],
   ["packages/agent-host/src/broker/user-environment.ts", "Hermes' settings folder name, in the module that reads Hermes' home"],
+  // 047: the settings page's Usher tab is addressed `#usher` (specs/047-product-retheme/contracts/settings-routes.md);
+  // `usher` there is a section and tile name, and the agent of `#usher/<agent>` is still read from the entry.
+  ["apps/extension/src/settings/routes.ts", "the settings section `usher` is the address `#usher` (047 settings-routes contract), not an entry read"],
+  ["apps/extension/src/settings/overview-model.ts", "the Overview tile `usher` and the tab it opens are the settings section of that name (047)"],
+  ["apps/extension/src/settings/SettingsView.tsx", "chooses the settings section `usher` to render (047), not an entry read"],
 ]);
 
 function walk(folder: string, out: string[]): void {

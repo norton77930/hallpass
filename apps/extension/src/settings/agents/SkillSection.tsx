@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { AgentSkillLocation, AgentSkillState } from "@hallpass/contracts";
+import { AttentionMark } from "../../ui-shared/AttentionMark.js";
 import { useSettings } from "../context.js";
 
 /**
@@ -55,7 +56,11 @@ function SkillRow(props: { entry: AgentSkillState; confirming: boolean; onConfir
   return (
     <li className="skill-row" data-location={location} data-state={state}>
       <span className="skill-name">{name}</span>
-      <span className="skill-state">{t(`settings.skill.state.${state}`)}</span>
+      <span className="skill-state">
+        {/* 047 FR-684: an update is a "needs the owner" item - the same badge as its row on the Overview. */}
+        {state === "update-available" ? <AttentionMark severity="warning" /> : null}
+        {t(`settings.skill.state.${state}`)}
+      </span>
       {state === "not-installed" || state === "update-available" ? (
         <button type="button" className="btn" onClick={() => install(false)}>
           {t(state === "not-installed" ? "settings.skill.install" : "settings.skill.update")}

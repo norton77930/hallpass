@@ -99,7 +99,8 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
       const page = await settingsPage(extensionContext, extensionId);
       const settings = settingsPageDriver(page, locale);
       await settings.waitReady();
-      expect(await settings.section()).toBe("agents");
+      // The panel still sends `#agents` (024 R-372); since 047 (FR-686) that opens the Usher tab.
+      expect(await settings.section()).toBe("usher");
       await settings.screenshot(join(SHOTS, `L1-from-menu-${locale}.png`));
 
       // (b) chrome://extensions -> Details -> Extension options (options_ui, open_in_tab).
@@ -119,7 +120,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
   /* L2 - the overview                                                                            */
   /* ------------------------------------------------------------------------------------------- */
 
-  test("L2: Usher's row is readable collapsed, a card that needs the owner opens, the summary counts the ready ones", async ({
+  test("L2: Usher's row is readable collapsed, a card that needs the owner opens, the Overview counts what needs the owner", async ({
     extensionContext,
     extensionId,
     extensionWorker,
@@ -136,8 +137,21 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
       // A card that needs the owner opens by itself; a ready one stays shut (FR-377).
       expect(card.open, `${card.agent} (${card.state}) open`).toBe(card.state !== "ready");
     }
-    const ready = cards.filter((card) => card.state === "ready").length;
-    expect(await settings.summary()).toBe(ui("settings.summary.ready", { ready, total: AGENTS.length }));
+    await settings.screenshot(join(SHOTS, `L2-cards-${locale}.png`));
+    // 047 FR-685 replaced the side list's "N of M ready" with the Overview: one row per agent that needs a
+    // download, an install or a sign-in (plus the bridge and skill updates), and a verdict that counts the rows.
+    const items = await settings.overviewItems();
+    for (const card of cards) {
+      const needs = card.state === "needsDownload" || card.state === "notInstalled" || card.state === "needsSignIn";
+      expect(items.includes(card.agent), `${card.agent} (${card.state}) has an Overview row`).toBe(needs);
+    }
+    expect(await settings.summary()).toBe(
+      items.length === 0
+        ? ui("settings.overview.verdict.fine")
+        : items.length === 1
+          ? ui("settings.overview.verdict.one")
+          : ui("settings.overview.verdict.many", { count: items.length }),
+    );
     await settings.screenshot(join(SHOTS, `L2-overview-${locale}.png`));
   });
 
@@ -483,7 +497,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
         const settings = settingsPageDriver(first.page, language);
         for (const theme of ["light", "dark"] as const) {
           await settings.setAppearance({ language, theme });
-          for (const section of ["agents", "sites", "tools", "connection"] as const) {
+          for (const section of ["overview", "usher", "outside", "sites", "connection"] as const) {
             await settings.goto(`#${section}`);
             const overflow = await settings.evaluateSettings(
               "(()=>{const d=document.scrollingElement;return d.scrollWidth-d.clientWidth})()",
@@ -515,7 +529,7 @@ test.describe("024 settings page (quickstart L1-L14)", () => {
     // eslint-disable-next-line no-console -- SC-177's number.
     console.log(`[L14] states shown ${Date.now() - started} ms after opening`);
     for (const agent of AGENTS) await settings.setCardOpen(agent, true);
-    for (const section of ["sites", "tools", "connection", "agents"]) await settings.goto(`#${section}`);
+    for (const section of ["overview", "outside", "sites", "connection", "usher"]) await settings.goto(`#${section}`);
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     expect((await promptLines()).length, "the page asked a model").toBe(before);
   });

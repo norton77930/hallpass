@@ -8,6 +8,8 @@ import { NOW, renderSettings, ui, withAgent } from "./fixtures/settings-harness.
  * 044 US3, D-044-8, FR-639, FR-640 (T1243) - the agents section lists Usher alone: its state, its next
  * step, *Check again* and *Test*; no *Make default*, no *Enabled* switch; Download needs the consent and
  * nothing else; and a short section points coding agents to the pairing steps (the MCP route).
+ * 047 R-617: the browser-tools table shares the Usher tab (its rows carry `data-agent` too), and the
+ * pointer opens the Outside agents tab, where the pairing steps now are.
  */
 afterEach(cleanup);
 
@@ -26,7 +28,7 @@ describe("T1243 one Usher card, nothing to choose", () => {
     it(`lists Usher alone, with its state and Test, and no Make default or Enabled switch (${locale})`, () => {
       const { container } = renderSettings({ appearance: { theme: "system", language: locale } });
 
-      expect([...container.querySelectorAll("[data-agent]")].map((card) => card.getAttribute("data-agent"))).toEqual(["usher"]);
+      expect([...container.querySelectorAll(".cards [data-agent]")].map((card) => card.getAttribute("data-agent"))).toEqual(["usher"]);
       const card = usherCard(container);
       expect(card.getAttribute("data-state")).toBe("ready");
       open(card);
@@ -76,6 +78,6 @@ describe("T1243 the MCP pointer (FR-640)", () => {
     const pointer = container.querySelector<HTMLElement>('[data-note="mcp-route"]');
     expect(pointer).not.toBeNull();
     fireEvent.click(within(pointer!).getByRole("button", { name: ui("settings.agents.mcpLink") }));
-    expect(routes.at(-1)).toEqual({ section: "sites" });
+    expect(routes.at(-1)).toEqual({ section: "outside" });
   });
 });

@@ -167,6 +167,87 @@
   margin-bottom: var(--sp-2);
 }
 
+/*
+ * 047 FR-688, R-619: the not-connected page is an empty state, not a card: no box, centred, the
+ * Hallpass mark above the title. The body line wraps freely (never nowrap) so it reads at 320 px
+ * and at 500 px; its measure is capped so a wide panel does not stretch it into one long line.
+ */
+.agent-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-3);
+  border: 0;
+  background: transparent;
+  text-align: center;
+}
+
+/* The H on its rounded square, drawn with gradients so it follows --accent and --accent-text. */
+.agent-empty-mark {
+  flex: 0 0 auto;
+  width: 48px;
+  height: 48px;
+  margin-bottom: var(--sp-2);
+  border-radius: var(--r-3);
+  background:
+    linear-gradient(var(--accent-text), var(--accent-text)) 12.4px 13px / 5.2px 22px no-repeat,
+    linear-gradient(var(--accent-text), var(--accent-text)) 30.4px 13px / 5.2px 22px no-repeat,
+    linear-gradient(var(--accent-text), var(--accent-text)) 12.4px 21.4px / 23.2px 5.2px no-repeat,
+    var(--accent);
+}
+
+.agent-shell .agent-empty h2 {
+  margin: 0;
+  font-size: var(--fs-4);
+  font-weight: 650;
+  color: var(--text);
+}
+
+.agent-shell .agent-empty > p {
+  max-width: 34ch;
+  margin: 0;
+  color: var(--text-2);
+}
+
+.agent-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
+  max-width: 100%;
+}
+
+.agent-shell .agent-empty > .agent-empty-status {
+  margin: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.agent-empty-status:empty {
+  display: none;
+}
+
+.agent-empty .agent-details {
+  align-self: stretch;
+  margin-top: var(--sp-2);
+  background: transparent;
+  text-align: left;
+  color: var(--text-3);
+}
+
+.agent-empty-texts code {
+  display: block;
+  margin: var(--sp-1) 0 var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--r-1);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-1);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
 /* Technical facts, folded away: a nested surface, smaller type. */
 .agent-details {
   padding: var(--sp-2) var(--sp-3);
@@ -387,10 +468,9 @@
   box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 5%, transparent);
 }
 
-/* FR-553: a card that waits for the owner, or was stopped from the page, is outlined in the warning colour with a soft ring. */
+/* FR-553, 047 FR-684: a card that waits for the owner, or was stopped from the page, has a 1 px edge in the warning colour - no ring (the badge beside its state word says why). */
 .agent-shell .agent-session[data-attention="true"] {
-  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 10%, transparent);
+  border-color: var(--warn);
 }
 
 .agent-shell .agent-session-list[data-group="idle"] .agent-session {
@@ -422,21 +502,29 @@
   line-height: 1.4;
 }
 
-/* The header: the open/fold block on the left, the one primary action on the right. */
+/*
+ * The header: the open/fold block, with the one primary action on the name row at the right. 047 acceptance:
+ * the action belongs to the name row only, so the line under the name runs beneath it and has the card's
+ * whole inner width - beside the button, "Waiting for you · Claude Code" was cut at the default width (#79).
+ * One grid: chevron, colour bar, name, action; the open/fold block lays its children on the same tracks.
+ */
 .agent-session-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: var(--sp-2);
+  row-gap: 2px;
   align-items: center;
-  gap: var(--sp-2);
   padding: var(--sp-3) var(--sp-3) var(--sp-3) 6px;
 }
 
 .agent-session-headmain {
   position: relative;
   display: grid;
-  flex: 1 1 auto;
-  grid-template-columns: 16px auto minmax(0, 1fr);
-  column-gap: var(--sp-2);
-  row-gap: 2px;
+  grid-column: 1 / -1;
+  grid-row: 1 / span 2;
+  grid-template-columns: subgrid;
+  grid-template-rows: subgrid;
   align-items: center;
   min-width: 0;
 }
@@ -482,6 +570,7 @@
 /* FR-554: the title is the largest text on the card. */
 .agent-shell .agent-session-title {
   grid-column: 3;
+  grid-row: 1;
   margin: 0;
   font-size: 15px;
   font-weight: 600;
@@ -529,8 +618,14 @@
   white-space: nowrap;
 }
 
+/* With no primary action on the card, the name has the action's track too. */
+.agent-session-head:not(:has(> .agent-session-primary)) .agent-session-title {
+  grid-column: 3 / -1;
+}
+
 .agent-shell .agent-session-sub {
-  grid-column: 3;
+  grid-column: 3 / -1;
+  grid-row: 2;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -548,19 +643,20 @@
 
 /*
  * Issue #79: the agent's name is what tells sessions apart, so it keeps its whole width ("Claude Code",
- * not "Claud…"); only a name wider than the whole line ends in an ellipsis. The count of held tabs - also
- * listed in the card's body - is what gives way first.
+ * not "Claud…"); only a name wider than the rest of the line ends in an ellipsis. The count of held tabs -
+ * also listed in the card's body - is what gives way first: its shrink factor dwarfs the name's. 047: with
+ * the attention badge on the line, a name that could not shrink was cut hard by the line ("· Clau").
  */
 .agent-session-sub > .agent-session-agent {
-  flex: none;
-  max-width: 100%;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 /* The separator and the count are one clipping unit: with no room, both go, never a lone "·". */
 .agent-session-sub > .agent-session-subtail {
-  flex: 0 1 auto;
+  flex: 0 1000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -600,8 +696,9 @@
   font-weight: 600;
 }
 
+/* 047 R-616: the attention badge (ui-shared/AttentionMark) stands where the dot would. */
 .agent-session-state[data-tone="attention"]::before {
-  background: var(--warn);
+  content: none;
 }
 
 @keyframes agent-session-pulse {
@@ -622,6 +719,10 @@
 
 /* FR-542: the one primary action. Answer and Resume are filled in the accent; Interrupt is a plain button. */
 .agent-shell .agent-session-primary {
+  position: relative;
+  z-index: 1;
+  grid-column: 4;
+  grid-row: 1;
   flex: none;
   min-height: 0;
   padding: 5px var(--sp-3);
@@ -952,11 +1053,27 @@
 
 /* ---------- 019 tabs (D-019-3, FR-282 - FR-284) ---------- */
 
-/* Under the question slot, so a consent card is above the tab bar on both tabs (FR-283). */
+/*
+ * 047 FR-682, R-620: the header band. It is the shell's first child, so it can take the shell's padding back
+ * with negative top and inline margins and run its ground edge to edge with no strip of --bg above or beside it.
+ * The question slot and the notice sit directly under it, so a consent card is on screen on both tabs (FR-283).
+ * With no tabs the status row is the band (`.agent-band`).
+ */
+.agent-tabs,
+.agent-band {
+  margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-3)) 0;
+  padding: 0 var(--sp-3);
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--line);
+}
+
 .agent-tabs {
   display: flex;
   gap: var(--sp-1);
-  border-bottom: 1px solid var(--line);
+}
+
+.agent-band {
+  padding-block: var(--sp-3);
 }
 
 .agent-shell button.agent-tab {

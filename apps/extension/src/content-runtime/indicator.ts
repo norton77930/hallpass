@@ -438,7 +438,7 @@ export function placePill(doc: Document, points: PillPoints | undefined): void {
 }
 
 /**
- * The card's look (045/R-602, FR-657..FR-659): the side panel's warm tokens (side-panel/agent/tokens.css)
+ * The card's look (045/R-602, FR-657..FR-659): the side panel's palette A2 tokens (side-panel/agent/tokens.css)
  * copied as values, light by default and dark by the browser's own colour scheme - not the page's
  * `color-scheme`. The card has its own background, border and shadow, so it reads on any page; every word
  * stays on one line.
@@ -446,10 +446,10 @@ export function placePill(doc: Document, points: PillPoints | undefined): void {
 const PILL_CSS = [
   ":host{all:initial}",
   "*{box-sizing:border-box}",
-  ".wrap{--bg:#f9f7f2;--surface:#f2efe7;--line-strong:#d6cfc0;--text:#1e1d1a;--text-2:#4d4940;--text-3:#686356;--accent:#3a3e9e;--accent-text:#ffffff;--ok:#2c7443;--warn:#95560f;--warn-soft:#f7ecd8;--warn-line:#e3c9a0;--danger:#a33128;--danger-text:#ffffff;--focus:#3a3e9e;" +
+  ".wrap{--bg:#f8f8fd;--surface:#f0f0fa;--line-strong:#cdcde6;--text:#191a2b;--text-2:#45475f;--text-3:#5a5c76;--accent:#3a3e9e;--accent-text:#ffffff;--ok:#23703f;--warn:#8f520e;--warn-soft:#fbf0dc;--warn-line:#e3c9a0;--danger:#a33128;--danger-text:#ffffff;--focus:#3a3e9e;" +
     'display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:calc(100vw - 16px);font:12.5px/1.2 system-ui,-apple-system,"Segoe UI","Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--text);white-space:nowrap}',
   '.wrap[data-edge="bottom"]{flex-direction:column-reverse}',
-  "@media (prefers-color-scheme:dark){.wrap{--bg:#1b1916;--surface:#23211d;--line-strong:#463f37;--text:#efebe3;--text-2:#c4bdb0;--text-3:#a39b8d;--accent:#a4a6f2;--accent-text:#14152e;--ok:#7fcf96;--warn:#eeb466;--warn-soft:#3a2c17;--warn-line:#6b4d22;--danger:#f19a8f;--danger-text:#3b0f0a;--focus:#a4a6f2}}",
+  "@media (prefers-color-scheme:dark){.wrap{--bg:#15162a;--surface:#1c1d34;--line-strong:#4a4c78;--text:#ecedfa;--text-2:#babcd6;--text-3:#9597b5;--accent:#a4a6f2;--accent-text:#14152e;--ok:#7fcf96;--warn:#eeb466;--warn-soft:#33291a;--warn-line:#6b4d22;--danger:#f19a8f;--danger-text:#3b0f0a;--focus:#a4a6f2}}",
   "button{font:inherit;color:inherit;margin:0;padding:0;border:0;background:none;cursor:pointer}",
   "button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}",
   ".card{display:flex;align-items:center;gap:9px;max-width:100%;padding:7px 7px 7px 9px;background:var(--bg);color:var(--text);border:1px solid var(--line-strong);border-radius:12px;box-shadow:0 4px 14px rgba(0,0,0,.2);pointer-events:auto}",
@@ -469,7 +469,7 @@ const PILL_CSS = [
   ".dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--text-3)}",
   ".dot.live{background:var(--ok);animation:pulse 1.6s ease-in-out infinite}",
   ".dot.held{background:var(--warn)}",
-  "@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(44,116,67,.5)}50%{box-shadow:0 0 0 4px transparent}}",
+  "@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(35,112,63,.5)}50%{box-shadow:0 0 0 4px transparent}}",
   "@media (prefers-reduced-motion:reduce){.dot.live{animation:none}}",
   ".btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 11px;border-radius:8px;font-weight:700;white-space:nowrap}",
   ".btn.stop{background:var(--danger);color:var(--danger-text)}",

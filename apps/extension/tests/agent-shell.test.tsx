@@ -46,7 +46,8 @@ describe("T191 the shell derives its composition from the projection", () => {
 
     expect(shellState()).toBe("not-connected");
     expect(screen.getByRole("heading", { name: ui("agent.notPaired.title") })).toBeTruthy();
-    expect(screen.getByText(ui("agent.notPaired.body"))).toBeTruthy();
+    // 047 FR-688: the fixture's diagnostics never name the MCP server, so the line says to run the installer.
+    expect(screen.getByText(ui("agent.notPaired.bodyInstall"))).toBeTruthy();
     // No site list, no session section, no status row, no tab list.
     expect(screen.queryByText(ui("agent.sitesTitle"))).toBeNull();
     expect(screen.queryByText(SITES_NONE_WORDS)).toBeNull();

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { lookup } from "../../locales/catalog.js";
 import { SESSION_GRANT_KIND_KEYS, SESSION_PLACE_KEYS } from "../agent-panel-keys.js";
+import { AttentionMark } from "../../ui-shared/AttentionMark.js";
 import { activityText } from "./activity-text.js";
 import {
   CONSENT_CARD_ID,
@@ -282,6 +283,8 @@ export function SessionCard(props: {
             </button>
           </h2>
           <p className="agent-session-sub" id={subId}>
+            {/* 047 FR-684, R-616: waiting or held from the page - the shared badge, then the word that names the problem. */}
+            {status.tone === "attention" ? <AttentionMark severity="warning" /> : null}
             <span className="agent-session-state" data-tone={status.tone}>
               {status.text}
             </span>

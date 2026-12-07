@@ -301,4 +301,11 @@ scenario: `nativeMessaging` (the local host), `tabs`/`tabGroups` (§4), `alarms`
 after the worker is torn down), `debugger` (§1 input delivery, diagnostics behind a per-site
 grant, dialog events for §3), `downloads` (§6, observe only), `offscreen` (§2 encoding, an
 image-only page that makes no requests), `<all_urls>` (the agent drives the tabs you opened, on
-any site). Nothing is requested for future work.
+any site), `scripting` (injecting the content runtime that reads a page, finds elements and draws
+the pointer and the page indicator), `sidePanel` (opening the panel for a consent card and setting
+which page it shows), `storage` (session grants, holds and the site plan in session storage; the
+pairing, the site modes and the settings in local storage). Nothing is requested for future work.
+
+`activeTab` is the exception: it is left over from the first build's least-privilege set, which
+had no host permission. Since the build took `<all_urls>`, every tab the agent reads or captures
+is covered by it, so `activeTab` grants nothing the build does not already hold.

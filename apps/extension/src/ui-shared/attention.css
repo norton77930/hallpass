@@ -1,0 +1,28 @@
+/*
+ * 047 FR-684, R-616: the attention badge (`AttentionMark.tsx`), shared by the side panel and the settings page. It
+ * reads only the palette tokens (`side-panel/agent/tokens.css`), which both bundles load, so it is not scoped under
+ * either page's root. The glyph colours `--on-warn` / `--on-danger` are held to 4.5:1 on their grounds by
+ * `tests/panel-a11y.test.tsx`.
+ */
+.attention-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.attention-mark[data-severity="warning"] {
+  background: var(--warn);
+  color: var(--on-warn);
+}
+
+.attention-mark[data-severity="error"] {
+  background: var(--danger);
+  color: var(--on-danger);
+}

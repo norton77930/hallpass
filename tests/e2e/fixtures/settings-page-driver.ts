@@ -17,7 +17,12 @@ import type { PackagedWorker } from "./packaged-extension.js";
  * tab of the owner's window would hide that panel).
  */
 
-export type SettingsSection = "agents" | "sites" | "tools" | "connection";
+/**
+ * 047 FR-683 (contracts/settings-routes.md): the page's five tabs. The 024 addresses still open them -
+ * `#agents`, `#agents/<agent>` and `#tools` open Usher; `#sites`, `#connection` keep their tab; anything
+ * else opens the Overview - so a journey may still `goto` an old address.
+ */
+export type SettingsSection = "overview" | "usher" | "outside" | "sites" | "connection";
 /** The agents the settings page offers (042 R-554: the retired ones have no card). */
 export type SettingsAgent = ConversationAgent;
 /** The offered agents in entry order - the cards the page draws, whatever the entries are (042 R-553). */
@@ -81,7 +86,10 @@ export type SettingsPageDriver = {
   setBrowserTools(on: boolean): Promise<void>;
 
   /* Agents (FR-376..383) */
+  /** 047 FR-685: the Overview's verdict as shown ("Everything is fine", "1 thing needs you", ...). */
   summary(): Promise<string>;
+  /** 047 FR-685: the ids of the Overview's attention rows (`data-overview-item`), in order. */
+  overviewItems(): Promise<string[]>;
   agentCards(): Promise<AgentCardView[]>;
   setCardOpen(agent: SettingsAgent, open: boolean): Promise<void>;
   /** Presses Test on an open card. */
@@ -127,9 +135,11 @@ export type SettingsPageDriver = {
   close(): Promise<void>;
 };
 
+/** The tab an address opens (contracts/settings-routes.md: the five tabs, and the 024 heads the panel still sends). */
 const SECTION_OF_ROUTE = (route: string): SettingsSection => {
   const head = route.replace(/^#/u, "").split(/[/?]/u)[0] ?? "";
-  return (["agents", "sites", "tools", "connection"] as const).find((section) => section === head) ?? "agents";
+  if (head === "agents" || head === "tools") return "usher";
+  return (["overview", "usher", "outside", "sites", "connection"] as const).find((section) => section === head) ?? "overview";
 };
 
 export function settingsUrl(extensionId: string, route = "#agents"): string {
@@ -191,16 +201,17 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
   const siteRow = (site: string) => page.locator(`li.site[data-site=${JSON.stringify(site)}]`);
 
   const waitReady = async (timeoutMs = 30_000): Promise<void> => {
-    await page.waitForFunction(() => document.querySelector(".settings-page nav.side") !== null, undefined, {
+    // 047 R-617: the tabs under the top bar replaced the 024 side navigation.
+    await page.waitForFunction(() => document.querySelector(".settings-page nav.tabs [data-settings-tab]") !== null, undefined, {
       timeout: timeoutMs,
       polling: 100,
     });
   };
 
   const section = async (): Promise<SettingsSection | null> =>
-    (await page.evaluate(() => document.querySelector("nav.side button[aria-current=page]")?.getAttribute("data-section") ?? null)) as
-      | SettingsSection
-      | null;
+    (await page.evaluate(
+      () => document.querySelector("nav.tabs button[data-settings-tab][aria-current=page]")?.getAttribute("data-settings-tab") ?? null,
+    )) as SettingsSection | null;
 
   const goto = async (route: string): Promise<void> => {
     await page.evaluate((hash: string) => {
@@ -336,7 +347,8 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
       }));
     },
     async pairedAgents() {
-      await ensure("sites");
+      // 047 R-617: the paired outside agents moved to the Outside agents tab.
+      await ensure("outside");
       return page.evaluate(() =>
         [...document.querySelectorAll("li[data-paired]")].map((row) => ({
           agentId: row.getAttribute("data-paired") ?? "",
@@ -345,7 +357,7 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
       );
     },
     async unpair(name) {
-      await ensure("sites");
+      await ensure("outside");
       const rows = page.locator("li[data-paired]");
       await expect(rows.first(), "the settings page lists no paired outside agent").toBeVisible({ timeout: 15_000 });
       const row = name === undefined ? rows.first() : rows.filter({ has: page.locator("strong", { hasText: name }) }).first();
@@ -377,11 +389,11 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
     },
 
     async consent() {
-      await ensure("tools");
+      await ensure("usher");
       return page.evaluate(() => document.querySelector("[data-section-body=tools]")?.getAttribute("data-consent") ?? null);
     },
     async setBrowserTools(on) {
-      await ensure("tools");
+      await ensure("usher");
       const toggle = page
         .locator(`[data-section-body=tools] button[role=switch][aria-label=${JSON.stringify(t("settings.tools.switchTitle"))}]`)
         .first();
@@ -395,21 +407,25 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
     },
 
     async summary() {
-      await waitReady();
-      return page.evaluate(() => (document.querySelector("nav.side .side-sum strong")?.textContent ?? "").trim());
+      await ensure("overview");
+      return page.evaluate(() => (document.querySelector("[data-overview-verdict] h2")?.textContent ?? "").trim());
+    },
+    async overviewItems() {
+      await ensure("overview");
+      return page.evaluate(() => [...document.querySelectorAll("[data-overview-item]")].map((row) => row.getAttribute("data-overview-item") ?? ""));
     },
     async agentCards() {
-      await ensure("agents");
+      await ensure("usher");
       return cards();
     },
     async setCardOpen(agent, open) {
-      await ensure("agents");
+      await ensure("usher");
       const disc = card(agent).locator("button.disc");
       if ((await disc.getAttribute("aria-expanded")) !== String(open)) await disc.click();
       await expect(disc).toHaveAttribute("aria-expanded", String(open));
     },
     async pressTest(agent) {
-      await ensure("agents");
+      await ensure("usher");
       const button = card(agent).locator(".test-ask button");
       await expect(button).toBeEnabled({ timeout: 15_000 });
       await button.click();
@@ -421,14 +437,14 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
       }, agent);
     },
     async cardText(agent) {
-      await ensure("agents");
+      await ensure("usher");
       return page.evaluate(
         (id: string) => (document.querySelector(`article.acard[data-agent=${JSON.stringify(id)}]`) as HTMLElement | null)?.innerText ?? "",
         agent,
       );
     },
     async pressDownload(agent) {
-      await ensure("agents");
+      await ensure("usher");
       // Download is in the open card only. A card opens by itself from the state it first shows (FR-377):
       // one first shown in another state and needing a download only later stays shut, so open it as the
       // owner would (#20: in one of three runs a card read Needs a download with its card shut).
@@ -440,14 +456,14 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
       await button.click();
     },
     async downloadLabel(agent) {
-      await ensure("agents");
+      await ensure("usher");
       return page.evaluate(
         (fid: string) => (document.querySelector(`[data-fid=${JSON.stringify(fid)}]`) as HTMLElement | null)?.innerText.trim() ?? null,
         `download-${agent}`,
       );
     },
     async pressCancel(agent) {
-      await ensure("agents");
+      await ensure("usher");
       // Cancel is in the open card only. A card that is already downloading when the page opens starts
       // collapsed (FR-377 opens the ones needing a download or with warnings), so open it as the owner would.
       const disc = card(agent).locator("button.disc");
@@ -524,7 +540,11 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
     },
 
     async setAppearance(change) {
+      // 047 R-617: theme and language are in the Connection tab's Appearance block. The page goes there to
+      // choose, as the owner would, and comes back to the address it was on.
       await waitReady();
+      const back = await page.evaluate(() => window.location.hash);
+      await ensure("connection");
       if (change.theme !== undefined) await page.selectOption("#settings-theme", change.theme);
       if (change.language !== undefined) await page.selectOption("#settings-language", change.language);
       if (change.language !== undefined && change.language !== "system") {
@@ -536,6 +556,7 @@ export function settingsPageDriver(page: Page, locale: AppLocale): SettingsPageD
           .poll(() => page.evaluate(() => document.documentElement.getAttribute("data-theme")), { timeout: 10_000 })
           .toBe(theme === "system" ? null : theme);
       }
+      if (SECTION_OF_ROUTE(back) !== "connection") await goto(back === "" ? "#overview" : back);
     },
 
     async screenshot(path, fullPage = true) {

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { settingsStateSchema } from "@hallpass/contracts";
 import { prototypeAState } from "./fixtures/settings-prototype-a.js";
-import { NOW, okSend, renderSettings, ui, withAgent } from "./fixtures/settings-harness.js";
+import { NOW, hashOf, okSend, renderSettings, ui, withAgent } from "./fixtures/settings-harness.js";
 
 
 /**
@@ -11,6 +11,9 @@ import { NOW, okSend, renderSettings, ui, withAgent } from "./fixtures/settings-
  *
  * 044: the one card is Usher's; Claude Code's and Hermes' cards, the Enabled switch, Make default and
  * the default mark left with the side panel's agent choice (see `settings-usher-only-044.test.tsx`).
+ *
+ * 047 R-617: the cards are on the Usher tab (with the browser-tools table under them), and what the side
+ * list counted is told by the tabs and the Overview.
  */
 afterEach(cleanup);
 
@@ -49,7 +52,7 @@ describe("T756 state mapping (R-374, D-024-14)", () => {
     expect(card(container, "usher").getAttribute("data-state")).toBe("ready");
     expect(within(card(container, "usher")).getByText(ui("settings.state.ready"))).toBeTruthy();
     // 044: Usher is the only offered agent, so no other card is there.
-    expect(container.querySelectorAll("[data-agent]")).toHaveLength(1);
+    expect(container.querySelectorAll(".cards [data-agent]")).toHaveLength(1);
     const needs = renderSettings({ state: needsDownload() });
     expect(card(needs.container, "usher").getAttribute("data-state")).toBe("needsDownload");
     expect(within(card(needs.container, "usher")).getByText(ui("settings.state.needsDownload"))).toBeTruthy();
@@ -182,53 +185,58 @@ describe("T756 the collapsed row and which cards start open (FR-377)", () => {
   });
 
   it("opens the card a route names (#agents/<agent>)", () => {
-    const { container } = renderSettings({ route: { section: "agents", agent: "usher" } });
+    const { container } = renderSettings({ route: { section: "usher", agent: "usher" } });
     expect(disclosure(card(container, "usher")).getAttribute("aria-expanded")).toBe("true");
   });
 });
 
-describe("T756 the navigation and the summary (FR-376)", () => {
-  it("names the four sections, with the ready count, the site count and a mark for a warning", () => {
-    renderSettings({ state: preRelease() });
+describe("T756 the tabs and the Overview's Usher tile (FR-376; 047 FR-683, FR-685)", () => {
+  const usherTile = (container: HTMLElement): HTMLElement => container.querySelector<HTMLElement>('[data-overview-tile="usher"]')!;
+
+  it("names the five tabs, Usher current, and the site count on the Overview", () => {
+    const usher = renderSettings({ state: preRelease() });
     const nav = screen.getByRole("navigation", { name: ui("settings.nav.label") });
-    const agents = within(nav).getByRole("button", { name: new RegExp(ui("settings.nav.agents")) });
+    const tab = within(nav).getByRole("button", { name: new RegExp(ui("settings.tabs.usher")) });
+    expect(tab.getAttribute("aria-current")).toBe("page");
+    for (const id of ["overview", "outside", "sites", "connection"]) {
+      expect(within(nav).getByRole("button", { name: new RegExp(ui(`settings.tabs.${id}`)) })).toBeTruthy();
+    }
+    usher.unmount();
+    const { container } = renderSettings({ route: "overview", state: preRelease() });
+    expect(container.querySelector('[data-overview-tile="sites"]')?.textContent).toContain(ui("settings.nav.siteCount", { count: 3 }));
     // A card with a warning is not counted ready.
-    expect(agents.textContent).toContain("0/1");
-    expect(within(agents).getByText(ui("settings.nav.warningMark"))).toBeTruthy();
-    expect(within(nav).getByRole("button", { name: new RegExp(ui("settings.nav.sites")) }).textContent).toContain("3");
-    expect(within(nav).getByRole("button", { name: new RegExp(ui("settings.nav.tools")) })).toBeTruthy();
-    expect(within(nav).getByRole("button", { name: new RegExp(ui("settings.nav.connection")) })).toBeTruthy();
-    expect(agents.getAttribute("aria-current")).toBe("page");
+    expect(usherTile(container).textContent).toContain(ui("settings.state.readyWarnings"));
   });
 
-  it("summarises ready, downloading, needing attention and warned agents", () => {
-    const base = renderSettings();
-    expect(screen.getByText(ui("settings.summary.ready", { ready: 1, total: 1 }))).toBeTruthy();
-    expect(screen.queryByText(ui("settings.summary.warnings", { count: 1 }))).toBeNull();
-    expect(screen.queryByText(ui("settings.summary.downloading", { count: 1 }))).toBeNull();
-    base.unmount();
-
-    const warned = renderSettings({ state: preRelease() });
-    expect(screen.getByText(ui("settings.summary.warnings", { count: 1 }))).toBeTruthy();
-    warned.unmount();
-
-    const busy = renderSettings({ state: downloading() });
-    expect(screen.getByText(ui("settings.summary.downloading", { count: 1 }))).toBeTruthy();
-    busy.unmount();
-    renderSettings({ state: needsDownload() });
-    expect(screen.getByText(ui("settings.summary.attention", { count: 1 }))).toBeTruthy();
+  it("tells ready, downloading, needing attention and warned on the Usher tile; only a needed step is an item", () => {
+    const cases = [
+      [prototypeAState(NOW), "settings.state.ready", 0],
+      [preRelease(), "settings.state.readyWarnings", 0],
+      [downloading(), "settings.state.downloading", 0],
+      [needsDownload(), "settings.state.needsDownload", 1],
+    ] as const;
+    for (const [state, key, items] of cases) {
+      const { container, unmount } = renderSettings({ route: "overview", state });
+      expect(usherTile(container).textContent, key).toContain(ui(key));
+      expect(container.querySelectorAll("[data-overview-item]"), key).toHaveLength(items);
+      unmount();
+    }
   });
 
-  it("shows no warning mark when no agent has a warning", () => {
-    renderSettings();
-    expect(screen.queryByText(ui("settings.nav.warningMark"))).toBeNull();
+  it("marks the Usher tab only when Usher needs a step from the owner", () => {
+    const fine = renderSettings({ state: preRelease() });
+    expect(fine.container.querySelector('[data-settings-tab="usher"] .tab-dot')).toBeNull();
+    fine.unmount();
+    const { container } = renderSettings({ state: needsDownload() });
+    expect(container.querySelector('[data-settings-tab="usher"] .tab-dot')).not.toBeNull();
   });
 
-  it("goes to a section when its entry is pressed, and says so in the address", () => {
+  it("goes to a tab when it is pressed, and says so in the address", () => {
     const harness = renderSettings();
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(ui("settings.nav.tools")) }));
-    expect(harness.routes.at(-1)).toEqual({ section: "tools" });
-    expect(screen.getByRole("heading", { level: 2, name: ui("settings.nav.tools") })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(ui("settings.tabs.connection")) }));
+    expect(harness.routes.at(-1)).toEqual({ section: "connection" });
+    expect(hashOf(harness.routes.at(-1)!)).toBe("#connection");
+    expect(screen.getByRole("heading", { level: 2, name: ui("settings.tabs.connection") })).toBeTruthy();
   });
 });
 

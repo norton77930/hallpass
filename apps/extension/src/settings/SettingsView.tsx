@@ -1,15 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import {
-  AGENT_APPEARANCE_LANGUAGES,
-  AGENT_APPEARANCE_THEMES,
-  type AgentAppearance,
-  type ConversationAgent,
-  type SettingsResult,
-  type SettingsState,
-  type SettingsToast,
-} from "@hallpass/contracts";
+import type { AgentAppearance, ConversationAgent, SettingsResult, SettingsState, SettingsToast } from "@hallpass/contracts";
 import { agentNameOf } from "../agent-entries.js";
-import { summarize } from "./agent-model.js";
 import { AgentsSection } from "./agents/AgentsSection.js";
 import {
   SettingsContext,
@@ -20,6 +11,11 @@ import {
   type SettingsContextValue,
 } from "./context.js";
 import { ConnectionSection } from "./connection/ConnectionSection.js";
+import { HELPER_TEXT, helperStatus } from "./connection/helper-status.js";
+import { Overview } from "./Overview.js";
+import { overviewModel, type OverviewTab } from "./overview-model.js";
+import { OutsideSection } from "./outside/OutsideSection.js";
+import { Mark } from "./parts.js";
 import { BrowserToolsSection } from "./tools/BrowserToolsSection.js";
 import { SitesSection } from "./sites/SitesSection.js";
 import { SETTINGS_SECTIONS, type SettingsRoute, type SettingsSection } from "./routes.js";
@@ -49,19 +45,23 @@ type Notice = { id: number; text: string; action?: NonNullable<NoticeOptions["ac
 const NOTICE_MS = 3_000;
 const NOTICE_WITH_ACTION_MS = 7_000;
 
-const SECTION_KEYS: Record<SettingsSection, { nav: string; desc: string }> = {
-  agents: { nav: "settings.nav.agents", desc: "settings.agents.desc" },
-  sites: { nav: "settings.nav.sites", desc: "settings.sites.desc" },
-  tools: { nav: "settings.nav.tools", desc: "settings.tools.desc" },
-  connection: { nav: "settings.nav.connection", desc: "settings.connection.desc" },
+/** The line under each tab's title (the Overview has its verdict instead). */
+const TAB_DESC: Record<OverviewTab, string> = {
+  usher: "settings.tabs.usher.desc",
+  outside: "settings.tabs.outside.desc",
+  sites: "settings.tabs.sites.desc",
+  connection: "settings.tabs.connection.desc",
 };
 
 /**
- * 024 FR-375, FR-376, D-024-7 (layout A): the settings page as a pure view of the projection - a top
- * bar (title, theme, language), a left navigation of four sections with counts and a warning mark, and
- * the section on the right. Nothing here touches `chrome.*`: it gets the projection, a way to send a
- * command and learn its result, the route and the appearance, and says what happened in a polite
- * notice. The connector (`SettingsConnector`) is the one that owns the port.
+ * 024 FR-375, D-024-7: the settings page as a pure view of the projection. Nothing here touches
+ * `chrome.*`: it gets the projection, a way to send a command and learn its result, the route and the
+ * appearance, and says what happened in a polite notice. The connector (`SettingsConnector`) owns the port.
+ *
+ * 047 D-047-4, FR-683, R-617 (layout L2): a top bar on `--header-bg` - the mark, the title and a bridge
+ * pill - with a row of five tabs under it (a dot on a tab that holds something needing the owner). The
+ * page opens on the Overview (`Overview.tsx`, drawn from `overviewModel`); each other tab is a title, a
+ * description line and today's section components, regrouped by who acts.
  */
 export function SettingsView(props: SettingsViewProps): ReactElement {
   const { state, appearance, route } = props;
@@ -144,7 +144,7 @@ export function SettingsView(props: SettingsViewProps): ReactElement {
     document.title = t("settings.title");
   }, [appearance.theme, locale, t]);
 
-  // Pressing a navigation entry moves the reader to the new heading; opening the page does not.
+  // Pressing a tab (or an Overview button) moves the reader to the new heading; opening the page does not.
   const heading = useRef<HTMLHeadingElement>(null);
   const firstSection = useRef(route.section);
   useEffect(() => {
@@ -168,20 +168,10 @@ export function SettingsView(props: SettingsViewProps): ReactElement {
     now: nowOf,
   };
 
-  const summary = summarize(state, nameOf);
-  const warned = summary.warnings > 0;
-  const lines = [
-    t("settings.summary.ready", { ready: summary.ready, total: summary.total }),
-    ...(summary.downloading > 0 ? [t("settings.summary.downloading", { count: summary.downloading })] : []),
-    ...(summary.attention > 0 ? [t("settings.summary.attention", { count: summary.attention })] : []),
-    ...(summary.warnings > 0 ? [t("settings.summary.warnings", { count: summary.warnings })] : []),
-  ];
-  const sites = state.sites.length;
+  const overview = overviewModel(state, t, nameOf);
+  const pending = new Set<SettingsSection>(overview.items.map((item) => item.tab));
+  const bridge = helperStatus(state);
   const go = (section: SettingsSection): void => props.onNavigate?.({ section });
-
-  const setAppearance = (change: Partial<AgentAppearance>): void => {
-    void run({ type: "ui.settings.appearance-set", payload: change });
-  };
 
   return (
     <SettingsContext.Provider value={value}>
@@ -192,101 +182,66 @@ export function SettingsView(props: SettingsViewProps): ReactElement {
           </p>
         ) : null}
         <header className="top">
-          <span className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              H
+          <div className="top-row">
+            <span className="brand">
+              <span className="brand-mark" aria-hidden="true">
+                H
+              </span>
+              <h1>{t("settings.title")}</h1>
             </span>
-            <h1>{t("settings.title")}</h1>
-          </span>
-          <span className="grow" />
-          <div className="prefs">
-            <label className="pref-label" htmlFor="settings-theme">
-              {t("settings.themeLabel")}
-            </label>
-            <select
-              id="settings-theme"
-              className="sel"
-              value={appearance.theme}
-              onChange={(event) => setAppearance({ theme: event.target.value as AgentAppearance["theme"] })}
-            >
-              {AGENT_APPEARANCE_THEMES.map((theme) => (
-                <option key={theme} value={theme}>
-                  {t(`settings.theme.${theme}`)}
-                </option>
-              ))}
-            </select>
-            <label className="pref-label" htmlFor="settings-language">
-              {t("settings.languageLabel")}
-            </label>
-            <select
-              id="settings-language"
-              className="sel"
-              value={appearance.language}
-              onChange={(event) => setAppearance({ language: event.target.value as AgentAppearance["language"] })}
-            >
-              {AGENT_APPEARANCE_LANGUAGES.map((language) => (
-                <option key={language} value={language} lang={language === "system" ? undefined : language}>
-                  {t(`settings.language.${language}`)}
-                </option>
-              ))}
-            </select>
+            <span className="grow" />
+            <span className="bridge-pill" data-bridge-pill={bridge}>
+              <Mark kind={HELPER_TEXT[bridge].mark} />
+              <span className="sr-only">{t("settings.connection.helper")}: </span>
+              {t(HELPER_TEXT[bridge].key)}
+            </span>
           </div>
-        </header>
-        <div className="shell">
-          <nav className="side" aria-label={t("settings.nav.label")}>
+          <nav className="tabs" aria-label={t("settings.nav.label")}>
             {SETTINGS_SECTIONS.map((section) => (
               <button
                 key={section}
                 type="button"
-                data-section={section}
-                data-fid={`nav-${section}`}
+                data-settings-tab={section}
+                data-fid={`tab-${section}`}
                 aria-current={route.section === section ? "page" : undefined}
                 onClick={() => go(section)}
               >
-                {t(SECTION_KEYS[section].nav)}
-                {section === "agents" ? (
+                {t(`settings.tabs.${section}`)}
+                {pending.has(section) ? (
                   <>
-                    <span className="count" aria-hidden="true">
-                      {summary.ready}/{summary.total}
-                    </span>
-                    {warned ? (
-                      <>
-                        <span className="dot" aria-hidden="true" />
-                        <span className="sr-only">{t("settings.nav.warningMark")}</span>
-                      </>
-                    ) : null}
-                  </>
-                ) : null}
-                {section === "sites" ? (
-                  <>
-                    <span className="count" aria-hidden="true">
-                      {sites}
-                    </span>
-                    <span className="sr-only">{t(sites === 1 ? "settings.nav.siteCountOne" : "settings.nav.siteCount", { count: sites })}</span>
+                    <span className="tab-dot" aria-hidden="true" />
+                    <span className="sr-only">, {t("settings.tabs.pending")}</span>
                   </>
                 ) : null}
               </button>
             ))}
-            <div className="side-sum">
-              <strong>{lines[0]}</strong>
-              {lines.slice(1).map((line) => (
-                <span key={line}>{line}</span>
-              ))}
-            </div>
           </nav>
-          <main>
-            <div className="sec-head">
-              <h2 id="sec-title" ref={heading} tabIndex={-1}>
-                {t(SECTION_KEYS[route.section].nav)}
-              </h2>
-              <p>{t(SECTION_KEYS[route.section].desc)}</p>
-            </div>
-            {route.section === "agents" ? <AgentsSection route={route} /> : null}
-            {route.section === "sites" ? <SitesSection route={route} /> : null}
-            {route.section === "tools" ? <BrowserToolsSection /> : null}
-            {route.section === "connection" ? <ConnectionSection /> : null}
-          </main>
-        </div>
+        </header>
+        <main className="page">
+          {route.section === "overview" ? (
+            <Overview model={overview} headingRef={heading} />
+          ) : (
+            <>
+              <div className="sec-head">
+                <h2 id="sec-title" ref={heading} tabIndex={-1}>
+                  {t(`settings.tabs.${route.section}`)}
+                </h2>
+                <p>{t(TAB_DESC[route.section])}</p>
+              </div>
+              {route.section === "usher" ? (
+                <div className="stack">
+                  <div>
+                    <AgentsSection route={route} />
+                  </div>
+                  <BrowserToolsSection />
+                </div>
+              ) : null}
+              {route.section === "outside" ? <OutsideSection /> : null}
+              {route.section === "sites" ? <SitesSection route={route} /> : null}
+              {route.section === "connection" ? <ConnectionSection /> : null}
+            </>
+          )}
+        </main>
         <div className="toast-region" role="status" aria-live="polite" aria-atomic="true">
           {notice === undefined ? null : (
             <div className="toast" data-notice="">
@@ -314,4 +269,3 @@ export function SettingsView(props: SettingsViewProps): ReactElement {
     </SettingsContext.Provider>
   );
 }
-

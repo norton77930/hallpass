@@ -839,7 +839,17 @@ describe("T099h the host has answered only when it says so", () => {
 
     port.emit({ type: "relay-started", relayPid: 4242, recordPath: "C:\\data\\hallpass\\bridge.json" });
 
-    expect(onRelayStarted).toHaveBeenCalledWith(4242, "C:\\data\\hallpass\\bridge.json");
+    expect(onRelayStarted).toHaveBeenCalledWith(4242, "C:\\data\\hallpass\\bridge.json", undefined);
+  });
+
+  it("hands the runtime the MCP server location the relay named, when it named one (047 R-618)", () => {
+    const onRelayStarted = vi.fn();
+    const { port, bridge } = bridgeWith({ onRelayStarted });
+    bridge.connect();
+
+    port.emit({ type: "relay-started", relayPid: 4242, mcpServerPath: "D:\\hallpass\\host\\mcp-server.js" });
+
+    expect(onRelayStarted).toHaveBeenCalledWith(4242, undefined, "D:\\hallpass\\host\\mcp-server.js");
   });
 
   it("reports connected and starts the cadence over on the relay's first frame", () => {
@@ -867,7 +877,7 @@ describe("T099h the host has answered only when it says so", () => {
 
     expect(statuses).toEqual(["connected"]);
     expect(bridge.status()).toBe("connected");
-    expect(onRelayStarted).toHaveBeenCalledWith(4242, undefined);
+    expect(onRelayStarted).toHaveBeenCalledWith(4242, undefined, undefined);
 
     // The next loss is a fresh one: it gets the reference's cadence, not the delay the outage grew to.
     ports[2]!.drop();

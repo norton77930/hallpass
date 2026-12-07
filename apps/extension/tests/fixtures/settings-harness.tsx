@@ -11,7 +11,7 @@ import {
 import { lookup } from "../../src/locales/catalog.js";
 import { SettingsView, type SettingsViewProps } from "../../src/settings/SettingsApp.js";
 import type { SettingsCommandInput } from "../../src/settings/context.js";
-import { formatRoute, type SettingsRoute } from "../../src/settings/routes.js";
+import { formatRoute, parseRoute, type SettingsRoute } from "../../src/settings/routes.js";
 import { prototypeAState } from "./settings-prototype-a.js";
 
 /**
@@ -66,7 +66,10 @@ export function renderSettings(
     now: () => NOW,
     ...options,
     send,
-    route: typeof options.route === "string" ? { section: options.route as SettingsRoute["section"] } : (options.route ?? { section: "agents" }),
+    // 047: a string is a hash without its "#", read as the page reads it - so the 024 heads ("agents", "tools")
+    // still reach their content, now on the Usher tab. With no route the harness opens Usher, where most suites
+    // start; the page itself opens on the Overview (settings-overview-047).
+    route: typeof options.route === "string" ? parseRoute(`#${options.route}`) : (options.route ?? { section: "usher" }),
   };
   let setProps: (next: SettingsViewProps) => void = () => undefined;
 

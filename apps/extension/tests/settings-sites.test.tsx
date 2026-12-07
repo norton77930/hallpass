@@ -7,6 +7,7 @@ import { prototypeAState } from "./fixtures/settings-prototype-a.js";
 /**
  * 024 T776 (US5, FR-385, D-024-21): Sites & permissions - outside agents, then sites, then upload
  * folders (Remove only); a mode changes at once, a revoke is confirmed and can be undone.
+ * 047 R-617: outside agents moved to a tab of their own; Sites & permissions keeps sites, then upload folders.
  */
 
 const sites = (): HTMLElement => {
@@ -21,15 +22,19 @@ const row = (site: string): HTMLElement => {
 };
 
 describe("T776 what the section shows, in order (FR-385)", () => {
-  it("shows outside agents, then sites, then upload folders", () => {
-    renderSettings({ route: "sites" });
+  it("shows sites, then upload folders; outside agents are on their own tab", () => {
+    const harness = renderSettings({ route: "sites" });
     const headings = within(sites()).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual([ui("settings.outside.title"), ui("settings.sites.title"), ui("settings.uploads.title")]);
+    expect(headings).toEqual([ui("settings.sites.title"), ui("settings.uploads.title")]);
+    harness.unmount();
+    renderSettings({ route: "outside" });
+    const outside = document.querySelector<HTMLElement>("[data-section-body='outside']")!;
+    expect(within(outside).getAllByRole("heading", { level: 3 })[0]!.textContent).toBe(ui("settings.outside.title"));
   });
 
   it("lists a paired outside agent with where it came from and when, and unpairs it", async () => {
-    const { commands } = renderSettings({ route: "sites" });
-    const outside = within(sites()).getByRole("region", { name: ui("settings.outside.title") });
+    const { commands } = renderSettings({ route: "outside" });
+    const outside = screen.getByRole("region", { name: ui("settings.outside.title") });
     expect(within(outside).getByText("Claude Code")).toBeTruthy();
     expect(within(outside).getByText(ui("settings.outside.last", { where: ui("settings.outside.from.terminal"), time: "10:38" }))).toBeTruthy();
     expect(within(outside).getByText(ui("settings.outside.last", { where: ui("settings.outside.from.editor"), time: "yesterday" }))).toBeTruthy();
@@ -41,7 +46,7 @@ describe("T776 what the section shows, in order (FR-385)", () => {
   });
 
   it("says no outside agent is paired when none is", () => {
-    renderSettings({ route: "sites", state: { ...prototypeAState(NOW), paired: [] } });
+    renderSettings({ route: "outside", state: { ...prototypeAState(NOW), paired: [] } });
     expect(screen.getByText(ui("settings.outside.none"))).toBeTruthy();
   });
 

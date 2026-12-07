@@ -9,25 +9,28 @@
  * values for it; they repeat the palette of tokens.css on purpose and must change with it.
  */
 :root[data-theme="dark"] {
-  --bg: #1b1916;
-  --surface: #23211d;
-  --surface-2: #2c2925;
-  --code: #25231f;
-  --line: #3a362f;
-  --line-strong: #463f37;
-  --line-soft: #2f2c27;
-  --text: #efebe3;
-  --text-2: #c4bdb0;
-  --text-3: #a39b8d;
+  --bg: #15162a;
+  --surface: #1c1d34;
+  --surface-2: #25263f;
+  --code: #1e1f37;
+  --line: #383a62;
+  --line-strong: #4a4c78;
+  --line-soft: #262746;
+  --header-bg: #1c1d3a;
+  --text: #ecedfa;
+  --text-2: #babcd6;
+  --text-3: #9597b5;
   --accent: #a4a6f2;
   --accent-text: #14152e;
-  --accent-soft: #2c2b45;
-  --accent-line: #4d4c86;
+  --accent-soft: #2a2b55;
+  --accent-line: #4c4e94;
   --ok: #7fcf96;
   --warn: #eeb466;
-  --warn-soft: #3a2c17;
+  --warn-soft: #33291a;
+  --on-warn: #14152e;
   --danger: #f19a8f;
-  --danger-soft: #3b201c;
+  --danger-soft: #3a2022;
+  --on-danger: #14152e;
   --focus: #a4a6f2;
   --group-cyan: #78d9ec;
   --group-green: #81c995;
@@ -40,25 +43,28 @@
 }
 
 :root[data-theme="light"] {
-  --bg: #f9f7f2;
-  --surface: #f2efe7;
-  --surface-2: #ebe7dd;
-  --code: #efebe1;
-  --line: #e4dfd3;
-  --line-strong: #d6cfc0;
-  --line-soft: #ece8dd;
-  --text: #1e1d1a;
-  --text-2: #4d4940;
-  --text-3: #686356;
+  --bg: #f8f8fd;
+  --surface: #f0f0fa;
+  --surface-2: #e7e7f5;
+  --code: #eeeef8;
+  --line: #dfdff0;
+  --line-strong: #cdcde6;
+  --line-soft: #e8e8f4;
+  --header-bg: #ecebf8;
+  --text: #191a2b;
+  --text-2: #45475f;
+  --text-3: #5a5c76;
   --accent: #3a3e9e;
   --accent-text: #ffffff;
-  --accent-soft: #e9e8f4;
-  --accent-line: #c9c8e6;
-  --ok: #2c7443;
-  --warn: #95560f;
-  --warn-soft: #f7ecd8;
+  --accent-soft: #e4e3f6;
+  --accent-line: #c4c2ea;
+  --ok: #23703f;
+  --warn: #8f520e;
+  --warn-soft: #fbf0dc;
+  --on-warn: #ffffff;
   --danger: #a33128;
-  --danger-soft: #f8e6e2;
+  --danger-soft: #fae8e5;
+  --on-danger: #ffffff;
   --focus: #3a3e9e;
   --group-cyan: #007b83;
   --group-green: #188038;
@@ -146,6 +152,11 @@ body:has(.agent-shell.settings-page) {
 .settings-page :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* 047 R-621: a section heading is focused by script on navigation (tabIndex -1); only keyboard arrival shows a ring. */
+.settings-page :focus:not(:focus-visible) {
+  outline: none;
 }
 
 .settings-page .muted {
@@ -478,14 +489,7 @@ body:has(.agent-shell.settings-page) {
   color: var(--ok);
 }
 
-.settings-page .mark.warn {
-  color: var(--warn);
-}
-
-.settings-page .mark.bad {
-  color: var(--danger);
-}
-
+/* 047 R-616: a warning or an error is the shared attention badge (ui-shared/attention.css), not a glyph here. */
 .settings-page .mark.muted {
   color: var(--text-3);
 }
@@ -525,11 +529,10 @@ body:has(.agent-shell.settings-page) {
   border-left: 3px solid var(--warn);
 }
 
-.settings-page .note.warn .mark {
-  color: var(--warn);
-}
-
 .settings-page .note.info {
+  /* 047 R-621: never wider than the content column, so it cannot run under the card beside or below it. */
+  box-sizing: border-box;
+  max-width: 100%;
   background: var(--accent-soft);
   border-left: 3px solid var(--accent);
 }
@@ -887,7 +890,7 @@ body:has(.agent-shell.settings-page) {
   max-width: 100%;
 }
 
-/* ---------- top bar ---------- */
+/* ---------- top bar brand, and the theme / language selects (047: in Appearance) ---------- */
 
 .settings-page .prefs {
   display: inline-flex;
@@ -1103,77 +1106,92 @@ body:has(.agent-shell.settings-page) {
   gap: var(--sp-2);
 }
 
-/* ---------- layout A: left navigation, content right ---------- */
+/* ---------- 047 layout L2 (D-047-4, R-617): top bar with tabs, one content column ---------- */
 
 .settings-page .top {
   position: sticky;
   top: 0;
   z-index: 5;
+  border-bottom: 1px solid var(--line);
+  /* 047 FR-682: the top bar is a header band, edge to edge. */
+  background: var(--header-bg);
+}
+
+.settings-page .top-row,
+.settings-page nav.tabs,
+.settings-page main.page {
+  max-width: 1000px;
+  margin: 0 auto;
+}
+
+.settings-page .top-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-5);
-  border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  padding: var(--sp-4) var(--sp-5) var(--sp-2);
 }
 
 .settings-page .top .grow {
   flex: 1;
 }
 
-.settings-page .shell {
-  display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
-  max-width: 1120px;
-  margin: 0 auto;
-  min-height: calc(100vh - 57px);
-}
-
-.settings-page nav.side {
-  position: sticky;
-  top: 57px;
-  align-self: start;
-  padding: var(--sp-5) var(--sp-3);
-  display: grid;
-  gap: 2px;
-}
-
-.settings-page nav.side button {
-  display: flex;
+.settings-page .bridge-pill {
+  display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
-  width: 100%;
-  min-height: 36px;
-  padding: var(--sp-2) var(--sp-3);
+  padding: 2px var(--sp-3) 2px var(--sp-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--bg);
+  font-size: var(--fs-1);
+  font-weight: 500;
+}
+
+/* The tabs wrap rather than scroll, so every tab stays reachable at 800 px and below. */
+.settings-page nav.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-1);
+  padding: 0 var(--sp-4);
+}
+
+.settings-page nav.tabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 40px;
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
   border: 0;
-  border-radius: var(--r-2);
   background: transparent;
   color: var(--text-2);
-  text-align: left;
-  cursor: pointer;
+  font: inherit;
   font-size: var(--fs-3);
+  cursor: pointer;
 }
 
-.settings-page nav.side button:hover {
-  background: var(--surface);
+.settings-page nav.tabs button:hover {
   color: var(--text);
 }
 
-.settings-page nav.side button[aria-current="page"] {
-  background: var(--accent-soft);
-  color: var(--text);
+.settings-page nav.tabs button[aria-current="page"] {
+  color: var(--accent);
   font-weight: 600;
-  box-shadow: inset 3px 0 0 var(--accent);
 }
 
-.settings-page nav.side .count {
-  margin-left: auto;
-  font-size: var(--fs-1);
-  color: var(--text-3);
-  font-weight: 400;
+.settings-page nav.tabs button[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: var(--sp-3);
+  right: var(--sp-3);
+  bottom: -1px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent);
 }
 
-.settings-page nav.side .dot {
+.settings-page nav.tabs .tab-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -1181,25 +1199,8 @@ body:has(.agent-shell.settings-page) {
   flex: none;
 }
 
-.settings-page nav.side .side-sum {
-  margin-top: var(--sp-4);
-  padding: var(--sp-3);
-  border: 1px solid var(--line);
-  border-radius: var(--r-3);
-  font-size: var(--fs-1);
-  color: var(--text-2);
-  display: grid;
-  gap: 2px;
-}
-
-.settings-page nav.side .side-sum strong {
-  color: var(--text);
-  font-size: var(--fs-2);
-}
-
-.settings-page main {
+.settings-page main.page {
   padding: var(--sp-5) var(--sp-5) 64px;
-  border-left: 1px solid var(--line);
   min-width: 0;
 }
 
@@ -1249,38 +1250,227 @@ body:has(.agent-shell.settings-page) {
   justify-items: start;
 }
 
-/* 375 px (FR-390): the navigation becomes a row across the top and wraps, so nothing scrolls sideways. */
+/* ---------- 047 the Overview (FR-685) ---------- */
+
+.settings-page .overview {
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.settings-page .ov-hero {
+  display: grid;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--surface);
+}
+
+.settings-page .ov-hero-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+.settings-page .ov-hero-text {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.settings-page .ov-verdict-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--surface-2);
+}
+
+.settings-page .ov-verdict-mark.ok {
+  color: var(--ok);
+  font-size: var(--fs-5);
+  font-weight: 700;
+}
+
+.settings-page .ov-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.settings-page .ov-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-page .ov-item:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.settings-page .ov-item-text {
+  flex: 1 1 260px;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-page .ov-glance {
+  margin-top: var(--sp-2);
+}
+
+.settings-page .ov-tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--sp-3);
+}
+
+.settings-page .ov-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  width: 100%;
+  height: 100%;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-page .ov-tile:hover {
+  border-color: var(--accent);
+}
+
+.settings-page .ov-tile-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-2);
+}
+
+.settings-page .ov-tile-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-page .ov-tile-value {
+  font-size: var(--fs-5);
+  font-weight: 650;
+}
+
+/*
+ * 047 R-622: a sub-line wraps to two lines before it is cut, and only then with an ellipsis. 047 acceptance:
+ * it breaks at the text's own spaces and punctuation, never inside a zh word ("有更/新"); break-word splits a
+ * run only when it cannot fit a line at all.
+ */
+.settings-page .ov-tile-sub {
+  flex: 1;
+  color: var(--text-2);
+  font-size: var(--fs-1);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.settings-page .ov-tile-more {
+  color: var(--accent);
+  font-size: var(--fs-1);
+  font-weight: 500;
+}
+
+/* An informational tile: a neutral "i", in no warning colour (D-047-5). */
+.settings-page .mark.info {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-1);
+  font-weight: 700;
+  font-style: italic;
+}
+
+/* ---------- 047 empty states (FR-689) and the MCP setup actions (FR-694) ---------- */
+
+.settings-page div.empty {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: center;
+}
+
+.settings-page .empty-next {
+  color: var(--text-2);
+}
+
+.settings-page .empty-inline {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+
+.settings-page .mcp-setup {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: start;
+}
+
+.settings-page .empty .mcp-setup {
+  justify-items: center;
+}
+
+.settings-page .mcp-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.settings-page .mcp-setup-failed {
+  display: grid;
+  gap: var(--sp-1);
+  justify-items: start;
+  text-align: left;
+}
+
+.settings-page .mcp-setup-failed code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.settings-page .appearance .prefs {
+  flex-wrap: wrap;
+}
+
+/* Narrow pages (FR-390): less padding; the tabs keep wrapping. */
 @media (max-width: 760px) {
-  .settings-page .top {
-    padding: var(--sp-3) var(--sp-4);
-    flex-wrap: wrap;
+  .settings-page .top-row {
+    padding: var(--sp-3) var(--sp-4) var(--sp-1);
   }
 
-  .settings-page .shell {
-    grid-template-columns: 1fr;
+  .settings-page nav.tabs {
+    padding: 0 var(--sp-2);
   }
 
-  .settings-page nav.side {
-    position: static;
-    display: flex;
-    flex-wrap: wrap;
-    padding: var(--sp-2) var(--sp-4);
-    border-bottom: 1px solid var(--line);
-    gap: var(--sp-1);
-  }
-
-  .settings-page nav.side button {
-    width: auto;
-    white-space: normal;
+  .settings-page nav.tabs button {
     font-size: var(--fs-2);
   }
 
-  .settings-page nav.side .side-sum {
-    display: none;
-  }
-
-  .settings-page main {
-    border-left: 0;
+  .settings-page main.page {
     padding: var(--sp-4) var(--sp-4) 64px;
   }
 }
@@ -1333,6 +1523,13 @@ body:has(.agent-shell.settings-page) {
 
 .settings-page .skill-name {
   font-weight: 600;
+}
+
+/* 047 FR-684: the attention badge stands before the state word of a skill with an update. */
+.settings-page .skill-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .settings-page .skill-folder,

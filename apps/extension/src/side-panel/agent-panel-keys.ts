@@ -181,7 +181,6 @@ export const AGENT_PANEL_KEYS: readonly string[] = [
   // 016 FR-224: no `agent.appTitle` - the browser's side-panel header already names the product.
   // The not-connected page (FR-082).
   "agent.notPaired.title",
-  "agent.notPaired.body",
   "agent.bridgeLost.title",
   "agent.bridgeLost.body",
   // T607 (Q1): the helper (broker) cannot be reached.
@@ -194,6 +193,16 @@ export const AGENT_PANEL_KEYS: readonly string[] = [
   "agent.details.lastDisconnect",
   "agent.details.lastDisconnectReason",
   "agent.details.none",
+  // 047 FR-688, FR-693.
+  "agent.notPaired.bodyCopy",
+  "agent.notPaired.bodyInstall",
+  "agent.mcpSetup.copyClaude",
+  "agent.mcpSetup.copyDefinition",
+  "agent.mcpSetup.copied",
+  "agent.mcpSetup.copyFailed",
+  "agent.mcpSetup.claudeLabel",
+  "agent.mcpSetup.definitionLabel",
+  "agent.details.mcpServerPath",
   // The status row (FR-083).
   "agent.status.connected",
   // The session count and the per-agent unpair (016 FR-223).

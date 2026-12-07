@@ -234,6 +234,12 @@ const TEXT_ON_SURFACE: ReadonlyArray<[text: string, surface: string, where: stri
   ["danger", "danger-soft", "an error banner"],
   // T602: a disabled primary button (Send with an empty box); above the 3:1 asked of it.
   ["text-3", "surface-2", "the label of a disabled primary button"],
+  // 047 FR-681, R-616, R-620: the attention badge's glyph on its ground, and the text on the header band.
+  ["on-warn", "warn", "the \"!\" of a warning attention badge"],
+  ["on-danger", "danger", "the \"!\" of an error attention badge"],
+  ["text", "header-bg", "tab labels and the status row on the header band"],
+  ["text-2", "header-bg", "secondary copy on the header band"],
+  ["accent", "header-bg", "the selected tab on the header band"],
 ];
 
 const REQUIRED_TOKENS = [
@@ -242,6 +248,8 @@ const REQUIRED_TOKENS = [
   "code", "line-strong", "text-3", "accent-soft", "accent-line", "warn-soft", "danger-soft",
   // 036 R-539: the hairline inside a session card (a separator, never text).
   "line-soft",
+  // 047 FR-678, R-616: the header band's ground and the attention badge's glyph colours.
+  "header-bg", "on-warn", "on-danger",
   // 016 FR-225: the session stripes, Chrome's tab-group palette in each theme (decoration, not text).
   "group-cyan", "group-green", "group-purple", "group-pink", "group-orange", "group-grey", "group-blue",
 ];

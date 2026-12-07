@@ -3784,6 +3784,12 @@ export const agentLinkFrameSchema = z.discriminatedUnion("type", [
      * rather than a protocol bump - a greeting without it is still a greeting.
      */
     recordPath: z.string().min(1).max(1024).optional(),
+    /**
+     * Where `mcp-server.js` sits beside this relay (047 FR-693, R-618), so the panel can print the
+     * exact command that registers the server with an agent. Absent when the file is not there, and
+     * from a helper older than 047 - a greeting without it is still a greeting.
+     */
+    mcpServerPath: z.string().min(1).max(4096).optional(),
   }),
   /**
    * The worker's answer to `relay-started`: this relay has a live owner (004/T169, protocol 2).
@@ -4351,6 +4357,8 @@ const agentSessionViewSchema = z.strictObject({
 const agentBridgeDiagnosticsSchema = z.strictObject({
   relayPid: z.number().int().positive().optional(),
   recordPath: z.string().min(1).max(1024).optional(),
+  /** 047 R-618: the last `mcp-server.js` location a relay reported, kept across browser restarts. */
+  mcpServerPath: z.string().min(1).max(4096).optional(),
   lastDisconnect: z
     .strictObject({
       at: z.string().min(1).max(64),

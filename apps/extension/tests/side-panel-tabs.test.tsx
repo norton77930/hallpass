@@ -17,7 +17,7 @@ import { CONVERSATION_READY, installTabStorage, withConversation, type FakeTabSt
  * Sessions is the connection line and the session cards (024 R-381: it was Connections & sites, and
  * a tab remembered under that name reads as Sessions); Conversation is new. A consent card from an
  * external agent must never be hidden in the tab the owner is not looking at - a hidden card has
- * timed out on the owner before - so the question slot stays above the tab bar on both tabs, and
+ * timed out on the owner before - so the question slot stays outside the tab panels (047 R-620: directly under the tab bar, which is the header band) on both tabs, and
  * the Connections tab counts what is waiting there while the other tab is shown.
  */
 
@@ -84,7 +84,7 @@ describe("T543 the side panel's two tabs", () => {
     expect(within(panel).queryByRole("button", { name: ui("conversation.header.list") })).toBeNull();
   });
 
-  it("keeps an external consent card above the tab bar on both tabs", async () => {
+  it("keeps an external consent card on screen on both tabs, directly under the tab bar (047 R-620)", async () => {
     renderShell();
     project(port, withConversation(CONVERSATION_READY, { ...IDLE, pending: PENDING }));
     await settle();
@@ -92,12 +92,49 @@ describe("T543 the side panel's two tabs", () => {
     for (const key of ["agent.tabs.conversation", "agent.tabs.sessions"]) {
       fireEvent.click(tab(key));
       const card = screen.getByRole("dialog", { name: ui("agent.pairingTitle") });
-      expect(isAbove(card, tablist())).toBe(true);
+      expect(isAbove(tablist(), card)).toBe(true);
       expect(card.closest("[role='tabpanel']")).toBeNull();
     }
   });
 
-  it("keeps the non-blocking notice above the tab bar on both tabs", async () => {
+  it("puts the tab bar first in the shell and the prompt and notice cards right after it (047 R-620)", async () => {
+    renderShell();
+    project(port, withConversation(CONVERSATION_READY, {
+      ...IDLE,
+      pending: PENDING,
+      sessions: [{
+        sessionId: "s-1",
+        agentId: "agent-1",
+        tabs: [],
+        state: "working",
+        notice: { at: Date.now(), kind: "dialog-accepted", dialogText: "Delete 3 orders?", action: "click" },
+      }],
+    }));
+    await settle();
+
+    const shell = document.querySelector(".agent-shell") as HTMLElement;
+    expect(shell.firstElementChild).toBe(tablist());
+    const card = screen.getByRole("dialog", { name: ui("agent.pairingTitle") });
+    const notice = document.querySelector(".agent-notice") as HTMLElement;
+    expect(tablist().nextElementSibling).toBe(card);
+    expect(card.nextElementSibling).toBe(notice);
+    expect(notice.nextElementSibling).toBe(screen.getByRole("tabpanel"));
+  });
+
+  it("lets the status row take the band when the projection has no conversation part (047 R-620)", async () => {
+    renderShell();
+    project(port, { ...IDLE, pending: PENDING });
+    await settle();
+
+    expect(screen.queryByRole("tablist")).toBeNull();
+    const shell = document.querySelector(".agent-shell") as HTMLElement;
+    const band = shell.firstElementChild as HTMLElement;
+    expect(band.className).toBe("agent-band");
+    expect(band.querySelector("[data-status-row]")).not.toBeNull();
+    expect(band.nextElementSibling).toBe(screen.getByRole("dialog", { name: ui("agent.pairingTitle") }));
+  });
+
+  it("keeps the non-blocking notice on screen on both tabs, under the tab bar (047 R-620)", async () => {
     renderShell();
     project(port, withConversation(CONVERSATION_READY, {
       ...IDLE,
@@ -115,7 +152,7 @@ describe("T543 the side panel's two tabs", () => {
       fireEvent.click(tab(key));
       const notice = document.querySelector(".agent-notice");
       expect(notice).not.toBeNull();
-      expect(isAbove(notice as Element, tablist())).toBe(true);
+      expect(isAbove(tablist(), notice as Element)).toBe(true);
     }
   });
 

@@ -11,10 +11,12 @@ import { prototypeAState } from "./fixtures/settings-prototype-a.js";
  * 024 T788 (FR-389, FR-390, D-024-7): keyboard reach of every control, a visible focus, landmarks and
  * headings, a polite live region for notices, and the 375 px layout (navigation as a row, nothing that
  * scrolls sideways). The CSS rules are read from the sheet the page ships, since jsdom does not lay out.
+ *
+ * 047 R-617: the page has five tabs in a row under the top bar instead of a side list; each check walks them.
  */
 
 const SHEET = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../src/settings/settings.css"), "utf8");
-const SECTIONS = ["agents", "sites", "tools", "connection"] as const;
+const SECTIONS = ["overview", "usher", "outside", "sites", "connection"] as const;
 
 /** The accessible name of a control, by the sources a screen reader uses, in order. */
 function nameOf(element: HTMLElement): string {
@@ -48,9 +50,9 @@ describe("T788 keyboard reach and names", () => {
   });
 
   it("gives every switch its state and every disclosure its expanded state", () => {
+    // 047: the tools switch and Usher's card share the Usher tab, so one render shows both.
     renderSettings({ route: "tools" });
     for (const toggle of screen.getAllByRole("switch")) expect(["true", "false"]).toContain(toggle.getAttribute("aria-checked"));
-    renderSettings();
     const disclosures = document.querySelectorAll<HTMLElement>("button[aria-controls][aria-expanded]");
     expect(disclosures.length).toBe(1); // 044: one card, Usher's
     for (const disclosure of disclosures) expect(["true", "false"]).toContain(disclosure.getAttribute("aria-expanded"));
@@ -66,10 +68,10 @@ describe("T788 keyboard reach and names", () => {
     expect(disclosure.getAttribute("type")).toBe("button");
   });
 
-  it("moves the focus to the new section's heading when a navigation entry is pressed", () => {
+  it("moves the focus to the new section's heading when a tab is pressed", () => {
     renderSettings();
-    fireEvent.click(within(screen.getByRole("navigation", { name: ui("settings.nav.label") })).getByRole("button", { name: new RegExp(ui("settings.nav.tools")) }));
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: ui("settings.nav.tools") }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: ui("settings.nav.label") })).getByRole("button", { name: new RegExp(ui("settings.tabs.connection")) }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: ui("settings.tabs.connection") }));
   });
 });
 
@@ -100,7 +102,7 @@ describe("T788 landmarks and headings", () => {
     const nav = screen.getByRole("navigation");
     const current = within(nav).getAllByRole("button").filter((button) => button.getAttribute("aria-current") === "page");
     expect(current).toHaveLength(1);
-    expect(current[0]!.textContent).toContain(ui("settings.nav.sites"));
+    expect(current[0]!.textContent).toContain(ui("settings.tabs.sites"));
   });
 });
 
@@ -126,8 +128,10 @@ describe("T788 focus is visible", () => {
     expect(SHEET).toMatch(/\.settings-page :focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus\)/u);
     const removed = SHEET.match(/[^{}]+\{[^}]*outline:\s*(?:none|0)[^}]*\}/gu) ?? [];
     for (const rule of removed) {
-      // The switch hides the native outline only to draw it on its track.
-      expect(rule, rule).toMatch(/\.switch:focus-visible|\.seg input/u);
+      // The switch hides the native outline only to draw it on its track. 047 R-621: a script-focused heading
+      // shows none unless it was reached by keyboard - `:focus:not(:focus-visible)` removes only what the
+      // `:focus-visible` rule above does not draw.
+      expect(rule, rule).toMatch(/\.switch:focus-visible|\.seg input|\.settings-page :focus:not\(:focus-visible\)/u);
     }
     expect(SHEET).toMatch(/\.switch:focus-visible \.track\s*\{[^}]*outline:/u);
     expect(SHEET).toMatch(/\.seg label:has\(input:focus-visible\)\s*\{[^}]*outline:/u);
@@ -141,20 +145,18 @@ describe("T788 focus is visible", () => {
   });
 });
 
-describe("T788 375 px: navigation becomes a top row, nothing scrolls sideways (FR-390)", () => {
-  const narrow = SHEET.slice(SHEET.indexOf("@media (max-width: 760px)"));
-
-  it("turns the two-column shell into one column at 760 px and below", () => {
-    expect(narrow).toMatch(/\.settings-page \.shell\s*\{\s*grid-template-columns:\s*1fr;/u);
+describe("T788 375 px: the tabs wrap in a row, nothing scrolls sideways (FR-390)", () => {
+  it("has one content column, with no side navigation left", () => {
+    expect(SHEET).not.toMatch(/nav\.side|\.shell\s*\{/u);
   });
 
-  it("lays the navigation out as a wrapping row, no longer sticky", () => {
-    expect(narrow).toMatch(/\.settings-page nav\.side\s*\{[^}]*position:\s*static;[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/u);
+  it("lays the tabs out as a wrapping row, so every tab stays reachable on a narrow page (047)", () => {
+    expect(SHEET).toMatch(/\.settings-page nav\.tabs\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/u);
   });
 
   it("lets long text wrap rather than push the page wider", () => {
     expect(SHEET).toMatch(/\.agent-shell\.settings-page\s*\{[^}]*overflow-wrap:\s*anywhere;/u);
-    expect(SHEET).toMatch(/\.settings-page main\s*\{[^}]*min-width:\s*0;/u);
+    expect(SHEET).toMatch(/\.settings-page main\.page\s*\{[^}]*min-width:\s*0;/u);
     expect(SHEET).toMatch(/\.settings-page \.diag pre\s*\{[^}]*white-space:\s*pre-wrap;/u);
   });
 

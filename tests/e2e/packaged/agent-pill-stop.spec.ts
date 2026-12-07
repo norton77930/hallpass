@@ -399,7 +399,7 @@ test.describe("pill stop", () => {
   });
 
   test("12. a side-panel conversation's turn: Stop on the pill ends the turn, no hold, no Resume", async ({ extensionContext, extensionId, extensionWorker }) => {
-    // Side-panel conversations are Windows-only (CLAUDE.md); the fake ACP agent must be wired in (T557's set-up).
+    // Side-panel conversations are Windows-only; the fake ACP agent must be wired in (T557's set-up).
     test.skip(process.platform !== "win32", "side-panel conversations are Windows-only");
     test.skip(!conversationConfigured, CONVERSATION_SKIP_REASON);
     test.setTimeout(240_000);

@@ -899,10 +899,10 @@ describe("045 the look", () => {
     expect(styleText()).toMatch(/:focus-visible/);
   });
 
-  it("uses the side panel's warm palette", () => {
+  it("uses the side panel's palette A2", () => {
     applyIndicator(showMessage(), pillHost());
     // Light: --bg, --accent, --danger; dark: --bg, --accent (apps/extension/src/side-panel/agent/tokens.css).
-    for (const value of ["#f9f7f2", "#3a3e9e", "#a33128", "#1b1916", "#a4a6f2", "#f19a8f"]) {
+    for (const value of ["#f8f8fd", "#3a3e9e", "#a33128", "#15162a", "#a4a6f2", "#f19a8f"]) {
       expect(styleText()).toContain(value);
     }
   });

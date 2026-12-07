@@ -127,7 +127,7 @@ describe("T098a pairing is observable in the packaged journeys (006 shell)", () 
       return { commandId: "t", ok: true };
     });
     const harness = renderSettings({
-      route: "sites",
+      route: "outside",
       send,
       state: {
         ...prototypeAState(NOW),
@@ -151,7 +151,7 @@ describe("T098a pairing is observable in the packaged journeys (006 shell)", () 
 
     await unpairAgent(panel, settings, { locale: "en-US", timeoutMs: 2_000, pollMs: 10 });
 
-    expect(routes).toEqual(["#sites"]);
+    expect(routes).toEqual(["#outside"]);
     expect(harness.commands()).toMatchObject([{ type: "ui.agent.unpair", payload: { agentId: "agent-1" } }]);
     // The panel sends nothing: its menu holds only "Settings" (FR-392).
     expect(port.sent).toEqual([]);
@@ -161,7 +161,7 @@ describe("T098a pairing is observable in the packaged journeys (006 shell)", () 
   it("refuses when the settings page lists no agent of that name", async () => {
     renderShell();
     project(port, IDLE);
-    renderSettings({ route: "sites" });
+    renderSettings({ route: "outside" });
     const settings: PairingSettings = {
       goto: async () => undefined,
       evaluateSettings: async (expression: string) => (0, eval)(expression) as unknown,

@@ -11,29 +11,32 @@
  * accent, each warning and danger with a soft ground of its own for banners. `--text-3` is meta copy
  * and placeholders and is held to the same 4.5:1 as body copy. Only the agent build imports this
  * file: the narrow build's `styles.css` is untouched (FR-090). 037 FR-559: `appearance.css` and
- * `settings/settings.css` repeat this palette for a pinned theme; `tests/palette-037.test.ts` keeps the three equal.
+ * `settings/settings.css` repeat this palette for a pinned theme; `tests/palette-047.test.ts` keeps the three equal (and the corner card's string: 047 FR-679). 047 FR-678, R-615: palette A2 (cool lavender ground, one indigo family) replaced the warm paper values above; `--header-bg` is the band under the status row and tabs; `--on-warn` and `--on-danger` are the glyph colours of the attention badge.
  */
 :root {
-  --bg: #f9f7f2;
-  --surface: #f2efe7;
-  --surface-2: #ebe7dd;
-  --code: #efebe1;
-  --line: #e4dfd3;
-  --line-strong: #d6cfc0;
+  --bg: #f8f8fd;
+  --surface: #f0f0fa;
+  --surface-2: #e7e7f5;
+  --code: #eeeef8;
+  --line: #dfdff0;
+  --line-strong: #cdcde6;
   /* 036 R-539: the hairline between a card's own sections and rows - softer than --line, which is the card's edge. */
-  --line-soft: #ece8dd;
-  --text: #1e1d1a;
-  --text-2: #4d4940;
-  --text-3: #686356;
+  --line-soft: #e8e8f4;
+  --header-bg: #ecebf8;
+  --text: #191a2b;
+  --text-2: #45475f;
+  --text-3: #5a5c76;
   --accent: #3a3e9e;
   --accent-text: #ffffff;
-  --accent-soft: #e9e8f4;
-  --accent-line: #c9c8e6;
-  --ok: #2c7443;
-  --warn: #95560f;
-  --warn-soft: #f7ecd8;
+  --accent-soft: #e4e3f6;
+  --accent-line: #c4c2ea;
+  --ok: #23703f;
+  --warn: #8f520e;
+  --warn-soft: #fbf0dc;
+  --on-warn: #ffffff;
   --danger: #a33128;
-  --danger-soft: #f8e6e2;
+  --danger-soft: #fae8e5;
+  --on-danger: #ffffff;
   --focus: #3a3e9e;
 
   /*
@@ -68,25 +71,28 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1b1916;
-    --surface: #23211d;
-    --surface-2: #2c2925;
-    --code: #25231f;
-    --line: #3a362f;
-    --line-strong: #463f37;
-    --line-soft: #2f2c27;
-    --text: #efebe3;
-    --text-2: #c4bdb0;
-    --text-3: #a39b8d;
+    --bg: #15162a;
+    --surface: #1c1d34;
+    --surface-2: #25263f;
+    --code: #1e1f37;
+    --line: #383a62;
+    --line-strong: #4a4c78;
+    --line-soft: #262746;
+    --header-bg: #1c1d3a;
+    --text: #ecedfa;
+    --text-2: #babcd6;
+    --text-3: #9597b5;
     --accent: #a4a6f2;
     --accent-text: #14152e;
-    --accent-soft: #2c2b45;
-    --accent-line: #4d4c86;
+    --accent-soft: #2a2b55;
+    --accent-line: #4c4e94;
     --ok: #7fcf96;
     --warn: #eeb466;
-    --warn-soft: #3a2c17;
+    --warn-soft: #33291a;
+    --on-warn: #14152e;
     --danger: #f19a8f;
-    --danger-soft: #3b201c;
+    --danger-soft: #3a2022;
+    --on-danger: #14152e;
     --focus: #a4a6f2;
 
     --group-cyan: #78d9ec;

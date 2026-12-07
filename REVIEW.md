@@ -67,13 +67,11 @@ whose trigger it matches.
   the viewport is refused before its site is asked about; a frame inside an
   out-of-process frame gets its own session. Source: 9f2cda0, 5d62e93, 2c05e5b,
   281d1de, d87f718.
-- **Conversation permission rules.** Trigger: `permissionRuleKey`, an "allow for
-  this conversation" rule, a mode switch or restart in `broker/conversation.ts`,
-  or an adapter shim in `broker/agents.ts` or `broker/codex-strict.ts`. Check: a
-  rule key forms only for a named action (an unnamed `other` acts as allow once);
-  a switch into strict clears the conversation's rules; a mode the agent fixes at
-  start is refused rather than switched; strict fails closed and declines wider
-  sandbox requests. Source: bd1cf1a, 2361a93, 4d50e0a, ea7c010, f253f13.
+- **Conversation mode.** Trigger: a mode switch or restart in
+  `broker/conversation.ts`, or an adapter shim in `broker/agents.ts`. Check: a
+  mode the agent fixes at start is refused rather than switched; strict is
+  confirmed before anything else runs, fails closed and declines wider sandbox
+  requests. Source: 4d50e0a, ea7c010, f253f13.
 - **Redaction.** Trigger: a new string shown to the owner or to an agent that
   comes from a process, a server's stderr, an error or session parameters.
   Check: it passes `redact()` and, where a launch environment exists,

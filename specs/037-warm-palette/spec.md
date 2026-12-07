@@ -91,3 +91,4 @@ indigo actions, and text as readable as before.
 ## Change log
 
 - **2026-11-17**: first draft from D-037-1..4; approved by the owner the same day.
+- **2026-12-05**: D-037-1 (warm ground) and the warm part of D-037-3 superseded by spec 047 D-047-1 (cool palette A2); D-037-2 and D-037-4 kept.

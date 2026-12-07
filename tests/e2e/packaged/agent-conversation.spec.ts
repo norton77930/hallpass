@@ -22,7 +22,7 @@ import { expect, readLiveBrowserRecords, test, type PackagedWorker } from "../fi
  * `HALLPASS_BROKER_TEST_IDLE_MS` as the idle limit (`packages/agent-host/src/broker/test-mode.ts`).
  * Those, and the fake's own `FAKE_ACP_*` variables, reach the broker only through the browser's
  * environment, so the browser under test is started with them and with the private `LOCALAPPDATA`
- * this runner shares (CLAUDE.md "Browser suites"). This runner needs the same `FAKE_ACP_LOG` and
+ * this runner shares (CONTRIBUTING.md, "The side-panel conversation: the fake agent"). This runner needs the same `FAKE_ACP_LOG` and
  * `FAKE_ACP_STORE` values to read what the agent was asked.
  *
  * Every claim is read off the rendered side panel (through its own CDP session), the page, the

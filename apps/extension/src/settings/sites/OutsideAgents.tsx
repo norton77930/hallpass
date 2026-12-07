@@ -1,5 +1,6 @@
 import { useId, type ReactElement } from "react";
 import { useSettings } from "../context.js";
+import { McpSetupActions } from "../connection/McpSetupActions.js";
 import { formatWhen } from "../format.js";
 
 /** `stdio:terminal` and `stdio:editor` are what the pairing records; anything else is "another app". */
@@ -9,7 +10,10 @@ function whereFrom(origin: string): "terminal" | "editor" | "other" {
   return "other";
 }
 
-/** 024 FR-385: the agents that connected from a terminal or editor and were paired, and Unpair. */
+/**
+ * 024 FR-385: the agents that connected from a terminal or editor and were paired, and Unpair.
+ * 047 FR-689, FR-694: with none, the empty state says how one gets here and offers the MCP setup actions.
+ */
 export function OutsideAgents(): ReactElement {
   const { state, t, run, notify, locale, now } = useSettings();
   const headingId = useId();
@@ -18,7 +22,11 @@ export function OutsideAgents(): ReactElement {
       <h3 id={headingId}>{t("settings.outside.title")}</h3>
       <p className="meta">{t("settings.outside.desc")}</p>
       {state.paired.length === 0 ? (
-        <p className="empty">{t("settings.outside.none")}</p>
+        <div className="empty" data-empty="outside">
+          <p>{t("settings.outside.none")}</p>
+          <p className="empty-next">{t("settings.outside.empty.next")}</p>
+          <McpSetupActions />
+        </div>
       ) : (
         <ul className="site-list">
           {state.paired.map((agent) => (

@@ -706,6 +706,23 @@ describe("016 T437 session card", () => {
     expect(only().querySelector(".agent-session-state")?.textContent).toBe("Idle · 1 h 15 min ago");
   });
 
+  it("marks a waiting or page-held card with the shared attention badge before its state word, and no other card (047 R-616)", () => {
+    renderShell();
+    const badge = () => only().querySelector<HTMLElement>(".agent-session-sub > .attention-mark");
+    project(port, { ...IDLE, sessions: [base] });
+    expect(badge()).toBeNull();
+
+    project(port, { ...IDLE, sessions: [{ ...base, state: "waiting" }] });
+    expect(badge()?.getAttribute("data-severity")).toBe("warning");
+    expect(badge()?.nextElementSibling?.classList.contains("agent-session-state")).toBe(true);
+
+    project(port, { ...IDLE, sessions: [{ ...base, state: "idle", inFlight: 0, heldAt: ago(MINUTE) }] });
+    expect(badge()?.getAttribute("data-severity")).toBe("warning");
+
+    project(port, { ...IDLE, sessions: [{ ...base, state: "idle", inFlight: 0, lastActivityAt: ago(12 * MINUTE) }] });
+    expect(badge()).toBeNull();
+  });
+
   it("says the three states and the last action in zh-TW", () => {
     renderShell("zh-TW");
     project(port, { ...IDLE, sessions: [base] });
@@ -820,8 +837,9 @@ describe("016 T437 session card", () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const css = readFileSync(resolve(here, "../src/side-panel/agent/agent.css"), "utf8");
     const tokens = readFileSync(resolve(here, "../src/side-panel/agent/tokens.css"), "utf8");
-    // 036 FR-553: a card that needs the owner is outlined in the warning token, with a soft ring from the same token.
-    expect(css).toMatch(/\.agent-session\[data-attention="true"\]\s*\{[^}]*border-color:[^;}]*var\(--warn\)/);
+    // 036 FR-553, 047 FR-684: a card that needs the owner is outlined in the warning token, a 1 px edge and no ring.
+    expect(css).toMatch(/\.agent-session\[data-attention="true"\]\s*\{[^}]*border-color:\s*var\(--warn\)/);
+    expect(css.match(/\.agent-session\[data-attention="true"\]\s*\{[^}]*\}/)?.[0]).not.toMatch(/box-shadow/);
     const dark = tokens.indexOf("@media (prefers-color-scheme: dark)");
     for (const colour of ["cyan", "green", "purple", "pink", "orange", "grey", "blue"]) {
       expect(css).toMatch(new RegExp(`\\[data-colour="${colour}"\\]\\s*\\{[^}]*var\\(--group-${colour}\\)`));
@@ -850,13 +868,49 @@ describe("016 T437 session card", () => {
       if (found === null) throw new Error(`no rule for ${selector}`);
       return found[1] ?? "";
     };
-    // The name does not shrink ...
-    expect(rule(".agent-session-sub > .agent-session-agent")).toMatch(/flex:\s*none|flex-shrink:\s*0/);
-    // ... and the count of held tabs is what gives way, ending in an ellipsis rather than a hard cut.
+    // The count of held tabs is what gives way first, ending in an ellipsis rather than a hard cut: its
+    // shrink factor dwarfs the name's, so the name keeps its width while the count has any left.
     const tabs = rule(".agent-session-sub > .agent-session-subtail");
-    expect(tabs).toMatch(/flex:\s*0 1 auto/);
+    const tabsShrink = Number(/flex:\s*0 (\d+) auto/.exec(tabs)?.[1]);
+    expect(tabsShrink).toBeGreaterThanOrEqual(1000);
     expect(tabs).toMatch(/min-width:\s*0/);
     expect(tabs).toMatch(/text-overflow:\s*ellipsis/);
+    // 047 (S5a capture, retheme-panel-narrow-320): with the attention badge on the same line, a name that
+    // could not shrink was cut hard by the line ("· Clau"). Once the count is gone the name itself
+    // shrinks and ends in an ellipsis - never a hard cut.
+    const name = rule(".agent-session-sub > .agent-session-agent");
+    expect(name).toMatch(/flex:\s*0 1 auto/);
+    expect(name).toMatch(/min-width:\s*0/);
+    expect(name).toMatch(/text-overflow:\s*ellipsis/);
+  });
+
+  it("runs the header's second line under the primary action, so it has the card's whole inner width", () => {
+    // 047 acceptance (047-final2/retheme-panel-sessions-en-light, 360 px): with the line beside the action
+    // button, "Waiting for you · Claude Co…" cut the agent's name - issue #79 again. The button belongs
+    // to the name row; the line below spans to the card's right edge. jsdom cannot lay out, so the rules are the check.
+    const here = dirname(fileURLToPath(import.meta.url));
+    const css = readFileSync(resolve(here, "../src/side-panel/agent/agent.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = (selector: string): string => {
+      const found = css.match(new RegExp(`(?:^|\\n|\\})\\s*${selector.replace(/[.>]/g, "\\$&")}\\s*\\{([^}]*)\\}`));
+      if (found === null) throw new Error(`no rule for ${selector}`);
+      return found[1] ?? "";
+    };
+    // One grid for the header: chevron, colour bar, name, action. The block that opens and folds spans it
+    // and lays its children on the same tracks.
+    const head = rule(".agent-session-head");
+    expect(head).toMatch(/display:\s*grid/);
+    expect(head).toMatch(/grid-template-columns:\s*16px auto minmax\(0,\s*1fr\) auto/);
+    const main = rule(".agent-session-headmain");
+    expect(main).toMatch(/grid-column:\s*1 \/ -1/);
+    expect(main).toMatch(/grid-template-columns:\s*subgrid/);
+    expect(main).toMatch(/grid-template-rows:\s*subgrid/);
+    // The action sits on the name row, above the stretched open/fold press.
+    const primary = rule(".agent-shell .agent-session-primary");
+    expect(primary).toMatch(/grid-column:\s*4/);
+    expect(primary).toMatch(/grid-row:\s*1/);
+    expect(primary).toMatch(/z-index:\s*1/);
+    // The line under it runs to the last track.
+    expect(rule(".agent-shell .agent-session-sub")).toMatch(/grid-column:\s*3 \/ -1/);
   });
 });
 

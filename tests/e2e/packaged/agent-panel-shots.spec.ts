@@ -36,7 +36,9 @@ const SCHEMES = ["light", "dark"] as const;
  * holding a tab on an `ask` site with diagnostics granted). Since 036 the picture is also a gate on the
  * card's grouping: the waiting card is open in the attention group with Answer in its header, the idle
  * card is folded in the Idle group, and Answer moves focus to the consent card. Each picture is written to the run's
- * output directory and copied to `docs/media/016-panel-{locale}-{scheme}.png` for the owner.
+ * output directory and copied to `docs/media/016-panel-{locale}-{scheme}.png` for the owner. The settings
+ * page is taken twice per locale, light: Sites & permissions (`016-panel-{locale}-sites.png`, the whole page)
+ * and, since 047 (FR-692), the Overview's first screen (`047-settings-overview-{locale}.png`).
  *
  * The tab strip cannot be captured from the panel's CDP session, so the group titles and colours
  * are recorded in the test output instead.
@@ -44,6 +46,10 @@ const SCHEMES = ["light", "dark"] as const;
  * Runs only when asked for (`HALLPASS_PANEL_SHOTS=1`), in attach mode.
  */
 const MEDIA = join(process.cwd(), "docs", "media");
+// A retake of some pictures only: HALLPASS_PANEL_SHOTS_ONLY lists name prefixes (comma-separated, e.g.
+// "047-settings-overview-"); the other pictures are still taken into the output directory, docs/media keeps its own.
+const ONLY = (process.env.HALLPASS_PANEL_SHOTS_ONLY ?? "").split(",").map((part) => part.trim()).filter(Boolean);
+const published = (name: string): boolean => ONLY.length === 0 || ONLY.some((prefix) => name.startsWith(prefix));
 
 test.describe("agent panel screenshots", () => {
   test.skip(
@@ -162,7 +168,7 @@ test.describe("agent panel screenshots", () => {
           const name = `016-panel-${locale}-${scheme}.png`;
           const saved = test.info().outputPath(name);
           writeFileSync(saved, Buffer.from(data ?? "", "base64"));
-          copyFileSync(saved, join(MEDIA, name));
+          if (published(name)) copyFileSync(saved, join(MEDIA, name));
           // eslint-disable-next-line no-console -- where the owner finds the picture.
           console.log(`[T452] ${name} -> ${saved}`);
         }
@@ -187,7 +193,21 @@ test.describe("agent panel screenshots", () => {
         expect
           .soft(leak, `${lowerName} shows ${JSON.stringify(listPath)}; launch the browser with a neutral LOCALAPPDATA (e.g. C:\\hallpass-demo) and retake. Kept only at ${lowerSaved}`)
           .toBe(false);
-        if (!leak) copyFileSync(lowerSaved, join(MEDIA, lowerName));
+        if (!leak && published(lowerName)) copyFileSync(lowerSaved, join(MEDIA, lowerName));
+
+        // 047 FR-692: the settings page's first screen, the Overview (verdict, the rows that need the owner, six
+        // tiles), as the README shows it - a viewport shot, light, in this locale. The same neutral-path check.
+        await sites.goto("#overview");
+        await expect.poll(() => sites.evaluateSettings("document.querySelectorAll('[data-overview-tile]').length"), { timeout: 15_000 }).toBe(6);
+        const overviewName = `047-settings-overview-${locale}.png`;
+        const overviewSaved = test.info().outputPath(overviewName);
+        await sites.screenshot(overviewSaved, false);
+        const overviewText = await sites.evaluateSettings("document.body.innerText");
+        const overviewLeak = namesThisAccount(typeof overviewText === "string" ? overviewText : "");
+        expect
+          .soft(overviewLeak, `${overviewName} names this account; launch the browser with a neutral LOCALAPPDATA and retake. Kept only at ${overviewSaved}`)
+          .toBe(false);
+        if (!overviewLeak && published(overviewName)) copyFileSync(overviewSaved, join(MEDIA, overviewName));
         // #78: the owner's language and theme outrank the browser's (024 D-024-20), so the choice made for this
         // shot is handed back before the next locale; left pinned, the panel stays in this language and theme.
         await sites.setAppearance({ language: "system", theme: "system" });

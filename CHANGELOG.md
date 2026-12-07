@@ -5,6 +5,15 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.32.0 — 2026-12-07
+
+- **One look for the side panel, the settings page and the card on the page.** They now share the cool blue of the page-edge glow instead of the warm paper colours, with the same header band, in light and dark.
+- **One way to say "this needs you".** A round **!** badge marks every such item, in the side panel and on the settings page; the warm ring around a waiting session card is gone and the "!" is readable in dark mode.
+- **The settings page opens on an Overview.** It says whether everything is fine or how many things need you, lists each one with a button that opens the tab holding the fix, and shows six status tiles. The sections are now tabs: **Usher**, **Outside agents**, **Sites & permissions** and **Connection & diagnostics**. Older links (`#agents`, `#tools`, `#sites`, `#connection`) still open the right tab. Theme and language moved to **Connection & diagnostics**; the browser-tools switch is on **Usher**; paired agents and the agent skill are on **Outside agents**; upload folders are on **Sites & permissions**. No setting was removed.
+- **The side panel's "no agent connected" page tells you how to connect one.** Once the helper has told the extension where its MCP server is, the page offers **Copy MCP setup** (the Claude Code command exactly as the installer prints it) and **Setup for other clients** (the server definition). If the helper has never been reached, it says to run the installer from the folder you downloaded. When the helper is unreachable or the connection was lost, **Check the connection again** stays the main button and the copy buttons are quiet. The same two copy buttons are on the settings page, under **Connection & diagnostics** and in the **Outside agents** empty state. The location is used only for these buttons and the technical details; the diagnostics copy still leaves out every path.
+- **Every empty list says what to do next**, and the settings notice no longer overlaps the card below it or shows a focus box on section headings.
+- **Upgrade.** Reinstall the host (the helper now reports where its MCP server is) and reload the extension.
+
 ## 0.31.1 — 2026-12-03
 
 - **No change to the extension or the host.** A test added in 0.31.0 used a file name longer than Linux allows, which stopped the Linux check of the public build; it now uses a shorter name.

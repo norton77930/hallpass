@@ -72,7 +72,7 @@ export type PairingSettings = {
 };
 
 /**
- * Unpairs on the settings page (024 FR-385, R-385): Sites & permissions lists the paired outside
+ * Unpairs on the settings page (024 FR-385, R-385; 047 FR-685): the Outside agents tab lists the paired outside
  * agents, each with its own Unpair - the status row's menu holds only "Settings" now (FR-392). With
  * `agentName` it is that agent's row, otherwise the first one. Resolves once the side panel is back on
  * the not-connected page, which is the signal that is false while anything is still paired.
@@ -83,7 +83,7 @@ export async function unpairAgent(
   options: PairingOptions & { agentName?: string },
 ): Promise<void> {
   const { locale, timeoutMs = 30_000, pollMs = 250, agentName } = options;
-  await settings.goto("#sites");
+  await settings.goto("#outside");
   const unpairText = lookup("settings.outside.unpair", locale);
   const label =
     agentName === undefined ? undefined : lookup("settings.outside.unpairLabel", locale).replace("{name}", () => agentName);

@@ -6,6 +6,7 @@ import { renderSettings, ui } from "./fixtures/settings-harness.js";
  * 024 T787, the page's part (D-024-20, FR-389): the top bar's theme and language choices send
  * `ui.settings.appearance-set`, and the page follows the appearance it is given - `data-theme` on the
  * document and the language of its texts. System follows the OS and the browser's UI language.
+ * 047 R-617: the two choices moved from the top bar to the Appearance block on Connection & diagnostics.
  */
 
 afterEach(() => {
@@ -15,7 +16,7 @@ afterEach(() => {
 
 describe("T787 the top bar's choices", () => {
   it("offers Theme (System, Light, Dark) and Language (System, English, 繁體中文), System selected by default", () => {
-    renderSettings({ appearance: { theme: "system", language: "system" } });
+    renderSettings({ route: "connection", appearance: { theme: "system", language: "system" } });
     const theme = screen.getByLabelText(ui("settings.themeLabel")) as HTMLSelectElement;
     expect(Array.from(theme.options).map((option) => [option.value, option.textContent])).toEqual([
       ["system", ui("settings.theme.system")],
@@ -29,7 +30,7 @@ describe("T787 the top bar's choices", () => {
   });
 
   it("sends the theme chosen", async () => {
-    const { commands } = renderSettings();
+    const { commands } = renderSettings({ route: "connection" });
     await act(async () => {
       fireEvent.change(screen.getByLabelText(ui("settings.themeLabel")), { target: { value: "dark" } });
     });
@@ -37,7 +38,7 @@ describe("T787 the top bar's choices", () => {
   });
 
   it("sends the language chosen", async () => {
-    const { commands } = renderSettings();
+    const { commands } = renderSettings({ route: "connection" });
     await act(async () => {
       fireEvent.change(screen.getByLabelText(ui("settings.languageLabel")), { target: { value: "zh-TW" } });
     });
@@ -74,7 +75,7 @@ describe("T787 the page follows the appearance", () => {
   });
 
   it("keeps the language names in their own language whatever the page language is", () => {
-    renderSettings({ appearance: { theme: "system", language: "zh-TW" } });
+    renderSettings({ route: "connection", appearance: { theme: "system", language: "zh-TW" } });
     const language = screen.getByLabelText(ui("settings.languageLabel", {}, "zh-TW")) as HTMLSelectElement;
     expect(language.options[1]!.getAttribute("lang")).toBe("en-US");
     expect(language.options[2]!.getAttribute("lang")).toBe("zh-TW");
