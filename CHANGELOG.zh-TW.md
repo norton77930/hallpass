@@ -3,6 +3,11 @@
 每一版 Hallpass 改了什麼,新的在上面。英文完整版見 [CHANGELOG.md](CHANGELOG.md);安裝包在 [releases](https://github.com/norton77930/hallpass/releases)。
 升級方式每一版都一樣(除非該節另有說明):重新安裝主機(zip 裡的 `install.ps1`,或從原始碼 `npm run agent-host:install`),再到 `chrome://extensions` 重新載入擴充功能。
 
+## 0.32.2 — 2026-12-07
+
+- **Hallpass 有自己的圖示了**:工具列、擴充功能選單和 `chrome://extensions` 現在顯示 Hallpass 的 logo(indigo 通行證加打勾),不再是灰色的字母。
+- **升級**:重新載入擴充功能即可，主機沒有改變。
+
 ## 0.32.1 — 2026-12-07
 
 - **擴充功能和主機都沒有改變**:README 中英文全部改寫，有 logo、每個重點一支 GIF(每次點擊前先問你、隨時喊停並收回分頁)、和類似工具的比較(2026-12-07 查證),以及一支 40 秒影片。README 不再放的細節移到新的 [docs/usage.md](docs/usage.md)(英文)。

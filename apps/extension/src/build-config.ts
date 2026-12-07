@@ -141,7 +141,9 @@ export type ManifestV3 = {
   permissions: string[];
   host_permissions?: string[];
   incognito: "not_allowed";
-  action: { default_title: string };
+  /** The extension's icons by pixel size (extensions page 48, store 128); the files are `apps/extension/icons/`. */
+  icons: Record<string, string>;
+  action: { default_title: string; default_icon: Record<string, string> };
   background: { service_worker: string; type: "module" };
   side_panel: { default_path: string };
   /** 024 R-372: the settings page, which Chrome's "Extension options" opens in a tab. */
@@ -183,7 +185,19 @@ const AGENT_CONTENT_SCRIPTS = [
  * takes its name from the manifest, and the MCP host answers with the same literal so a client that
  * asks who it is talking to cannot be told a different release than the one loaded.
  */
-export const AGENT_EXTENSION_VERSION = "0.32.1";
+export const AGENT_EXTENSION_VERSION = "0.32.2";
+
+/**
+ * The icon files, relative to the artefact root. They are rendered from `docs/logo.svg` by
+ * `scripts/render-icons.ts` and committed under `apps/extension/icons/`; the manifest writer copies
+ * them into the artefact. 16 and 32 px are a simplified mark (no lanyard slot, thicker check).
+ */
+export const EXTENSION_ICONS = {
+  "16": "icons/icon-16.png",
+  "32": "icons/icon-32.png",
+  "48": "icons/icon-48.png",
+  "128": "icons/icon-128.png",
+} as const;
 
 export function createManifest(
   config: ExtensionBuildConfig,
@@ -197,7 +211,11 @@ export function createManifest(
     // The profile decides the permission set; the manifest only writes down what it was given.
     permissions: [...config.permissions],
     incognito: "not_allowed",
-    action: { default_title: "__MSG_extActionTitle__" },
+    icons: { ...EXTENSION_ICONS },
+    action: {
+      default_title: "__MSG_extActionTitle__",
+      default_icon: { "16": EXTENSION_ICONS["16"], "32": EXTENSION_ICONS["32"] },
+    },
     background: { service_worker: "service-worker.js", type: "module" },
     side_panel: { default_path: "side-panel.html" },
     // 024 T751: no permission of its own - a page of the extension, served its projection by the worker.

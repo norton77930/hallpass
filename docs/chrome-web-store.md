@@ -93,7 +93,7 @@ the owner confirms each against the dashboard's wording before submitting:
 
 ## Store assets
 
-- Icon 128×128: the existing extension icon.
+- Icon 128×128: `apps/extension/icons/icon-128.png` (rendered from `docs/logo.svg`).
 - Screenshots 1280×800 (up to 5): the 0.9.0 panel shots in `docs/media/016-panel-*.png` composed
   next to a page, plus a frame of the README demo with a question card. Never a shot that shows a
   local path or account name (`agent-panel-shots.spec.ts` guard).

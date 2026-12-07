@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createManifest,
+  EXTENSION_ICONS,
   resolveBuildConfig,
   TEST_BUILD_PUBLIC_KEY,
 } from "../src/build-config.ts";
@@ -59,6 +60,19 @@ function writeLocales(outDir: string): void {
 }
 
 /**
+ * The manifest names its icons at `icons/icon-<size>.png`. The PNGs are committed under
+ * `apps/extension/icons/` (rendered by `render-icons.ts`) and only copied here, so the build needs
+ * no browser.
+ */
+function copyIcons(outDir: string): void {
+  const target = resolve(outDir, "icons");
+  mkdirSync(target, { recursive: true });
+  for (const path of Object.values(EXTENSION_ICONS)) {
+    cpSync(resolve(rootDir, path), resolve(outDir, path));
+  }
+}
+
+/**
  * Vite emits an HTML entry at its source-relative path, but the extension names its documents at
  * the root: the manifest declares `side-panel.html` and `chrome.offscreen.createDocument` asks for
  * `offscreen.html` (008/T214). The emitted asset URLs are already extension-root absolute
@@ -101,6 +115,7 @@ function write(target: ResolvedBuildTarget): void {
   writeFileSync(resolve(outDir, "manifest.json"), `${JSON.stringify(body, null, 2)}
 `);
   writeLocales(outDir);
+  copyIcons(outDir);
   placeDocuments(outDir);
 }
 
