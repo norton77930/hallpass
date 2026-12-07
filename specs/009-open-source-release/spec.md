@@ -333,6 +333,10 @@ boundary named.
   each), testing (unit/contract in CI; gate and probes local, how), upgrading from 0.2.0, contributing,
   licence. `README.zh-TW.md` MUST exist, be one screen, and link to `docs/zh-TW/operations-guide.md`
   and `docs/zh-TW/qa-guide.html`.
+  *Amended 2026-12-07 (README revamp, owner-approved outline):* the consent section ("It asks before
+  every click") comes before "How it differs"; the demo GIF is `docs/media/readme-hero-en.gif`; the
+  0.2.0 upgrade section is removed and the full consent, settings and side-panel detail lives in
+  `docs/usage.md`; `README.zh-TW.md` mirrors the English README in full instead of one screen.
 - **FR-133 (D-009-4, II — MUST)**: `docs/design-notes.md` MUST exist and MUST: name Claude in Chrome,
   Codex and chrome-devtools-mcp as compared products; list each behaviour chosen to match with its
   reason; state the independent-implementation position in one paragraph; and contain no store

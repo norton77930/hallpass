@@ -5,6 +5,11 @@ What each Hallpass release changed, newest first. Every release is on the
 the same every time unless a section says otherwise: reinstall the host (`install.ps1` from the
 zip, or `npm run agent-host:install` from source) and reload the extension.
 
+## 0.32.1 — 2026-12-07
+
+- **No change to the extension or the host.** The README is rewritten in English and Traditional Chinese: a logo, one GIF per idea (asking before every click, stopping and taking your tabs back), a comparison with similar tools checked on 2026-12-07, and a 40-second video. The detail it no longer carries is in the new [docs/usage.md](docs/usage.md).
+- **Upgrade.** Nothing to do if you run 0.32.0.
+
 ## 0.32.0 — 2026-12-07
 
 - **One look for the side panel, the settings page and the card on the page.** They now share the cool blue of the page-edge glow instead of the warm paper colours, with the same header band, in light and dark.

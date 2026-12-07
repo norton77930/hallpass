@@ -65,15 +65,17 @@ const PUBLIC_FILES = [
   "scripts/snapshot-check.ts",
 ] as const;
 
-/** FR-132: the order a first-time reader needs, extra headings between any two allowed. */
+/**
+ * FR-132 as amended 2026-12-07 (owner-approved README outline): the order a first-time reader needs,
+ * extra headings between any two allowed. The consent section leads; the 0.2.0 upgrade note is gone.
+ */
 const README_SECTIONS = [
+  "It asks before every click",
   "How it differs",
   "Install",
   "First use",
-  "The consent model",
   "Tools",
   "Testing",
-  "Upgrading from 0.2.0",
   "Contributing",
   "Licence",
 ] as const;
@@ -150,8 +152,7 @@ describe("T257 the README reads in the order FR-132 fixes", () => {
     const firstScreen = readme.slice(0, readme.indexOf("\n## "));
     expect(firstScreen).toContain("Windows 11");
     expect(firstScreen).toContain("Apache-2.0");
-    expect(firstScreen).toContain("docs/media/demo.gif");
-    expect(firstScreen).toMatch(/!\[[^\]]*]\(docs\/media\/demo\.gif\)/);
+    expect(firstScreen).toMatch(/<img src="docs\/media\/readme-hero-en\.gif"[^>]*\balt="[^"]+"/);
   });
 
   // 010/FR-144: the platform note names the four registered browsers, says which one the
