@@ -136,7 +136,7 @@ export function createAgentTestRunner(options: AgentTestRunnerOptions): AgentTes
           start = "agent-exited";
         } else if (!started.ok) {
           // A start the model or key refused started the agent: that is the model's answer, not the start's.
-          if (started.error.code === "agent-model-unreachable") start = "ok";
+          if (started.error.code === "agent-model-unreachable" || started.error.code === "agent-key-refused") start = "ok";
           else start = startCode(started.error);
           model = { answered: false, reason: clipReason(started.error.detail) };
         } else {
@@ -153,7 +153,7 @@ export function createAgentTestRunner(options: AgentTestRunnerOptions): AgentTes
             while (!ended) {
               for (const { event } of events.splice(from)) {
                 if (event.type === "text" && event.role === "agent" && event.text.trim().length > 0) answered = true;
-                if (event.type === "notice" && (event.code === "agent-model-unreachable" || event.code === "turn-failed")) failedReason = event.text;
+                if (event.type === "notice" && (event.code === "agent-model-unreachable" || event.code === "agent-key-refused" || event.code === "turn-failed")) failedReason = event.text;
                 if (event.type === "state") {
                   if (event.state === "running" || event.state === "waiting-for-owner") sawRunning = true;
                   else if (sawRunning) ended = true;

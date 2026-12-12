@@ -1625,6 +1625,22 @@
   background: var(--warn-soft);
 }
 
+/* Owner chat 2026-12-12 (V1): a refused key's fold of the agent's own words, and the command under its next step. */
+.agent-conversation-notice summary {
+  margin-top: var(--sp-2);
+  color: var(--text-2);
+  font-size: var(--fs-1);
+  cursor: pointer;
+}
+
+.agent-conversation-notice details > .agent-conversation-detail {
+  overflow-wrap: anywhere;
+}
+
+.agent-conversation-notice .agent-prompt-actions {
+  margin-top: 6px;
+}
+
 .agent-conversation-answer {
   margin: 0;
   padding-left: var(--sp-2);

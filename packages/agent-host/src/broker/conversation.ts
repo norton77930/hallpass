@@ -859,6 +859,7 @@ export class Conversation {
       const failedAt = step === "initialize" || step === "session/set_mode" ? step : "session/new";
       const refused = startFailure(this.agent, failedAt, error, request.versions, this.runEnv());
       if (refused.code === MODEL_UNREACHABLE_NOTICE) this.deps.log?.("conversation.model-unreachable", `${this.conversationId} ${refused.detail}`);
+      else if (refused.code === KEY_REFUSED_NOTICE) this.deps.log?.("conversation.key-refused", `${this.conversationId} ${refused.detail}`);
       return { ok: false, error: refused };
     }
 
@@ -1459,7 +1460,11 @@ export class Conversation {
           const said = errorMessage(error);
           // SC-161: no value of any variable the agent ran with, whichever notice says it.
           const clean = redact(this.scrubbed(said));
-          if (isModelUnreachable(said)) {
+          if (isKeyRefused(said)) {
+            // The model answered and refused the key: not a connection problem, and never a key prompt.
+            this.deps.log?.("conversation.key-refused", `${this.conversationId} ${clip(clean, 600)}`);
+            this.enqueue({ type: "notice", code: KEY_REFUSED_NOTICE, text: shown(`${keyRefusedSentence(this.agent)} The agent said: ${clean}`, 2048) });
+          } else if (isModelUnreachable(said)) {
             // R-356 / FR-355: where the agent's own setting lives.
             this.deps.log?.("conversation.model-unreachable", `${this.conversationId} ${clip(clean, 600)}`);
             this.enqueue({ type: "notice", code: MODEL_UNREACHABLE_NOTICE, text: shown(`${modelSetupHint(this.agent)} The agent said: ${clean}`, 2048) });
@@ -1997,20 +2002,37 @@ function plainErrorMessage(error: unknown): string {
 /** R-356: the notice code of a turn the agent could not run because its model was out of reach. */
 const MODEL_UNREACHABLE_NOTICE: ConversationError["code"] = "agent-model-unreachable";
 
+/** Owner chat 2026-12-12: the notice code of a turn whose model answered, and refused the agent's key. */
+const KEY_REFUSED_NOTICE: ConversationError["code"] = "agent-key-refused";
+
 /**
- * R-356: an agent's error that names its model endpoint or its key - the connection refused or not
- * made, 401 / 403, or a key variable that is missing. Not a key prompt: the hint names where the
- * agent's own setting lives (FR-355).
+ * R-356: an agent's error that names its model endpoint - the connection refused or not made, or a
+ * key variable that is missing (setup, not a refusal). Not a key prompt: the hint names where the
+ * agent's own setting lives (FR-355). A model that answered and refused the key is `KEY_REFUSED`'s.
  */
 const MODEL_UNREACHABLE: readonly RegExp[] = [
   /\bECONNREFUSED\b|connection refused|\bENOTFOUND\b|\bETIMEDOUT\b|\bEAI_AGAIN\b|could not connect|failed to connect|fetch failed/iu,
-  /\b40[13]\b|unauthori[sz]ed|forbidden|authentication failed|invalid[ _-]?api[ _-]?key|incorrect api key/iu,
   /\b[A-Z][A-Z0-9_]*_(?:API_KEY|KEY|TOKEN)\b[^\n]{0,40}\b(?:not set|missing|unset|required|empty)\b/u,
   /\b(?:missing|no)\b[^\n]{0,20}\bapi[ _-]?key\b/iu,
 ];
 
+/** The model answered and refused the agent's key: 401 / 403, unauthorized, an invalid or incorrect key. */
+const KEY_REFUSED: readonly RegExp[] = [
+  /\b40[13]\b|unauthori[sz]ed|forbidden|authentication failed|authentication_error|invalid[ _-]?(?:x-)?api[ _-]?key|incorrect api key/iu,
+];
+
+/** The model refused the agent's key. It wins over `isModelUnreachable` when both match. */
+export function isKeyRefused(text: string): boolean {
+  return KEY_REFUSED.some((pattern) => pattern.test(text));
+}
+
 export function isModelUnreachable(text: string): boolean {
   return MODEL_UNREACHABLE.some((pattern) => pattern.test(text));
+}
+
+/** What the panel is told when the model refused the key; the caller says what the agent said. */
+function keyRefusedSentence(agent: ConversationAgent): string {
+  return `${describeAgent(agent).label}'s model refused its key.`;
 }
 
 /** FR-355: where each agent keeps its model and key - its own configuration, never Hallpass; 042: the host hook table says where, an entry with none is named by its label. */
@@ -2039,7 +2061,10 @@ function startFailure(
   const shownStep = step === "initialize" ? "initialize" : "session/new";
   const classified = classifyStartFailure(shownStep, error, versions, env, step === "session/set_mode");
   const said = errorMessage(error);
-  if (classified.code === "agent-missing" || !isModelUnreachable(said)) return classified;
+  if (classified.code === "agent-missing") return classified;
+  // A refused key wins over an unreachable model when the text says both.
+  if (isKeyRefused(said)) return failure(KEY_REFUSED_NOTICE, `${keyRefusedSentence(agent)} The agent said (${shownStep}): ${withoutEnvironmentValues(said, env)}`).error;
+  if (!isModelUnreachable(said)) return classified;
   return failure(MODEL_UNREACHABLE_NOTICE, `${modelSetupHint(agent)} The agent said (${shownStep}): ${withoutEnvironmentValues(said, env)}`).error;
 }
 

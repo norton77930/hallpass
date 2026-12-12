@@ -3,6 +3,7 @@ import type { AgentPortLike } from "../src/service-worker/agent-bridge.js";
 import { composeAgentRuntime } from "../src/service-worker/agent-runtime.js";
 import { createAgentIndicator, type IndicatorMessage } from "../src/service-worker/agent-tools/indicator.js";
 import { lookup } from "../src/locales/catalog.js";
+import { bindChromeToTest } from "./helpers/scoped-chrome.js";
 
 /**
  * 035 - the worker's half of moving the pill and opening the side panel from it (W slice).
@@ -242,7 +243,7 @@ function installChrome(seed: { local?: Record<string, unknown> } = {}): Fake {
     },
   });
   let nextGroupId = 100;
-  (globalThis as { chrome?: unknown }).chrome = {
+  bindChromeToTest({
     storage: {
       local: {
         ...area(local),
@@ -312,7 +313,7 @@ function installChrome(seed: { local?: Record<string, unknown> } = {}): Fake {
       onEvent: { addListener() {} },
       onDetach: { addListener() {} },
     },
-  };
+  });
   return fake;
 }
 

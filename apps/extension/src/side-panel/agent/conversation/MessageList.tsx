@@ -8,6 +8,7 @@ import { useFollowEnd } from "./follow-end.js";
 import { errorDetailWords, keyEnvHintIn, modelNoticeWords, modelUnreachableHint, noticeWords } from "./broker-words.js";
 import { DownIcon } from "./icons.js";
 import { InlineCode } from "./inline-code.js";
+import { KeyRefusedBody } from "./KeyRefusedBody.js";
 import { Reply } from "./Reply.js";
 import { LiveLine, TurnActions, useModelWaitSeconds, WaitingForModel, WaitingStatus } from "./TurnActions.js";
 
@@ -49,6 +50,8 @@ export function MessageList(props: {
   agentName: string;
   /** 021 FR-355, 042 R-553: the agent's own notes in the locale, for the hint on a model it could not reach. */
   agentNotes?: readonly string[];
+  /** The agent entry's sign-in command, shown with a refused key; `undefined` when the entry has none. */
+  signInCommand?: string | undefined;
   /** The conversation's latest state; while the turn is under way the last reply may still grow. */
   state?: ConversationState | undefined;
   t: (key: string) => string;
@@ -207,6 +210,16 @@ export function MessageList(props: {
                 {exit === undefined ? null : (
                   <p className="agent-conversation-detail">{t("conversation.notice.agent-exited.exit").replace("{code}", () => exit)}</p>
                 )}
+              </div>
+            );
+          }
+          // Owner chat 2026-12-12 (V1): a refused key is the title, one next step, the entry's command
+          // and the agent's own text folded away - none of the broker's English outside the fold.
+          if (code === "agent-key-refused") {
+            return (
+              <div key={item.key} className="agent-conversation-notice" data-notice-code={code}>
+                <p>{t("conversation.error.agent-key-refused")}</p>
+                <KeyRefusedBody detail={text} command={props.signInCommand} agentName={props.agentName} t={t} />
               </div>
             );
           }

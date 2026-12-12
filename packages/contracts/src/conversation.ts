@@ -438,6 +438,8 @@ export const CONVERSATION_ERROR_CODES = [
   "start-cancelled",
   // 021 R-356: the agent could not reach its own model (setup guidance, never a key prompt).
   "agent-model-unreachable",
+  // Owner chat 2026-12-12: the model refused the agent's key (401/403); never a key prompt.
+  "agent-key-refused",
   // 021 D-021-16 (R-359): the agent keeps the mode its conversation started with; another mode is a
   // new conversation.
   "mode-fixed",

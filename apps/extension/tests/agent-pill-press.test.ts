@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HELD_HINT } from "@hallpass/contracts";
 import type { AgentPortLike } from "../src/service-worker/agent-bridge.js";
@@ -6,6 +5,7 @@ import { composeAgentRuntime } from "../src/service-worker/agent-runtime.js";
 import { AGENT_SESSION_HOLDS_KEY } from "../src/service-worker/hold-store.js";
 import { PANEL_CONSENT_KEY } from "../src/service-worker/panel-consent.js";
 import { lookup } from "../src/locales/catalog.js";
+import { bindChromeToTest } from "./helpers/scoped-chrome.js";
 
 /**
  * 034/T1008 - Stop and Resume pressed on the in-page pill (R-515, R-517, R-519, R-520, R-522).
@@ -81,25 +81,6 @@ type Fake = {
   /** `replies` counts every answer the listener gave the press, so "answered once" is assertable. */
   press(message: unknown, sender: ContentSender): { returned: unknown; reply: Promise<unknown>; replies: unknown[] };
 };
-
-/**
- * The worker reaches the browser through the global `chrome`, and a composed runtime is never stopped, so
- * the work one test's runtime still has in flight (a redraw queued behind a storage read, a timer) would
- * land on whichever test's stub `chrome` is the global by then. Each stub is therefore the store of the
- * async context its test installed it in: what that test's runtime starts, whenever it runs, keeps
- * reaching that test's stub and no other. `latestChrome` answers code running outside any test's context.
- */
-const chromeOfContext = new AsyncLocalStorage<object>();
-let latestChrome: object | undefined;
-const chromeByContext = new Proxy(
-  {},
-  {
-    get: (_target, key) => {
-      const stub = chromeOfContext.getStore() ?? latestChrome;
-      return stub === undefined ? undefined : Reflect.get(stub, key);
-    },
-  },
-);
 
 function installChrome(seed: { local?: Record<string, unknown>; session?: Record<string, unknown> } = {}): Fake {
   const local: Record<string, unknown> = seed.local ?? {};
@@ -253,9 +234,7 @@ function installChrome(seed: { local?: Record<string, unknown>; session?: Record
       onDetach: { addListener() {} },
     },
   };
-  latestChrome = stub;
-  chromeOfContext.enterWith(stub);
-  (globalThis as { chrome?: unknown }).chrome = chromeByContext;
+  bindChromeToTest(stub);
   return fake;
 }
 

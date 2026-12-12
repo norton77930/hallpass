@@ -50,6 +50,11 @@ export function signInStepOf(agent: string, locale: string): string | undefined 
   return agentEntryOf(agent)?.signIn.nextStep[selectLocale(locale)];
 }
 
+/** The terminal command that gives the agent a new key (the same in every locale); `undefined` when the entry has none. */
+export function signInCommandOf(agent: string): string | undefined {
+  return agentEntryOf(agent)?.signIn.command;
+}
+
 /** For the owner's eyes ("60 MB"); `undefined` for an agent Hallpass downloads nothing for. */
 export function downloadSizeOf(agent: string): string | undefined {
   const obtain = agentEntryOf(agent)?.obtain;

@@ -783,6 +783,11 @@ export const messages = {
   "conversation.error.invalid-command": "This request was not understood. Reload the side panel and try again.",
   "conversation.error.start-cancelled": "You stopped the agent before it finished starting.",
   "conversation.error.agent-model-unreachable": "The agent could not reach its model. Check the agent's own settings.",
+  "conversation.error.agent-key-refused": "The agent's model refused its key: it may have expired or been revoked.",
+  // Owner chat 2026-12-12 (V1): the next step under the title (with and without a sign-in command) and the fold of the agent's own text.
+  "conversation.notice.key-refused.next": "Run this line in a terminal to give it a new key (or use openai or google instead). Then send your message again.",
+  "conversation.notice.key-refused.nextNoCommand": "Replace the key in {agent}'s own settings, then send your message again.",
+  "conversation.notice.key-refused.raw": "Show the agent's own words",
   "conversation.error.mode-fixed": "This agent keeps the mode it started with. To use another mode, start a new conversation.",
   // 042 R-554, R-559 (FR-593), 026 R-415, 027 R-418: codes the contracts list that had no words of their own.
   "conversation.error.agent-retired": "This agent no longer runs in the side panel, so this conversation cannot be continued here.",

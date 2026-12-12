@@ -105,8 +105,8 @@ describe("T660 model unreachable (R-356, FR-355, SC-161)", () => {
 
   it.each([
     [RESUMING, "connect ECONNREFUSED 127.0.0.1:8443 (key {env:DEEPSEEK_API_KEY})", /Resume Test's own settings/u],
-    [RESUMING, "upstream answered 403 Forbidden", /Resume Test's own settings/u],
     [RESUMING, "DEEPSEEK_API_KEY is not set", /Resume Test's own settings/u],
+    [RESUMING, "ANTHROPIC_API_KEY is not set", /Resume Test's own settings/u],
   ] as const)("%s: %s -> agent-model-unreachable, where its setting lives, no value of any variable", async (agent, said, hint) => {
     undo = injectTestAgentEntry(RESUMING_ENTRY);
     const lines: string[] = [];
@@ -124,6 +124,29 @@ describe("T660 model unreachable (R-356, FR-355, SC-161)", () => {
     const logged = lines.filter((line) => line.startsWith("conversation.model-unreachable"));
     expect(logged).toHaveLength(1);
     if (said.includes("{env:")) expect(logged[0]).toContain("DEEPSEEK_API_KEY");
+    expect(JSON.stringify(h.rec.events)).not.toContain(KEY);
+    expect(lines.join("\n")).not.toContain(KEY);
+  });
+
+  const REFUSED_401 = `401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"},"request_id":"req_1"}`;
+
+  it.each([
+    ["the real Anthropic 401", REFUSED_401],
+    ["a 403 Forbidden", "upstream answered 403 Forbidden"],
+    ["a refusal that also says the connection failed (the refusal wins)", `fetch failed; ${REFUSED_401}`],
+  ])("%s -> agent-key-refused (not a connection problem), logged, no value of any variable", async (_name, said) => {
+    const lines: string[] = [];
+    h = await poolHarness({ env: { FAKE_ACP_TURN_ERROR: `${said} ({env:DEEPSEEK_API_KEY})`, DEEPSEEK_API_KEY: KEY }, log: (code, detail) => lines.push(`${code} ${detail ?? ""}`) });
+    const id = await h.start("usher");
+    await h.turn(id, "fail:turn");
+
+    const notices = h.rec.of(id).flatMap((entry) => (entry.event.type === "notice" ? [entry.event] : []));
+    expect(notices.map((notice) => notice.code)).toEqual(["agent-key-refused"]);
+    expect(notices[0]!.text).toMatch(/^Usher's model refused its key\. The agent said: /u);
+    expect(notices[0]!.text).toContain(said.includes("x-api-key") ? "invalid x-api-key" : "403");
+    expect(notices[0]!.text).not.toMatch(/enter|paste/iu);
+    expect(lines.filter((line) => line.startsWith("conversation.key-refused"))).toHaveLength(1);
+    expect(lines.some((line) => line.startsWith("conversation.model-unreachable"))).toBe(false);
     expect(JSON.stringify(h.rec.events)).not.toContain(KEY);
     expect(lines.join("\n")).not.toContain(KEY);
   });
@@ -349,20 +372,34 @@ describe("T692 review: a start that fails shows no value of any variable, and a 
       spawnAgentProcess({ ...spec, env: { ...spec.env, FAKE_ACP_FAIL_AT: step, FAKE_ACP_FAIL_MESSAGE: message } }, cwd),
   });
 
-  it("a 401 at session/new is agent-model-unreachable with where the agent's setting lives, the variable named, never its value", async () => {
+  it("a 401 at session/new is agent-key-refused, the variable named, never its value", async () => {
     const lines: string[] = [];
     h = await poolHarness({ ...failingWith("new", `HTTP 401 Unauthorized: key ${VALUE} refused`), log: (code, detail) => lines.push(`${code} ${detail ?? ""}`) });
     const started = await h.pool.start("usher", { kind: "scratch" });
 
     expect(started.ok).toBe(false);
     if (started.ok) return;
-    expect(started.error.code).toBe("agent-model-unreachable");
-    expect(started.error.detail).toMatch(/Usher's own settings/u);
+    expect(started.error.code).toBe("agent-key-refused");
+    expect(started.error.detail).toMatch(/^Usher's model refused its key\. The agent said \(session\/new\): /u);
     expect(started.error.detail).toContain("%HALLPASS_TEST_SECRET%");
     expect(JSON.stringify(started)).not.toContain(VALUE);
     expect(JSON.stringify(h.rec.events)).not.toContain(VALUE);
+    expect(lines.filter((line) => line.startsWith("conversation.key-refused"))).toHaveLength(1);
     expect(lines.join("\n")).not.toContain(VALUE);
     expect(await h.pool.views()).toEqual([]);
+  });
+
+  it("a refused connection at session/new stays agent-model-unreachable with where the agent's setting lives", async () => {
+    const lines: string[] = [];
+    h = await poolHarness({ ...failingWith("new", `connect ECONNREFUSED 127.0.0.1:8443 (key ${VALUE})`), log: (code, detail) => lines.push(`${code} ${detail ?? ""}`) });
+    const started = await h.pool.start("usher", { kind: "scratch" });
+
+    expect(started.ok).toBe(false);
+    if (started.ok) return;
+    expect(started.error.code).toBe("agent-model-unreachable");
+    expect(started.error.detail).toMatch(/Usher's own settings/u);
+    expect(JSON.stringify(started)).not.toContain(VALUE);
+    expect(lines.filter((line) => line.startsWith("conversation.model-unreachable"))).toHaveLength(1);
   });
 
   it("any other start failure of another version keeps its version message, with the variable named instead of its value", async () => {

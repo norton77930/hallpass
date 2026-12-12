@@ -10,7 +10,7 @@ import {
   type ConversationPanelState,
   type ConversationView,
 } from "@hallpass/contracts";
-import { agentNameOf, agentNotesOf, offeredAgents, signInStepOf } from "../../../agent-entries.js";
+import { agentNameOf, agentNotesOf, offeredAgents, signInCommandOf, signInStepOf } from "../../../agent-entries.js";
 import { lookup } from "../../../locales/catalog.js";
 import type { CaptureTab, RequestCommand, SendCommand } from "../AgentShell.js";
 import { AttachMenu } from "./attachments/AttachMenu.js";
@@ -39,6 +39,7 @@ import { ConversationHeader } from "./ConversationHeader.js";
 import { pictureOf, type ConversationLogs } from "./conversation-log.js";
 import { FirstUseCard } from "./FirstUseCard.js";
 import { FolderPicker } from "./FolderPicker.js";
+import { KeyRefusedBody } from "./KeyRefusedBody.js";
 import { errorDetailWords, keyEnvHintIn, modelUnreachableHint, notAFolderPath } from "./broker-words.js";
 import { folderName } from "./folder-name.js";
 import { PassIcon } from "./icons.js";
@@ -546,7 +547,7 @@ export function ConversationTab(props: {
         logs={props.logs}
         agentName={agentName(view.agent)}
         agentNotes={agentNotesOf(view.agent, props.locale)}
-        signInStep={signInStepOf(view.agent, props.locale)}
+        signInStep={signInStepOf(view.agent, props.locale)} signInCommand={signInCommandOf(view.agent)}
         {...(availabilityOf(view.agent)?.models === undefined ? {} : { rememberedOffer: availabilityOf(view.agent)!.models!.offer })}
         t={t}
         send={send}
@@ -744,7 +745,7 @@ function NewConversation(props: {
       />
       {props.notice}
       {props.error === undefined ? null : (
-        <ErrorNotice error={props.error} t={t} notes={agentNotesOf(agent, props.locale)} signInStep={signInStepOf(agent, props.locale)} {...(props.errorAction === undefined ? {} : { action: props.errorAction })} />
+        <ErrorNotice error={props.error} t={t} notes={agentNotesOf(agent, props.locale)} signInStep={signInStepOf(agent, props.locale)} signInCommand={signInCommandOf(agent)} agentName={name} {...(props.errorAction === undefined ? {} : { action: props.errorAction })} />
       )}
       {props.heldWords !== undefined ? null : cardState !== undefined ? (
         // 044 R-596: the first-open card in the welcome's place; it is the middle area's own scroll, with no height cap.
@@ -876,7 +877,7 @@ function Welcome(props: { t: T; onSuggest?: (text: string) => void }): ReactElem
  * A command's failure, in the panel's words, with the broker's redacted detail (R-326), and the one
  * press that helps, when one does (T606 P2, P3).
  */
-function ErrorNotice(props: { error: ConversationError; t: T; action?: NoticeAction; notes?: readonly string[]; signInStep?: string | undefined }): ReactElement {
+function ErrorNotice(props: { error: ConversationError; t: T; action?: NoticeAction; notes?: readonly string[]; signInStep?: string | undefined; signInCommand?: string | undefined; agentName?: string }): ReactElement {
   const known = (CONVERSATION_ERROR_CODES as readonly string[]).includes(props.error.code);
   const { code, detail } = props.error;
   // T608 (J5, J6): two refusals of the folder chooser are said whole in the panel's words. The
@@ -896,6 +897,12 @@ function ErrorNotice(props: { error: ConversationError; t: T; action?: NoticeAct
     <div className="agent-conversation-notice" role="status" data-notice-code={code}>
       {typed !== undefined ? (
         <p>{props.t("conversation.folders.notFound").replace("{path}", () => typed)}</p>
+      ) : code === "agent-key-refused" ? (
+        // Owner chat 2026-12-12 (V1): the title, one next step, the entry's command and the agent's own text folded away.
+        <>
+          <p>{props.t("conversation.error.agent-key-refused")}</p>
+          <KeyRefusedBody detail={detail} command={props.signInCommand} agentName={props.agentName ?? ""} t={props.t} />
+        </>
       ) : (
         <>
           {known ? <p>{props.t(`conversation.error.${code}`)}</p> : null}
@@ -960,6 +967,8 @@ function OpenConversation(props: {
   agentNotes: readonly string[];
   /** 042 R-559: the agent's sign-in step in the locale, for a `sign-in-needed` refusal. */
   signInStep?: string | undefined;
+  /** The agent entry's sign-in command, for a refused key. */
+  signInCommand?: string | undefined;
   /** 025 R-407: the agent's remembered offer, for the names of a stopped conversation's model. */
   rememberedOffer?: ModelOfferView;
   t: T;
@@ -1060,7 +1069,7 @@ function OpenConversation(props: {
       {/* The broker's own words about the mode it set, if it had any (inert text). */}
       {picture.modeNote === undefined ? null : <p className="agent-conversation-detail">{picture.modeNote}</p>}
       {shownError === undefined ? null : (
-        <ErrorNotice error={shownError} t={t} notes={props.agentNotes} signInStep={props.signInStep} {...(props.errorAction === undefined ? {} : { action: props.errorAction })} />
+        <ErrorNotice error={shownError} t={t} notes={props.agentNotes} signInStep={props.signInStep} signInCommand={props.signInCommand} agentName={props.agentName} {...(props.errorAction === undefined ? {} : { action: props.errorAction })} />
       )}
       {/* 021 FR-357: the agent continues this conversation without replaying it. */}
       {view.replay === "none" && !ended ? (
@@ -1075,6 +1084,7 @@ function OpenConversation(props: {
           timeline={picture.timeline}
           agentName={props.agentName}
           agentNotes={props.agentNotes}
+          signInCommand={props.signInCommand}
           t={t}
           state={state}
         />

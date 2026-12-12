@@ -174,6 +174,20 @@ export function keyEnvHintIn(detail: string, t: T): { words: string; rest: strin
 }
 
 /**
+ * The broker's `agent-key-refused` text: `<Label>'s model refused its key. The agent said[ (<step>)]: <the agent's text>`
+ * (`keyRefusedSentence` in `packages/agent-host/src/broker/conversation.ts`).
+ */
+const KEY_REFUSED = new RegExp(`^${LABEL}'s model refused its key\\. The agent said(?: \\([^()\\n]{1,40}\\))?: ([\\s\\S]*)$`, "u");
+
+/**
+ * The agent's own text inside an `agent-key-refused` detail - what the panel folds away - or
+ * `undefined` when the detail is not the broker's sentence (the caller then folds the whole detail).
+ */
+export function keyRefusedSaid(detail: string): string | undefined {
+  return KEY_REFUSED.exec(detail)?.[1];
+}
+
+/**
  * 025 R-402: the broker's two model notices, built from the names the agent itself reports -
  * `<agent> kept <kept>: it refused <asked> (<the agent's own text>).` and
  * `<agent> no longer offers <model>; the conversation uses <default> instead.` The panel says them in

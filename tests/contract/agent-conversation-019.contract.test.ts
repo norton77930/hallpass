@@ -52,6 +52,8 @@ const ERROR_CODES = [
   // 021 (contracts/agents.md): a start the owner stopped, and an agent that cannot reach its model.
   "start-cancelled",
   "agent-model-unreachable",
+  // Owner chat 2026-12-12: the model refused the agent's key (401/403).
+  "agent-key-refused",
   // 021 D-021-16: a mode change of an agent whose mode is fixed once started.
   "mode-fixed",
   // 025 R-402: a set-model value not in the live offer, and one the agent refused.
@@ -243,9 +245,9 @@ describe("T519 conversation link frames (R-323)", () => {
     expectRejected(f, { ...base, ok: false, error: { code: "folder-missing" } }, "an error without its detail");
   });
 
-  it("names exactly the thirty-seven ConversationError codes, including in-use-elsewhere, not-found, busy, path-entry, invalid-command, 021's three, 025's two, 042's four, 026's two, 027's one and 029's one", () => {
+  it("names exactly the thirty-eight ConversationError codes, including in-use-elsewhere, not-found, busy, path-entry, invalid-command, 021's three, 025's two, 042's four, 026's two, 027's one, 029's one and the key-refused one", () => {
     const f = frame();
-    expect(ERROR_CODES).toHaveLength(37);
+    expect(ERROR_CODES).toHaveLength(38);
     for (const code of ERROR_CODES) {
       expectAccepted(
         f,

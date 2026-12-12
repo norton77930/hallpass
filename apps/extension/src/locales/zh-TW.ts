@@ -748,6 +748,11 @@ export const messages: Record<MessageKey, string> = {
   "conversation.error.invalid-command": "這個請求格式不對，請重新整理側欄後再試。",
   "conversation.error.start-cancelled": "你在 agent 完成啟動前就停止了它。",
   "conversation.error.agent-model-unreachable": "agent 連不到它的模型。請檢查 agent 自己的設定。",
+  "conversation.error.agent-key-refused": "agent 的模型拒絕了它的金鑰：金鑰可能已失效或被撤銷。",
+  // Owner chat 2026-12-12 (V1): the next step under the title (with and without a sign-in command) and the fold of the agent's own text.
+  "conversation.notice.key-refused.next": "在終端機執行下面這行，換一組新的金鑰（或改成 openai、google）。換好後直接再送一次訊息。",
+  "conversation.notice.key-refused.nextNoCommand": "請到 {agent} 自己的設定換一組新的金鑰，換好後直接再送一次訊息。",
+  "conversation.notice.key-refused.raw": "顯示原文",
   "conversation.error.mode-fixed": "這個 agent 會沿用開始時的模式。要換模式，請開新對話。",
   "conversation.error.agent-retired": "這個 agent 已不在側欄中執行，所以這個對話無法在這裡繼續。",
   "conversation.error.sign-in-needed": "agent 還沒有登入。請依照顯示的步驟登入後再試一次。",

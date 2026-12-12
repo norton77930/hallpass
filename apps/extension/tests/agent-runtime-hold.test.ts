@@ -4,6 +4,7 @@ import type { AgentPortLike } from "../src/service-worker/agent-bridge.js";
 import { createAgentPanelPort, type AgentPanelPortLike } from "../src/service-worker/agent-panel-port.js";
 import { composeAgentRuntime } from "../src/service-worker/agent-runtime.js";
 import { AGENT_SESSION_HOLDS_KEY } from "../src/service-worker/hold-store.js";
+import { bindChromeToTest } from "./helpers/scoped-chrome.js";
 
 /**
  * 034/T1007 - a held session's calls are refused before anything runs (R-512..R-514, R-516).
@@ -110,7 +111,7 @@ function installChrome(seed: { local?: Record<string, unknown>; session?: Record
     },
   });
   let nextGroupId = 100;
-  (globalThis as { chrome?: unknown }).chrome = {
+  bindChromeToTest({
     storage: {
       local: area(local),
       session: {
@@ -177,7 +178,7 @@ function installChrome(seed: { local?: Record<string, unknown>; session?: Record
       onEvent: { addListener() {} },
       onDetach: { addListener() {} },
     },
-  };
+  });
   return fake;
 }
 

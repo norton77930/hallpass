@@ -175,6 +175,13 @@ describe("024 T766 a test run", () => {
     expect(await readdir(join(harness.dataDir, "agent-tests"))).toEqual([]);
   }, 120_000);
 
+  it("a start the model refused the key at started the agent: start ok, the model not answered, the refusal as the reason", async () => {
+    const { runner } = await setup({ env: { FAKE_ACP_FAIL_AT: "new", FAKE_ACP_FAIL_MESSAGE: "401 invalid x-api-key" } });
+    const result = await runner.run("usher");
+    expect(agentTestResultSchema.safeParse(result).success).toBe(true);
+    expect(result).toMatchObject({ outcome: "failed", start: "ok", model: { answered: false, reason: expect.stringMatching(/^Usher's model refused its key\./u) } });
+  }, 120_000);
+
   it.runIf(process.platform === "win32")("gives up at its bound with the process and folder gone", async () => {
     const { runner, harness, testPids } = await setup({ env: { FAKE_ACP_HANG_AT: "new" }, boundMs: 3_000 });
     const started = Date.now();

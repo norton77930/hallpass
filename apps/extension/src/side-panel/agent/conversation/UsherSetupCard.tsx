@@ -1,8 +1,9 @@
-import { useEffect, useId, useState, type ReactElement } from "react";
+import { useId, type ReactElement } from "react";
 import type { ConversationAgent, ConversationAgentAvailability } from "@hallpass/contracts";
 import { agentEntryOf, downloadSizeOf } from "../../../agent-entries.js";
 import { etaText, progressText } from "../../../settings/agents/InstallProgress.js";
 import type { SendCommand } from "../AgentShell.js";
+import { CopyButton } from "./CopyButton.js";
 
 type T = (key: string) => string;
 
@@ -101,29 +102,6 @@ function Progress(props: { install: ConversationAgentAvailability["install"]; la
         <div className="agent-usher-bar-fill" style={{ width: `${percent ?? 0}%` }} />
       </div>
     </div>
-  );
-}
-
-function CopyButton(props: { text: string; t: T }): ReactElement {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        // A panel that may not write to the clipboard simply stays "Copy": the command is on screen to select.
-        void Promise.resolve()
-          .then(() => navigator.clipboard.writeText(props.text))
-          .then(() => setCopied(true))
-          .catch(() => undefined);
-      }}
-    >
-      {copied ? props.t("conversation.usher.copied") : props.t("conversation.usher.copy")}
-    </button>
   );
 }
 

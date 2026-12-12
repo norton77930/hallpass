@@ -534,6 +534,10 @@ export const AGENT_PANEL_KEYS: readonly string[] = [
   "conversation.usher.copied",
   "conversation.usher.checkAgain",
   "conversation.usher.checking",
+  // Owner chat 2026-12-12 (V1): a refused key's next step and the fold of the agent's own words.
+  "conversation.notice.key-refused.next",
+  "conversation.notice.key-refused.nextNoCommand",
+  "conversation.notice.key-refused.raw",
   // 042 US4, FR-607: a failed step's reason.
   "conversation.action.reason.tab-busy",
   "conversation.action.reason.queue-timeout",
